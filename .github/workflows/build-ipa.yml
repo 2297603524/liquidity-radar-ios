@@ -57,7 +57,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: "流动性雷达 iOS IPA (v1.0.${{ github.run_number }})"
-          body: "未签名原生 ARM64 iOS IPA（适用于巨魔 TrollStore / 轻松签 / 爱思助手 / Sideloadly / AltStore / 证书签名）。"
+          tag_name: v2.0.${{ github.run_number }}
+          name: "流动性雷达 iOS 原生重构版 v2.0.${{ github.run_number }}"
+          body: "v2.0 彻底重构原生 iOS UIKit 布局（原生 5 键底栏 + 原生顶部分段子频道 + 三套主题原生同步 + 触感反馈 + 自动隐藏魔搭悬浮标与网页冗余壳）。未签名 ARM64 .ipa，适用于巨魔 TrollStore / 轻松签 / Sideloadly / 爱思助手。"
           files: LiquidityRadar-unsigned.ipa
