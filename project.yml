@@ -14,6 +14,26 @@ targets:
       - path: LiquidityRadar
     info:
       path: LiquidityRadar/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: zh_CN
+        CFBundleDisplayName: 流动性雷达
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "20261224"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+        UILaunchScreen:
+          UIColorName: LaunchBg
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_NAME: LiquidityRadar

@@ -55,10 +55,9 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: "流动性雷达 iOS IPA (Build #${{ github.run_number }})"
+          name: "流动性雷达 iOS IPA (v1.0.${{ github.run_number }})"
           body: "未签名原生 ARM64 iOS IPA（适用于巨魔 TrollStore / 轻松签 / 爱思助手 / Sideloadly / AltStore / 证书签名）。"
           files: LiquidityRadar-unsigned.ipa
