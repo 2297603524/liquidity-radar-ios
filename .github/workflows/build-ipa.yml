@@ -1,0 +1,64 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned ARM64 Release .app
+        run: |
+          xcodebuild \
+            -project LiquidityRadar.xcodeproj \
+            -scheme LiquidityRadar \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package .ipa and verify ARM64 binary
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/LiquidityRadar.app"
+          test -d "$APP_PATH"
+          file "$APP_PATH/LiquidityRadar"
+          rm -rf Payload LiquidityRadar-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry LiquidityRadar-unsigned.ipa Payload
+          ls -lh LiquidityRadar-unsigned.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiquidityRadar-IPA
+          path: LiquidityRadar-unsigned.ipa
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: "流动性雷达 iOS IPA (Build #${{ github.run_number }})"
+          body: "未签名原生 ARM64 iOS IPA（适用于巨魔 TrollStore / 轻松签 / 爱思助手 / Sideloadly / AltStore / 证书签名）。"
+          files: LiquidityRadar-unsigned.ipa
