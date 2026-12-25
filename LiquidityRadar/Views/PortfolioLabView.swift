@@ -53,6 +53,7 @@ struct PortfolioLabView: View {
     @State private var range: TimeRange = .y3
     @State private var activePreset: String = "桥水全天候"
     @State private var selectedScenarioId: String = "tips_up"
+    @State private var drillTarget: DrillDownTarget? = nil
 
     private var totalWeight: Double {
         max(weights.values.reduce(0, +), 1.0)
@@ -221,14 +222,79 @@ struct PortfolioLabView: View {
                     }
                     .radarCard(highlight: true)
 
-                    // 6大机构级绩效风控指标
+                    // 6大机构级绩效风控指标（每张卡片均可点入看算法、评级与持仓拆分）
+                    let holdBreakdown: [(name: String, weightPct: Double, metricText: String)] = slots.filter { normalizedWeight($0.id) > 0.005 }.map { s in
+                        let wPct = normalizedWeight(s.id) * 100.0
+                        let sig = store.signal(for: s.id)
+                        let mTxt = sig.map { "YTD \(Fmt.signed($0.ytd, digits: 1, suffix: "%"))" } ?? "—"
+                        return (name: s.label, weightPct: wPct, metricText: mTxt)
+                    }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
-                        StatTile(title: "年化 CAGR", value: Fmt.signed(bt.cagr, digits: 1), suffix: "%")
-                        StatTile(title: "夏普比率", value: Fmt.num(bt.sharpe, digits: 2), suffix: "")
-                        StatTile(title: "最大回撤", value: Fmt.num(bt.maxDd, digits: 1), suffix: "%")
-                        StatTile(title: "年化波动", value: Fmt.num(bt.annVol, digits: 1), suffix: "%")
-                        StatTile(title: "卡玛比率", value: Fmt.num(bt.calmar, digits: 2), suffix: "")
-                        StatTile(title: "累计回报", value: Fmt.signed(bt.totalRet, digits: 1), suffix: "%")
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .portfolioMetric(PortfolioMetricDrill(
+                                title: "年化复合收益率 CAGR", value: Fmt.signed(bt.cagr, digits: 1, suffix: "%"),
+                                formula: "(期末净值 / 100)^(1 / 回测年数) − 1",
+                                grade: bt.cagr >= 10 ? "卓越复利" : (bt.cagr >= 5 ? "稳健增长" : "防守偏缓"),
+                                insight: "衡量组合跨周期真实复利增速，已按每日动态再平衡剔除仓位漂移偏差。",
+                                breakdown: holdBreakdown
+                            ))
+                        } label: { StatTile(title: "年化 CAGR", value: Fmt.signed(bt.cagr, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .portfolioMetric(PortfolioMetricDrill(
+                                title: "夏普比率 Sharpe Ratio", value: Fmt.num(bt.sharpe, digits: 2),
+                                formula: "(年化CAGR − 2.0% 无风险利率) ÷ 年化波动率",
+                                grade: bt.sharpe >= 1.2 ? "顶级风险收益比" : (bt.sharpe >= 0.6 ? "机构良好区间" : "波动偏高"),
+                                insight: "每承担 1 单位年化波动所换取的超额收益；机构多资产全天候通常力争夏普 ≥ 0.8。",
+                                breakdown: holdBreakdown
+                            ))
+                        } label: { StatTile(title: "夏普比率", value: Fmt.num(bt.sharpe, digits: 2), suffix: "", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .portfolioMetric(PortfolioMetricDrill(
+                                title: "历史最大回撤 MaxDD", value: "\(Fmt.num(bt.maxDd, digits: 1))%",
+                                formula: "min((每日净值 − 历史峰值) / 历史峰值)",
+                                grade: abs(bt.maxDd) <= 10 ? "铁血防守" : (abs(bt.maxDd) <= 20 ? "可控波动" : "回撤偏深"),
+                                insight: "衡量最坏时点买入可能承受的峰值亏损幅度，低相关性黄金/长债可显著压缩回撤。",
+                                breakdown: holdBreakdown
+                            ))
+                        } label: { StatTile(title: "最大回撤", value: Fmt.num(bt.maxDd, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .portfolioMetric(PortfolioMetricDrill(
+                                title: "年化波动率 AnnVol", value: "\(Fmt.num(bt.annVol, digits: 1))%",
+                                formula: "日收益率标准差 × √252",
+                                grade: bt.annVol <= 10 ? "低波稳健" : (bt.annVol <= 18 ? "中等弹性" : "高波进取"),
+                                insight: "量化资产净值上下震荡的剧烈程度，全天候风险平价通过配平股债商波动来稳定体验。",
+                                breakdown: holdBreakdown
+                            ))
+                        } label: { StatTile(title: "年化波动", value: Fmt.num(bt.annVol, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .portfolioMetric(PortfolioMetricDrill(
+                                title: "卡玛比率 Calmar Ratio", value: Fmt.num(bt.calmar, digits: 2),
+                                formula: "年化收益率 CAGR ÷ |最大回撤 MaxDD|",
+                                grade: bt.calmar >= 1.0 ? "顶级抗跌复利" : (bt.calmar >= 0.5 ? "平衡稳健" : "赔率待优化"),
+                                insight: "衡量单位极端回撤风险所创造的年化复利，对冲基金与家族办公室高度重视该指标。",
+                                breakdown: holdBreakdown
+                            ))
+                        } label: { StatTile(title: "卡玛比率", value: Fmt.num(bt.calmar, digits: 2), suffix: "", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .portfolioMetric(PortfolioMetricDrill(
+                                title: "区间累计回报", value: Fmt.signed(bt.totalRet, digits: 1, suffix: "%"),
+                                formula: "(期末净值 − 100)%",
+                                grade: bt.totalRet >= 20 ? "显著超额" : (bt.totalRet >= 0 ? "正收益" : "阶段回调"),
+                                insight: "回测起点设为 Base 100 至今的总绝对回报，可切换顶部 1年 / 3年 / 全周期对比。",
+                                breakdown: holdBreakdown
+                            ))
+                        } label: { StatTile(title: "累计回报", value: Fmt.signed(bt.totalRet, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
                     }
 
                     // 水下回撤曲线
@@ -286,6 +352,13 @@ struct PortfolioLabView: View {
         .navigationTitle("组合回测与压力测试")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .sheet(item: $drillTarget) { target in
+            DrillDownSheetView(target: target)
+                .environmentObject(store)
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(theme.colorScheme)
+                .presentationDragIndicator(.visible)
+        }
     }
 
     @ViewBuilder
@@ -335,14 +408,19 @@ struct PortfolioLabView: View {
                     let shock = sc.shocks[s.id] ?? 0
                     let contrib = w * shock
                     let c = contrib >= 0 ? theme.upRed : theme.downGreen
-                    HStack {
-                        Text(s.label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.ink)
-                        Text("(\(Fmt.num(w * 100, digits: 0))%)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                        Spacer()
-                        Text("标的 \(Fmt.signed(shock, digits: 1, suffix: "%"))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                        Text("贡献 \(Fmt.signed(contrib, digits: 2, suffix: "%"))")
-                            .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(c)
-                            .frame(width: 82, alignment: .trailing)
+                    if let dest = store.asset(for: s.id) {
+                        NavigationLink { AssetDetailView(dest: dest) } label: {
+                            HStack {
+                                Text(s.label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.ink)
+                                Text("(\(Fmt.num(w * 100, digits: 0))%)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                Spacer()
+                                Text("标的 \(Fmt.signed(shock, digits: 1, suffix: "%"))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                Text("贡献 \(Fmt.signed(contrib, digits: 2, suffix: "%"))")
+                                    .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(c)
+                                    .frame(width: 82, alignment: .trailing)
+                                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(theme.inkMuted.opacity(0.6))
+                            }
+                        }.buttonStyle(.plain)
                     }
                 }
             }

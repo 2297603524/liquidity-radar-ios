@@ -139,6 +139,7 @@ struct DCASimulatorView: View {
     @State private var selectedCode: String = "SH000300"
     @State private var monthlyAmount: Double = 3000
     @State private var lowMultiplier: Double = 2.0
+    @State private var drillTarget: DrillDownTarget? = nil
 
     private var availableIndices: [EvaItem] {
         guard let eva = store.data?.eva else { return [] }
@@ -155,6 +156,7 @@ struct DCASimulatorView: View {
         let smartRet: Double
         let curveNormal: [TimePoint]
         let curveSmart: [TimePoint]
+        let yearlyRows: [DCAYearRow]
     }
 
     private var simResult: DCAResult? {
@@ -175,6 +177,7 @@ struct DCASimulatorView: View {
         var normShares = 0.0, normInv = 0.0
         var smartShares = 0.0, smartInv = 0.0
         var cNorm: [TimePoint] = [], cSmart: [TimePoint] = []
+        var byYear: [String: DCAYearRow] = [:]
         let peWindow = monthly.map(\.value)
 
         for (i, pt) in monthly.enumerated() {
@@ -199,15 +202,18 @@ struct DCASimulatorView: View {
             let sRet = (smartShares * px / smartInv - 1.0) * 100.0
             cNorm.append(TimePoint(dateStr: pt.dateStr, value: (nRet * 10).rounded() / 10))
             cSmart.append(TimePoint(dateStr: pt.dateStr, value: (sRet * 10).rounded() / 10))
+            let yr = String(pt.dateStr.prefix(4))
+            byYear[yr] = DCAYearRow(id: yr, year: yr, normInv: normInv, normVal: normShares * px, smartInv: smartInv, smartVal: smartShares * px)
         }
 
         let lastPx = monthly.last!.value * pow(1.05, Double(monthly.count - 1) / 12.0)
         let nVal = normShares * lastPx, sVal = smartShares * lastPx
+        let yearlyList = byYear.values.sorted { $0.year < $1.year }
         return DCAResult(
             months: monthly.count,
             normalInvested: normInv, normalValue: nVal, normalRet: (nVal / normInv - 1.0) * 100.0,
             smartInvested: smartInv, smartValue: sVal, smartRet: (sVal / smartInv - 1.0) * 100.0,
-            curveNormal: cNorm, curveSmart: cSmart
+            curveNormal: cNorm, curveSmart: cSmart, yearlyRows: yearlyList
         )
     }
 
@@ -278,11 +284,20 @@ struct DCASimulatorView: View {
                         }
                     }.radarCard(highlight: true)
 
+                    let idxName = availableIndices.first(where: { $0.code == selectedCode })?.name ?? selectedCode
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        StatTile(title: "智能定投收益率", value: Fmt.signed(res.smartRet, digits: 1), suffix: "%")
-                        StatTile(title: "普通定投收益率", value: Fmt.signed(res.normalRet, digits: 1), suffix: "%")
-                        StatTile(title: "智能定投期末市值", value: "¥\(Fmt.num(res.smartValue / 10000.0, digits: 1))", suffix: "万")
-                        StatTile(title: "普通定投期末市值", value: "¥\(Fmt.num(res.normalValue / 10000.0, digits: 1))", suffix: "万")
+                        Button { UIImpactFeedbackGenerator(style: .light).impactOccurred(); drillTarget = .dcaBreakdown(indexName: idxName, rows: res.yearlyRows) } label: {
+                            StatTile(title: "智能定投收益率", value: Fmt.signed(res.smartRet, digits: 1), suffix: "%", showChevron: true)
+                        }.buttonStyle(ScalePressStyle())
+                        Button { UIImpactFeedbackGenerator(style: .light).impactOccurred(); drillTarget = .dcaBreakdown(indexName: idxName, rows: res.yearlyRows) } label: {
+                            StatTile(title: "普通定投收益率", value: Fmt.signed(res.normalRet, digits: 1), suffix: "%", showChevron: true)
+                        }.buttonStyle(ScalePressStyle())
+                        Button { UIImpactFeedbackGenerator(style: .light).impactOccurred(); drillTarget = .dcaBreakdown(indexName: idxName, rows: res.yearlyRows) } label: {
+                            StatTile(title: "智能定投期末市值", value: "¥\(Fmt.num(res.smartValue / 10000.0, digits: 1))", suffix: "万", showChevron: true)
+                        }.buttonStyle(ScalePressStyle())
+                        Button { UIImpactFeedbackGenerator(style: .light).impactOccurred(); drillTarget = .dcaBreakdown(indexName: idxName, rows: res.yearlyRows) } label: {
+                            StatTile(title: "普通定投期末市值", value: "¥\(Fmt.num(res.normalValue / 10000.0, digits: 1))", suffix: "万", showChevron: true)
+                        }.buttonStyle(ScalePressStyle())
                     }
                 }
             }
@@ -294,6 +309,13 @@ struct DCASimulatorView: View {
         .navigationTitle("指数估值智能定投")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .sheet(item: $drillTarget) { target in
+            DrillDownSheetView(target: target)
+                .environmentObject(store)
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(theme.colorScheme)
+                .presentationDragIndicator(.visible)
+        }
     }
 }
 
@@ -305,6 +327,7 @@ struct MacroClockView: View {
     var hidesDock: Bool = true
 
     @State private var selectedRegime: String = ""
+    @State private var drillTarget: DrillDownTarget? = nil
 
     var body: some View {
         ScrollView {
@@ -361,15 +384,22 @@ struct MacroClockView: View {
                             VStack(spacing: 9) {
                                 ForEach(bucket.assets) { a in
                                     let col = a.avgRet60d >= 0 ? theme.upRed : theme.downGreen
-                                    HStack(spacing: 10) {
-                                        Text(a.name).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink).frame(width: 64, alignment: .leading)
-                                        ProgressBarSlim(ratio: a.winRate / 100.0, color: a.winRate >= 60 ? theme.rawGreen : (a.winRate <= 40 ? theme.rawRed : theme.accent))
-                                            .frame(height: 6.5)
-                                        Text("胜率 \(Fmt.num(a.winRate, digits: 0))%")
-                                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary).frame(width: 64, alignment: .trailing)
-                                        Text(Fmt.signed(a.avgRet60d, digits: 1, suffix: "%"))
-                                            .font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(col).frame(width: 56, alignment: .trailing)
-                                    }
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        drillTarget = .macroClockAsset(assetName: a.name, assetId: clockAssetId(a.id), regimes: rs.regimes)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Text(a.name).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink).frame(width: 64, alignment: .leading)
+                                            ProgressBarSlim(ratio: a.winRate / 100.0, color: a.winRate >= 60 ? theme.rawGreen : (a.winRate <= 40 ? theme.rawRed : theme.accent))
+                                                .frame(height: 6.5)
+                                            Text("胜率 \(Fmt.num(a.winRate, digits: 0))%")
+                                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary).frame(width: 64, alignment: .trailing)
+                                            Text(Fmt.signed(a.avgRet60d, digits: 1, suffix: "%"))
+                                                .font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(col).frame(width: 56, alignment: .trailing)
+                                            Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted.opacity(0.6))
+                                        }
+                                        .contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
                                 }
                             }.radarCard(padding: 13)
                         }
@@ -384,6 +414,17 @@ struct MacroClockView: View {
         .navigationTitle("宏观周期与历史胜率")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .sheet(item: $drillTarget) { target in
+            DrillDownSheetView(target: target)
+                .environmentObject(store)
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(theme.colorScheme)
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func clockAssetId(_ raw: String) -> String? {
+        store.asset(for: raw) != nil ? raw : nil
     }
 
     private func quadrantCanvas(x: Double, y: Double) -> some View {
@@ -438,6 +479,7 @@ struct PlaybookView: View {
 
     @State private var selectedCat: String = "全部"
     @State private var query: String = ""
+    @State private var drillTarget: DrillDownTarget? = nil
 
     private var chapters: [PlaybookChapter] { store.data?.quant?.playbook ?? [] }
 
@@ -486,23 +528,29 @@ struct PlaybookView: View {
 
                 LazyVStack(spacing: 10) {
                     ForEach(filtered) { ch in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(ch.cat).font(.system(size: 10, weight: .bold)).foregroundStyle(theme.accent)
-                                    .padding(.horizontal, 7).padding(.vertical, 2.5).background(Capsule().fill(theme.accent.opacity(0.15)))
-                                Spacer()
-                                Text(ch.id.uppercased()).font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                            }
-                            Text(ch.title).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-                            Text(ch.summary).font(.system(size: 13)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary)
-                            HStack(alignment: .top, spacing: 6) {
-                                Image(systemName: "lightbulb.fill").font(.system(size: 11.5)).foregroundStyle(theme.accent).padding(.top, 2)
-                                Text(ch.keyRule).font(.system(size: 12, weight: .semibold)).lineSpacing(3).foregroundStyle(theme.ink)
-                            }
-                            .padding(9)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(theme.accent.opacity(0.09)))
-                        }.radarCard(padding: 14)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .playbookChapter(ch)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text(ch.cat).font(.system(size: 10, weight: .bold)).foregroundStyle(theme.accent)
+                                        .padding(.horizontal, 7).padding(.vertical, 2.5).background(Capsule().fill(theme.accent.opacity(0.15)))
+                                    Spacer()
+                                    Text(ch.id.uppercased()).font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                    Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
+                                }
+                                Text(ch.title).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
+                                Text(ch.summary).font(.system(size: 13)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "lightbulb.fill").font(.system(size: 11.5)).foregroundStyle(theme.accent).padding(.top, 2)
+                                    Text(ch.keyRule).font(.system(size: 12, weight: .semibold)).lineSpacing(3).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
+                                }
+                                .padding(9)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(theme.accent.opacity(0.09)))
+                            }.radarCard(padding: 14)
+                        }.buttonStyle(ScalePressStyle())
                     }
                 }
             }
@@ -514,5 +562,12 @@ struct PlaybookView: View {
         .navigationTitle("机构量化投研手册")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .sheet(item: $drillTarget) { target in
+            DrillDownSheetView(target: target)
+                .environmentObject(store)
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(theme.colorScheme)
+                .presentationDragIndicator(.visible)
+        }
     }
 }

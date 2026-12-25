@@ -12,6 +12,7 @@ struct MacroView: View {
     @State private var evaZone: String = "all"
     @State private var evaSort: Int = 0
     @State private var query: String = ""
+    @State private var drillTarget: DrillDownTarget? = nil
 
     var body: some View {
         NavigationStack {
@@ -50,6 +51,13 @@ struct MacroView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     RadarToolbarControls(activeSheet: $activeSheet)
                 }
+            }
+            .sheet(item: $drillTarget) { target in
+                DrillDownSheetView(target: target)
+                    .environmentObject(store)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+                    .presentationDragIndicator(.visible)
             }
         }
     }
@@ -198,10 +206,52 @@ struct MacroView: View {
     private func chinaEconomySection(_ ec: CNEconomyPack?, _ cn: CNMacroPack) -> some View {
         if let ec = ec {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                StatTile(title: "制造业 PMI", value: Fmt.num(ec.pmiMfg.last?.value, digits: 1), suffix: ((ec.pmiMfg.last?.value ?? 50) >= 50 ? "扩张" : "收缩"))
-                StatTile(title: "中国 CPI 同比", value: Fmt.signed(ec.cpiYoy.last?.value, digits: 1), suffix: "%")
-                StatTile(title: "中国 PPI 同比", value: Fmt.signed(ec.ppiYoy.last?.value, digits: 1), suffix: "%")
-                StatTile(title: "1Y / 5Y LPR", value: "\(Fmt.num(ec.lpr1y.last?.value, digits: 2))/\(Fmt.num(ec.lpr5y.last?.value, digits: 2))", suffix: "%")
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    drillTarget = .metric(MetricDrillData(
+                        title: "中国官方制造业 PMI", subtitle: "国家统计局月度采购经理指数（72 个月完整序列）",
+                        series: ec.pmiMfg, unit: "", digits: 1, colorKey: "gold", isStep: false,
+                        refLines: [ChartRefLine(value: 50.0, label: "50 荣枯线", color: theme.rawRed)],
+                        formula: "新订单(30%) + 生产(25%) + 从业(20%) + 配送(15%) + 库存(10%)",
+                        insight: "50.0 为景气荣枯线，连续站上 50 代表工业主动补库存与企业盈利预期修复。",
+                        linkedAssetId: "hs300"
+                    ))
+                } label: { StatTile(title: "制造业 PMI", value: Fmt.num(ec.pmiMfg.last?.value, digits: 1), suffix: ((ec.pmiMfg.last?.value ?? 50) >= 50 ? "扩张" : "收缩"), showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    drillTarget = .metric(MetricDrillData(
+                        title: "中国 CPI 同比通胀", subtitle: "居民消费价格指数同比涨幅（% · 72 个月）",
+                        series: ec.cpiYoy, unit: "%", digits: 1, colorKey: "upRed", isStep: false,
+                        refLines: [ChartRefLine(value: 0.0, label: "0% 零线", color: theme.inkMuted)],
+                        formula: "国家统计局月度 CPI 同比增速",
+                        insight: "温和通胀（1%–3%）最利于消费与核心资产盈利扩张；低通胀环境则给央行降息降准留足空间。",
+                        linkedAssetId: nil
+                    ))
+                } label: { StatTile(title: "中国 CPI 同比", value: Fmt.signed(ec.cpiYoy.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    drillTarget = .metric(MetricDrillData(
+                        title: "中国 PPI 同比通胀", subtitle: "工业生产者出厂价格同比（% · 72 个月）",
+                        series: ec.ppiYoy, unit: "%", digits: 1, colorKey: "teal", isStep: false,
+                        refLines: [ChartRefLine(value: 0.0, label: "0% 零线", color: theme.inkMuted)],
+                        formula: "国家统计局月度 PPI 同比增速",
+                        insight: "PPI 拐头向上通常领先周期股、铜油大宗商品及工业企业利润增速修复。",
+                        linkedAssetId: "copper"
+                    ))
+                } label: { StatTile(title: "中国 PPI 同比", value: Fmt.signed(ec.ppiYoy.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    drillTarget = .metric(MetricDrillData(
+                        title: "中国 5 年期以上 LPR 报价", subtitle: "房贷与中长期企业贷款定价基准（% · 90 期）",
+                        series: ec.lpr5y, unit: "%", digits: 2, colorKey: "purple", isStep: true, refLines: [],
+                        formula: "全国银行间同业拆借中心每月 20 日公布 LPR",
+                        insight: "5Y LPR 下调直接降低居民房贷与企业中长期融资成本，利好地产链、红利与权益估值。",
+                        linkedAssetId: "bondCn10"
+                    ))
+                } label: { StatTile(title: "1Y / 5Y LPR", value: "\(Fmt.num(ec.lpr1y.last?.value, digits: 2))/\(Fmt.num(ec.lpr5y.last?.value, digits: 2))", suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
             }
 
             if ec.pmiMfg.count >= 4 {
@@ -280,14 +330,19 @@ struct MacroView: View {
     private func usRatesAndFedSection(_ us: USMacroPack, _ fed: FedPack) -> some View {
         if !us.tipsCurve.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
-                SectionHeaderRow(title: "美国 TIPS 实际收益率期限结构", trailing: "5Y → 30Y")
+                SectionHeaderRow(title: "美国 TIPS 实际收益率期限结构", trailing: "点任意期限看曲线分析")
                 HStack(spacing: 7) {
                     ForEach(us.tipsCurve) { node in
-                        VStack(spacing: 4) {
-                            Text(node.term).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                            Text("\(Fmt.num(node.yield, digits: 2))%").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
-                        }.frame(maxWidth: .infinity).padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.85)))
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .tipsCurve(selectedTerm: node.term)
+                        } label: {
+                            VStack(spacing: 4) {
+                                Text(node.term).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                Text("\(Fmt.num(node.yield, digits: 2))%").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                            }.frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.85)))
+                        }.buttonStyle(ScalePressStyle())
                     }
                 }.radarCard(padding: 12)
             }
@@ -311,7 +366,21 @@ struct MacroView: View {
             HStack {
                 Text("美国联邦总国债规模").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                 Spacer()
-                Text("年化利息 $\(Fmt.num(us.interest.series.last?.value, digits: 0))B").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    drillTarget = .metric(MetricDrillData(
+                        title: "美国联邦国债年化利息支出", subtitle: "高利率下财政付息压力演进（十亿美元/年）",
+                        series: us.interest.series, unit: "B$", digits: 0, colorKey: "upRed", isStep: false, refLines: [],
+                        formula: "FRED: A091RC1Q027SBEA 联邦利息支出年化值",
+                        insight: "利息支出突破万亿美元大关会形成「财政主导」约束，倒逼长期实际利率上限与美元信用重估（利好黄金）。",
+                        linkedAssetId: "gold"
+                    ))
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("年化利息 $\(Fmt.num(us.interest.series.last?.value, digits: 0))B")
+                        Image(systemName: "arrow.up.right").font(.system(size: 9.5, weight: .bold))
+                    }.font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
+                }
             }
             InteractiveSeriesChart(points: us.debt.series, accentColor: theme.accent, unit: "T$", digits: 2, defaultRange: .y5, height: 185)
         }.radarCard()
@@ -331,23 +400,29 @@ struct MacroView: View {
             InteractiveSeriesChart(points: fed.series, accentColor: theme.accent, unit: "%", digits: 2, defaultRange: .all, isStep: true, height: 210)
         }.radarCard(highlight: true)
 
-        SectionHeaderRow(title: "美联储历史政策拐点档案", trailing: "近 35 年 14 次转折")
+        SectionHeaderRow(title: "美联储历史政策拐点档案", trailing: "点任意拐点看历史档案")
 
         VStack(spacing: 9) {
             ForEach(fed.turns.reversed()) { turn in
                 let isCut = turn.change < 0
-                HStack(alignment: .top, spacing: 12) {
-                    Circle().fill(isCut ? theme.rawGreen : theme.rawRed).frame(width: 10, height: 10).padding(.top, 5)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text(turn.date).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
-                            DeltaPill(text: "\(turn.change > 0 ? "加息 +" : "降息 ")\(Int(turn.change))bp", direction: isCut ? -1 : 1)
-                            Spacer()
-                            Text("至 \(turn.level)%").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    drillTarget = .fedTurn(turn: turn, allTurns: fed.turns)
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Circle().fill(isCut ? theme.rawGreen : theme.rawRed).frame(width: 10, height: 10).padding(.top, 5)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(turn.date).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                                DeltaPill(text: "\(turn.change > 0 ? "加息 +" : "降息 ")\(Int(turn.change))bp", direction: isCut ? -1 : 1)
+                                Spacer()
+                                Text("至 \(turn.level)%").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.6))
+                            }
+                            Text(turn.reason).font(.system(size: 13)).lineSpacing(3).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
                         }
-                        Text(turn.reason).font(.system(size: 13)).lineSpacing(3).foregroundStyle(theme.inkSecondary)
-                    }
-                }.radarCard(padding: 13)
+                    }.radarCard(padding: 13)
+                }.buttonStyle(ScalePressStyle())
             }
         }
     }

@@ -7,6 +7,7 @@ struct LiquidityView: View {
     @Binding var activeSheet: ActiveProSheet?
 
     @State private var segment: Int = 0 // 0=GLI全球, 1=CLI中国, 2=净流动性, 3=货币降准
+    @State private var drillTarget: DrillDownTarget? = nil
 
     var body: some View {
         NavigationStack {
@@ -46,6 +47,13 @@ struct LiquidityView: View {
                     RadarToolbarControls(activeSheet: $activeSheet)
                 }
             }
+            .sheet(item: $drillTarget) { target in
+                DrillDownSheetView(target: target)
+                    .environmentObject(store)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -71,30 +79,36 @@ struct LiquidityView: View {
                     .background(Capsule().fill(rCol.opacity(0.16)))
             }
 
-            // 四维支柱归因网格（2×2）
+            // 四维支柱归因网格（2×2 · 全部可点入拆解该支柱底层因子）
             if let pillars = pack.pillars, !pillars.isEmpty {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(pillars) { p in
                         let pCol = p.avgEase >= 55 ? theme.rawGreen : (p.avgEase <= 35 ? theme.rawRed : theme.accent)
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(p.pillar).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkSecondary)
-                                Spacer()
-                                Text("\(Fmt.num(p.weight, digits: 0))%").font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .pillar(indexTitle: title, pillar: p, allFactors: pack.factors)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 4) {
+                                    Text(p.pillar).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                                    Spacer()
+                                    Text("\(Fmt.num(p.weight, digits: 0))%").font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                    Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.accent.opacity(0.75))
+                                }
+                                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                    Text(Fmt.num(p.avgEase, digits: 1))
+                                        .font(.system(size: 16.5, weight: .bold, design: .monospaced)).monospacedDigit()
+                                        .foregroundStyle(pCol)
+                                    Text("+\(Fmt.num(p.contribution, digits: 1))")
+                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(theme.inkMuted)
+                                }
+                                ProgressBarSlim(ratio: p.avgEase / 100.0, color: pCol).frame(height: 4.5)
                             }
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                Text(Fmt.num(p.avgEase, digits: 1))
-                                    .font(.system(size: 16.5, weight: .bold, design: .monospaced)).monospacedDigit()
-                                    .foregroundStyle(pCol)
-                                Text("+\(Fmt.num(p.contribution, digits: 1))")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(theme.inkMuted)
-                            }
-                            ProgressBarSlim(ratio: p.avgEase / 100.0, color: pCol).frame(height: 4.5)
-                        }
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary.opacity(0.8))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8)))
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary.opacity(0.8))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8)))
+                        }.buttonStyle(ScalePressStyle())
                     }
                 }
             }
@@ -115,8 +129,8 @@ struct LiquidityView: View {
         }
         .radarCard(highlight: true)
 
-        // 2. 透明因子权重拆解列表（点击对应资产直达 K 线大屏）
-        SectionHeaderRow(title: "透明因子权重拆解（\(pack.factorCount)/\(pack.totalFactors) · 覆盖 \(Fmt.num(pack.coverage, digits: 0))%）", trailing: "点入看单因子K线")
+        // 2. 透明因子权重拆解列表（100% 全部因子可点击查看细分数据）
+        SectionHeaderRow(title: "透明因子权重拆解（\(pack.factorCount)/\(pack.totalFactors) · 覆盖 \(Fmt.num(pack.coverage, digits: 0))%）", trailing: "全因子可点入详情")
 
         VStack(spacing: 9) {
             ForEach(pack.factors) { f in
@@ -125,7 +139,12 @@ struct LiquidityView: View {
                         factorCardBody(f, linked: true)
                     }.buttonStyle(ScalePressStyle())
                 } else {
-                    factorCardBody(f, linked: false)
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        drillTarget = .factor(factor: f, indexName: title)
+                    } label: {
+                        factorCardBody(f, linked: true)
+                    }.buttonStyle(ScalePressStyle())
                 }
             }
         }
@@ -187,10 +206,49 @@ struct LiquidityView: View {
     @ViewBuilder
     private func netLiquiditySection(_ nl: NetLiquidityPack) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            StatTile(title: "美元净流动性", value: "$\(Fmt.num(nl.latest, digits: 2))", suffix: "万亿")
-            StatTile(title: "Fed SOMA 资产表", value: "$\(Fmt.num(nl.latestFed, digits: 2))", suffix: "万亿")
-            StatTile(title: "财政部 TGA 账户", value: "$\(Fmt.num(nl.latestTga, digits: 2))", suffix: "万亿")
-            StatTile(title: "隔夜逆回购 RRP", value: "$\(Fmt.num(nl.latestRrp, digits: 3))", suffix: "万亿")
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "华尔街美元净流动性", subtitle: "真正流入全球银行体系与风险资产的美元净储备（万亿美元）",
+                    series: nl.net, unit: "T$", digits: 2, colorKey: "gold", isStep: false, refLines: [],
+                    formula: "Net Liquidity = Fed SOMA 总资产 − 财政部 TGA − 隔夜逆回购 ON RRP",
+                    insight: "美元净流动性扩张往往直接推升纳指、黄金与加密资产估值；TGA 抽水或 Fed 缩表则会收紧美元水龙头。",
+                    linkedAssetId: "netLiq"
+                ))
+            } label: { StatTile(title: "美元净流动性", value: "$\(Fmt.num(nl.latest, digits: 2))", suffix: "万亿", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "美联储 SOMA 资产表规模", subtitle: "美联储每周公布总资产余额 WALCL（万亿美元）",
+                    series: nl.fed, unit: "T$", digits: 2, colorKey: "blue", isStep: false, refLines: [],
+                    formula: "Fed Total Assets (FRED: WALCL)",
+                    insight: "QE 扩表直接向金融体系注入基础美元储备；QT 缩表则持续回收存量流动性。",
+                    linkedAssetId: "netLiq"
+                ))
+            } label: { StatTile(title: "Fed SOMA 资产表", value: "$\(Fmt.num(nl.latestFed, digits: 2))", suffix: "万亿", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "美国财政部 TGA 一般账户", subtitle: "财政部在美联储的现金存款余额 WTREGEN（万亿美元）",
+                    series: nl.tga, unit: "T$", digits: 2, colorKey: "upRed", isStep: false, refLines: [],
+                    formula: "Treasury General Account (FRED: WTREGEN)",
+                    insight: "TGA 余额上升（发债收税）等于从市场抽走美元流动性；财政部花钱释放 TGA 等于向市场注入活水。",
+                    linkedAssetId: "netLiq"
+                ))
+            } label: { StatTile(title: "财政部 TGA 账户", value: "$\(Fmt.num(nl.latestTga, digits: 2))", suffix: "万亿", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "美联储隔夜逆回购 ON RRP", subtitle: "货币市场基金停泊在美联储的冗余现金（万亿美元）",
+                    series: nl.rrp, unit: "T$", digits: 3, colorKey: "teal", isStep: false, refLines: [],
+                    formula: "Overnight Reverse Repo (FRED: RRPONTSYD)",
+                    insight: "ON RRP 下降代表货币基金资金回流至国债与风险市场（隐性放水）；耗尽后财政发债将更直接冲击银行准备金。",
+                    linkedAssetId: "netLiq"
+                ))
+            } label: { StatTile(title: "隔夜逆回购 RRP", value: "$\(Fmt.num(nl.latestRrp, digits: 3))", suffix: "万亿", showChevron: true) }.buttonStyle(ScalePressStyle())
         }
 
         VStack(alignment: .leading, spacing: 10) {
@@ -226,10 +284,50 @@ struct LiquidityView: View {
         let scSeries = computeScissor(cn.m1yoy, cn.m2yoy)
 
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            StatTile(title: "中国 M1 同比", value: Fmt.num(m1, digits: 1), suffix: "%")
-            StatTile(title: "中国 M2 同比", value: Fmt.num(m2, digits: 1), suffix: "%")
-            StatTile(title: "M1 − M2 剪刀差", value: Fmt.signed(scVal, digits: 1), suffix: "pct")
-            StatTile(title: "法定准备金率 RRR", value: Fmt.num(cn.rrr.last?.value, digits: 2), suffix: "%")
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "中国狭义货币 M1 同比", subtitle: "流通中现金 + 活期存款同比增速（% · 月度）",
+                    series: cn.m1yoy, unit: "%", digits: 1, colorKey: "upRed", isStep: false, refLines: [],
+                    formula: "人民银行月度 M1 同比增速",
+                    insight: "M1 反映企业活期经营与投资意愿，是 A 股盈利周期和顺周期资产最领先的货币活化指标。",
+                    linkedAssetId: nil
+                ))
+            } label: { StatTile(title: "中国 M1 同比", value: Fmt.num(m1, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "中国广义货币 M2 同比", subtitle: "全社会货币供应总量同比增速（% · 月度）",
+                    series: cn.m2yoy, unit: "%", digits: 1, colorKey: "blue", isStep: false, refLines: [],
+                    formula: "人民银行月度 M2 同比增速",
+                    insight: "M2 衡量宏观货币投放总闸门，稳健增长为股债资产提供基础信用底座。",
+                    linkedAssetId: nil
+                ))
+            } label: { StatTile(title: "中国 M2 同比", value: Fmt.num(m2, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "M1 − M2 货币剪刀差", subtitle: "资金活化度指标（百分点 · 越高代表资金脱虚向实越快）",
+                    series: scSeries, unit: "pct", digits: 1, colorKey: "gold", isStep: false,
+                    refLines: [ChartRefLine(value: 0, label: "0 零轴", color: theme.inkMuted)],
+                    formula: "剪刀差 = M1 同比(%) − M2 同比(%)",
+                    insight: "剪刀差自底部回升往往领先 A 股核心蓝筹与大宗商品拐点 3–6 个月，是 CLI 模型核心权重因子。",
+                    linkedAssetId: nil
+                ))
+            } label: { StatTile(title: "M1 − M2 剪刀差", value: Fmt.signed(scVal, digits: 1), suffix: "pct", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "大型机构存款准备金率 RRR", subtitle: "人民银行历次降准/升准阶梯轨迹（% · 共 \(cn.rrr.count) 次调整）",
+                    series: cn.rrr, unit: "%", digits: 2, colorKey: "teal", isStep: true, refLines: [],
+                    formula: "中国人民银行大型存款类金融机构法定 RRR",
+                    insight: "每次下调准备金率 25bp 约释放 5,000 亿元长期低成本银行资金，直接缓释流动性压力。",
+                    linkedAssetId: nil
+                ))
+            } label: { StatTile(title: "法定准备金率 RRR", value: Fmt.num(cn.rrr.last?.value, digits: 2), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
         }
 
         VStack(alignment: .leading, spacing: 10) {

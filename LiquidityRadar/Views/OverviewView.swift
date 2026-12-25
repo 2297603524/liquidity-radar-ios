@@ -6,6 +6,7 @@ struct OverviewView: View {
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
     @Binding var selectedTab: Int
+    @State private var drillTarget: DrillDownTarget? = nil
 
     var body: some View {
         NavigationStack {
@@ -44,29 +45,44 @@ struct OverviewView: View {
                     RadarToolbarControls(activeSheet: $activeSheet)
                 }
             }
+            .sheet(item: $drillTarget) { target in
+                DrillDownSheetView(target: target)
+                    .environmentObject(store)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
     private var marketSessionsStrip: some View {
         let sessions = MarketSessionStatus.currentSessions()
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
-                ForEach(sessions) { s in
-                    HStack(spacing: 5) {
-                        Circle().fill(s.isOpen ? theme.rawGreen : theme.inkMuted.opacity(0.45)).frame(width: 6.5, height: 6.5)
-                        Text(s.name).font(.system(size: 11, weight: .bold)).foregroundStyle(theme.ink)
-                        Text(s.statusText).font(.system(size: 10.5, weight: .medium)).foregroundStyle(s.isOpen ? theme.rawGreen : theme.inkMuted)
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            drillTarget = .marketSessions
+        } label: {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(sessions) { s in
+                        HStack(spacing: 5) {
+                            Circle().fill(s.isOpen ? theme.rawGreen : theme.inkMuted.opacity(0.45)).frame(width: 6.5, height: 6.5)
+                            Text(s.name).font(.system(size: 11, weight: .bold)).foregroundStyle(theme.ink)
+                            Text(s.statusText).font(.system(size: 10.5, weight: .medium)).foregroundStyle(s.isOpen ? theme.rawGreen : theme.inkMuted)
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 4.5)
+                        .background(Capsule().fill(theme.card).overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.8)))
                     }
-                    .padding(.horizontal, 9).padding(.vertical, 4.5)
-                    .background(Capsule().fill(theme.card).overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.8)))
-                }
-                Text(store.lastSyncText)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(theme.inkMuted)
+                    HStack(spacing: 4) {
+                        Text(store.lastSyncText)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(theme.inkMuted)
+                        Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.accent)
+                    }
                     .padding(.horizontal, 8).padding(.vertical, 4.5)
                     .background(Capsule().fill(theme.cardSecondary.opacity(0.75)))
+                }
             }
-        }
+        }.buttonStyle(.plain)
     }
 
     private var liveTickerStrip: some View {
@@ -118,7 +134,7 @@ struct OverviewView: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(Capsule().fill(theme.accent.opacity(0.15)))
                 Spacer()
-                Text("v6.0 TITAN").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Text("v6.1 TITAN").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -143,8 +159,8 @@ struct OverviewView: View {
                 }.buttonStyle(ScalePressStyle())
 
                 Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { selectedTab = 2 }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    drillTarget = .fearGreed
                 } label: {
                     RadialLiquidityGauge(title: "市场恐贪", value: fg.score, tag: fg.label, customColor: theme.blue)
                 }.buttonStyle(ScalePressStyle())
@@ -321,42 +337,47 @@ struct OverviewView: View {
     private func breadthAndSouthboundCard(_ d: V5Snapshot) -> some View {
         let br = d.capital.breadth, sb = d.capital.southbound
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeaderRow(title: "A 股实时宽度与南向资金", trailing: br.updated.isEmpty ? sb.date : br.updated)
-            VStack(alignment: .leading, spacing: 11) {
-                HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("沪深成交额").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                        Text("\(Fmt.num(br.turnoverYi, digits: 0)) 亿").font(.system(size: 16.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("南向单日").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                        Text(Fmt.signed(sb.netYi, digits: 1, suffix: "亿")).font(.system(size: 16.5, weight: .bold, design: .monospaced)).foregroundStyle(sb.netYi >= 0 ? theme.upRed : theme.downGreen)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("南向20日").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                        Text(Fmt.signed(sb.sum20Yi, digits: 0, suffix: "亿")).font(.system(size: 16.5, weight: .bold, design: .monospaced)).foregroundStyle(sb.sum20Yi >= 0 ? theme.upRed : theme.downGreen)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                HStack {
-                    Text("涨 \(br.up) 家 (\(Fmt.num(br.upRatio, digits: 1))%)").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.upRed)
-                    Spacer()
-                    Text("跌 \(br.down) 家").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.downGreen)
-                }
-                GeometryReader { geo in
-                    HStack(spacing: 2) {
-                        Capsule().fill(theme.upRed).frame(width: max(8, geo.size.width * min(max(br.upRatio / 100.0, 0.05), 0.95)))
-                        Capsule().fill(theme.downGreen)
+            SectionHeaderRow(title: "A 股实时宽度与南向资金", trailing: "点入看60日流水 ›")
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .breadthAndSouthbound
+            } label: {
+                VStack(alignment: .leading, spacing: 11) {
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("沪深成交额").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                            Text("\(Fmt.num(br.turnoverYi, digits: 0)) 亿").font(.system(size: 16.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("南向单日").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                            Text(Fmt.signed(sb.netYi, digits: 1, suffix: "亿")).font(.system(size: 16.5, weight: .bold, design: .monospaced)).foregroundStyle(sb.netYi >= 0 ? theme.upRed : theme.downGreen)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("南向20日").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                            Text(Fmt.signed(sb.sum20Yi, digits: 0, suffix: "亿")).font(.system(size: 16.5, weight: .bold, design: .monospaced)).foregroundStyle(sb.sum20Yi >= 0 ? theme.upRed : theme.downGreen)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
                     }
-                }.frame(height: 7)
-            }.radarCard(padding: 14)
+
+                    HStack {
+                        Text("涨 \(br.up) 家 (\(Fmt.num(br.upRatio, digits: 1))%)").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.upRed)
+                        Spacer()
+                        Text("跌 \(br.down) 家").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.downGreen)
+                    }
+                    GeometryReader { geo in
+                        HStack(spacing: 2) {
+                            Capsule().fill(theme.upRed).frame(width: max(8, geo.size.width * min(max(br.upRatio / 100.0, 0.05), 0.95)))
+                            Capsule().fill(theme.downGreen)
+                        }
+                    }.frame(height: 7)
+                }.radarCard(padding: 14)
+            }.buttonStyle(ScalePressStyle())
         }
     }
 
     @ViewBuilder
     private func globalQuotesCard(_ d: V5Snapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeaderRow(title: "全球 15 大跨资产盘口", trailing: "带 › 可点入K线详情")
+            SectionHeaderRow(title: "全球 15 大跨资产盘口", trailing: "全量可点看细分详情")
             VStack(spacing: 0) {
                 ForEach(Array(d.markets.quotes.enumerated()), id: \.element.id) { idx, row in
                     if let aid = store.assetId(forQuoteCode: row.code), let dest = store.asset(for: aid) {
@@ -364,7 +385,12 @@ struct OverviewView: View {
                             quoteRowContent(row, linked: true)
                         }.buttonStyle(.plain)
                     } else {
-                        quoteRowContent(row, linked: false)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .globalQuote(row)
+                        } label: {
+                            quoteRowContent(row, linked: true)
+                        }.buttonStyle(.plain)
                     }
                     if idx < d.markets.quotes.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }
                 }

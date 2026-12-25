@@ -45,7 +45,7 @@ struct AssetDetailView: View {
     }
 
     private var shareSummary: String {
-        "【流动性雷达 v5.5】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
+        "【流动性雷达 v6.1 TITAN】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
     }
 
     var body: some View {
@@ -175,10 +175,17 @@ struct AssetDetailView: View {
 struct StatTile: View {
     @Environment(\.radarTheme) private var theme
     let title: String; let value: String; let suffix: String
+    var showChevron: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.inkMuted)
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                Spacer(minLength: 0)
+                if showChevron {
+                    Image(systemName: "arrow.up.right").font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.accent.opacity(0.75))
+                }
+            }
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value).font(.system(size: 17, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.72)
                 if !suffix.isEmpty { Text(suffix).font(.system(size: 11)).foregroundStyle(theme.inkMuted) }

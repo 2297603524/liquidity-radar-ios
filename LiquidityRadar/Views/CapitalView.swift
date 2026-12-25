@@ -11,6 +11,7 @@ struct CapitalView: View {
     @State private var chipMode: Int = 0 // 0=最集中Top12, 1=最分散Top8
     @State private var etfCatFilter: String = "全部"
     @State private var indSort: Int = 0
+    @State private var drillTarget: DrillDownTarget? = nil
 
     var body: some View {
         NavigationStack {
@@ -52,6 +53,13 @@ struct CapitalView: View {
                     RadarToolbarControls(activeSheet: $activeSheet)
                 }
             }
+            .sheet(item: $drillTarget) { target in
+                DrillDownSheetView(target: target)
+                    .environmentObject(store)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -85,25 +93,32 @@ struct CapitalView: View {
                 }
 
                 VStack(spacing: 10) {
-                    ForEach(activeRows) { r in
+                    ForEach(Array(activeRows.enumerated()), id: \.element.id) { idx, r in
                         let col = r.netYi >= 0 ? theme.upRed : theme.downGreen
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Text(r.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                                DeltaPill(text: Fmt.signed(r.pct, digits: 2, suffix: "%"), direction: r.pct > 0 ? 1 : (r.pct < 0 ? -1 : 0))
-                                if let lead = r.leadStock, !lead.isEmpty {
-                                    Text("领 \(lead)")
-                                        .font(.system(size: 10, weight: .medium)).foregroundStyle(theme.inkMuted)
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Capsule().fill(theme.cardSecondary))
-                                        .lineLimit(1)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .sector(row: r, isConcept: sectorMode == 1, rank: idx + 1, total: activeRows.count, peers: activeRows)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Text(r.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                                    DeltaPill(text: Fmt.signed(r.pct, digits: 2, suffix: "%"), direction: r.pct > 0 ? 1 : (r.pct < 0 ? -1 : 0))
+                                    if let lead = r.leadStock, !lead.isEmpty {
+                                        Text("领 \(lead)")
+                                            .font(.system(size: 10, weight: .medium)).foregroundStyle(theme.inkMuted)
+                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Capsule().fill(theme.cardSecondary))
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Text(Fmt.signed(r.netYi, digits: 2, suffix: " 亿"))
+                                        .font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                                    Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.6))
                                 }
-                                Spacer(minLength: 4)
-                                Text(Fmt.signed(r.netYi, digits: 2, suffix: " 亿"))
-                                    .font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                                ProgressBarSlim(ratio: abs(r.netYi) / maxAbs, color: col).frame(height: 5)
                             }
-                            ProgressBarSlim(ratio: abs(r.netYi) / maxAbs, color: col).frame(height: 5)
-                        }
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                     }
                 }
             }.radarCard()
@@ -131,8 +146,22 @@ struct CapitalView: View {
         let stockRows = stockDir == 0 ? (tf?.stockInflow ?? []) : (tf?.stockOutflow ?? [])
 
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            StatTile(title: "港股通南向单日", value: Fmt.signed(sb.netYi, digits: 2), suffix: "亿元")
-            StatTile(title: "港股通近20日累计", value: Fmt.signed(sb.sum20Yi, digits: 1), suffix: "亿元")
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "港股通南向资金每日净买", subtitle: "沪深港股通合并每日净流入流出历史流水（亿元）",
+                    series: sb.series, unit: "亿", digits: 2, colorKey: "upRed", isStep: false,
+                    refLines: [ChartRefLine(value: 0, label: "0轴", color: theme.inkMuted)],
+                    formula: "沪港通南向净买 + 深港通南向净买",
+                    insight: "南向资金持续净买入代表内地公募/险资/个人资金系统性增配高股息及科技龙头港股。",
+                    linkedAssetId: "hkHSI"
+                ))
+            } label: { StatTile(title: "港股通南向单日", value: Fmt.signed(sb.netYi, digits: 2), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .breadthAndSouthbound
+            } label: { StatTile(title: "港股通近20日累计", value: Fmt.signed(sb.sum20Yi, digits: 1), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
         }
 
         // 场内/个股实时主力资金 Top 20
@@ -141,7 +170,7 @@ struct CapitalView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("全市场主力资金龙头榜").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("实时追踪机构大单净流入 / 净流出前 20 名").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                        Text("点任意标的看主力占比、成交拆解与同榜对比").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                     }
                     Spacer()
                     FluidSegmentedBar(options: [(0, "净流入20"), (1, "净流出20")], selection: $stockDir).frame(width: 146)
@@ -150,22 +179,29 @@ struct CapitalView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(stockRows.enumerated()), id: \.element.id) { idx, s in
                         let col = s.netYi >= 0 ? theme.upRed : theme.downGreen
-                        HStack(spacing: 10) {
-                            Text("\(idx + 1)").font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(idx < 3 ? theme.accent : theme.inkMuted).frame(width: 20, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.name).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                                Text("\(s.code) · 现价 \(Fmt.num(s.price, digits: 2)) · 占比 \(Fmt.num(s.mainRatio, digits: 1))%")
-                                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .stockFlow(row: s, isOutflow: stockDir == 1, rank: idx + 1, peers: stockRows)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text("\(idx + 1)").font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(idx < 3 ? theme.accent : theme.inkMuted).frame(width: 20, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(s.name).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                                    Text("\(s.code) · 现价 \(Fmt.num(s.price, digits: 2)) · 占比 \(Fmt.num(s.mainRatio, digits: 1))%")
+                                        .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                }
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 3) {
+                                    Text(Fmt.signed(s.netYi, digits: 2, suffix: " 亿"))
+                                        .font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                                    DeltaPill(text: Fmt.signed(s.pct, digits: 2, suffix: "%"), direction: s.pct > 0 ? 1 : (s.pct < 0 ? -1 : 0))
+                                }
+                                Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted.opacity(0.6))
                             }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text(Fmt.signed(s.netYi, digits: 2, suffix: " 亿"))
-                                    .font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(col)
-                                DeltaPill(text: Fmt.signed(s.pct, digits: 2, suffix: "%"), direction: s.pct > 0 ? 1 : (s.pct < 0 ? -1 : 0))
-                            }
-                        }
-                        .padding(.vertical, 8.5)
+                            .padding(.vertical, 8.5)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                         if idx < stockRows.count - 1 { Divider().overlay(theme.hairline) }
                     }
                 }
@@ -178,7 +214,7 @@ struct CapitalView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("港股通南向十大成交活跃股").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("沪深港股通合并统计（亿港元 · \(hk[0].date)）").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                        Text("点击看买入/卖出多空博弈强度（亿港元 · \(hk[0].date)）").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                     }
                     Spacer()
                 }
@@ -186,22 +222,30 @@ struct CapitalView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(hk.enumerated()), id: \.element.id) { idx, row in
                         let col = row.netBuyYi >= 0 ? theme.upRed : theme.downGreen
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 5) {
-                                    Text(row.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                                    Text(row.code).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .hkActive(row: row, rank: idx + 1, allRows: hk)
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(row.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                                        Text(row.code).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                    }
+                                    Text("成交 \(Fmt.num(row.dealYi, digits: 1))亿 · 买 \(Fmt.num(row.buyYi, digits: 1)) / 卖 \(Fmt.num(row.sellYi, digits: 1))")
+                                        .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                 }
-                                Text("成交 \(Fmt.num(row.dealYi, digits: 1))亿 · 买 \(Fmt.num(row.buyYi, digits: 1)) / 卖 \(Fmt.num(row.sellYi, digits: 1))")
-                                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 3) {
+                                    Text(Fmt.signed(row.netBuyYi, digits: 2, suffix: " 亿"))
+                                        .font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                                    DeltaPill(text: Fmt.signed(row.pct, digits: 2, suffix: "%"), direction: row.pct > 0 ? 1 : (row.pct < 0 ? -1 : 0))
+                                }
+                                Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted.opacity(0.6))
                             }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text(Fmt.signed(row.netBuyYi, digits: 2, suffix: " 亿"))
-                                    .font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
-                                DeltaPill(text: Fmt.signed(row.pct, digits: 2, suffix: "%"), direction: row.pct > 0 ? 1 : (row.pct < 0 ? -1 : 0))
-                            }
-                        }.padding(.vertical, 8.5)
+                            .padding(.vertical, 8.5)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                         if idx < hk.count - 1 { Divider().overlay(theme.hairline) }
                     }
                 }
@@ -227,10 +271,52 @@ struct CapitalView: View {
     private func marginSection(_ m: MarginPack) -> some View {
         let sum20 = m.net.suffix(20).map(\.value).reduce(0, +)
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            StatTile(title: "融资余额", value: Fmt.num(m.financing.last?.value, digits: 0), suffix: "亿元")
-            StatTile(title: "单日净买入", value: Fmt.signed(m.net.last?.value, digits: 2), suffix: "亿元")
-            StatTile(title: "近20日累计净买", value: Fmt.signed(sum20, digits: 1), suffix: "亿元")
-            StatTile(title: "占流通市值比", value: Fmt.num(m.ratio.last?.value, digits: 2), suffix: "%")
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "沪深北融资余额", subtitle: "全市场杠杆资金存量（亿元）",
+                    series: m.financing, unit: "亿", digits: 0, colorKey: "upRed", isStep: false, refLines: [],
+                    formula: "沪市 + 深市 + 北交所融资余额合计",
+                    insight: "融资余额趋势上行体现高风险偏好资金积极入场，是中小盘与科技成长行情的重要杠杆推力。",
+                    linkedAssetId: "margin"
+                ))
+            } label: { StatTile(title: "融资余额", value: Fmt.num(m.financing.last?.value, digits: 0), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "两融单日净买入", subtitle: "每日融资买入额 − 偿还额（亿元）",
+                    series: m.net, unit: "亿", digits: 2, colorKey: "gold", isStep: false,
+                    refLines: [ChartRefLine(value: 0, label: "0轴", color: theme.inkMuted)],
+                    formula: "当日融资余额 − 前一日融资余额",
+                    insight: "连续正净买体现杠杆情绪加速升温；大幅单日净流出常见于市场急跌去杠杆阶段。",
+                    linkedAssetId: "margin"
+                ))
+            } label: { StatTile(title: "单日净买入", value: Fmt.signed(m.net.last?.value, digits: 2), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "近 20 日两融净买入追踪", subtitle: "近一月累计净买入 \(Fmt.signed(sum20, digits: 1, suffix: "亿元"))",
+                    series: Array(m.net.suffix(60)), unit: "亿", digits: 2, colorKey: "upRed", isStep: false,
+                    refLines: [ChartRefLine(value: 0, label: "0轴", color: theme.inkMuted)],
+                    formula: "近 20 个交易日两融日净买入之和",
+                    insight: "20 日维度过滤了单日噪声，更准确地刻画杠杆资金的中期扩张或收缩趋势。",
+                    linkedAssetId: "margin"
+                ))
+            } label: { StatTile(title: "近20日累计净买", value: Fmt.signed(sum20, digits: 1), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                drillTarget = .metric(MetricDrillData(
+                    title: "两融占流通市值比例", subtitle: "全市场杠杆拥挤度温度计（%）",
+                    series: m.ratio, unit: "%", digits: 2, colorKey: "gold", isStep: false,
+                    refLines: [ChartRefLine(value: 2.5, label: "2.5% 活跃线", color: theme.accent)],
+                    formula: "两融总余额 ÷ A 股总流通市值 × 100%",
+                    insight: "高于 2.5% 反映市场进入高活跃博弈区；处于历史低位往往对应悲观情绪出清。",
+                    linkedAssetId: "margin"
+                ))
+            } label: { StatTile(title: "占流通市值比", value: Fmt.num(m.ratio.last?.value, digits: 2), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
         }
 
         VStack(alignment: .leading, spacing: 10) {
@@ -259,16 +345,25 @@ struct CapitalView: View {
     private func etfSection(_ pack: EtfPack) -> some View {
         if !pack.sectorFlows.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
-                SectionHeaderRow(title: "6 大板块 ETF 近 20 日净流入", trailing: "长线配置风向")
+                SectionHeaderRow(title: "6 大板块 ETF 近 20 日净流入", trailing: "点入看对应ETF明细")
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
                     ForEach(pack.sectorFlows) { sf in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(sf.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
-                            Text(Fmt.signed(sf.net20Yi, digits: 1, suffix: " 亿"))
-                                .font(.system(size: 16.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(sf.net20Yi >= 0 ? theme.upRed : theme.downGreen)
-                            Text("最新日 \(Fmt.signed(sf.lastYi, digits: 1)) 亿").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                        }.frame(maxWidth: .infinity, alignment: .leading).radarCard(padding: 12)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            drillTarget = .etfSector(flow: sf, funds: pack.funds)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(sf.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right").font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.accent.opacity(0.75))
+                                }
+                                Text(Fmt.signed(sf.net20Yi, digits: 1, suffix: " 亿"))
+                                    .font(.system(size: 16.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(sf.net20Yi >= 0 ? theme.upRed : theme.downGreen)
+                                Text("最新日 \(Fmt.signed(sf.lastYi, digits: 1)) 亿").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            }.frame(maxWidth: .infinity, alignment: .leading).radarCard(padding: 12)
+                        }.buttonStyle(ScalePressStyle())
                     }
                 }
             }
@@ -347,26 +442,32 @@ struct CapitalView: View {
                 ForEach(chipRows) { s in
                     let isConc = s.chg < 0
                     let col = isConc ? theme.rawGreen : theme.rawRed
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(s.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(Fmt.signed(s.chg, digits: 1, suffix: "%"))
-                                .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
-                        }
-                        HStack {
-                            Text("\(s.code) · \(formatHolders(s.holders))")
-                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                            Spacer()
-                            if let px = s.price, px > 0 {
-                                Text("¥\(Fmt.num(px, digits: 2))")
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        drillTarget = .chipStock(row: s, median: chips.median, marketRatio: chips.ratio, totalStocks: chips.total, trend: chips.trend)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(s.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(Fmt.signed(s.chg, digits: 1, suffix: "%"))
+                                    .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                            }
+                            HStack {
+                                Text("\(s.code) · \(formatHolders(s.holders))")
+                                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                Spacer()
+                                if let px = s.price, px > 0 {
+                                    Text("¥\(Fmt.num(px, digits: 2))")
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                }
+                                Image(systemName: "arrow.up.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(col.opacity(0.75))
                             }
                         }
-                    }
-                    .padding(9.5)
-                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.8))
-                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(col.opacity(0.24), lineWidth: 0.8)))
+                        .padding(9.5)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.8))
+                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(col.opacity(0.24), lineWidth: 0.8)))
+                    }.buttonStyle(ScalePressStyle())
                 }
             }
         }.radarCard()
@@ -398,20 +499,26 @@ struct CapitalView: View {
 
         VStack(spacing: 10) {
             ForEach(sortedRows) { row in
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text(row.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("龙头 \(row.top)").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(theme.cardSecondary))
-                        Spacer()
-                        Text("\(Fmt.num(row.ratio, digits: 2))%").font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
-                    }
-                    ProgressBarSlim(ratio: row.ratio / max(maxRatio, 1.0), color: theme.accent).frame(height: 5.5)
-                    HStack {
-                        Text("\(Fmt.num(row.mv, digits: 0)) 亿 · \(row.cnt) 股").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                        Spacer()
-                        if let yoy = row.yoy { DeltaPill(text: "同比 \(Fmt.signed(yoy, digits: 1, suffix: "%"))", direction: yoy > 0 ? 1 : (yoy < 0 ? -1 : 0)) }
-                    }
-                }.radarCard(padding: 13)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    drillTarget = .fundIndustry(row: row, totalMv: pack.totalMv, reportDate: pack.date, allRows: pack.rows)
+                } label: {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text(row.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("龙头 \(row.top)").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(theme.cardSecondary))
+                            Spacer()
+                            Text("\(Fmt.num(row.ratio, digits: 2))%").font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
+                        }
+                        ProgressBarSlim(ratio: row.ratio / max(maxRatio, 1.0), color: theme.accent).frame(height: 5.5)
+                        HStack {
+                            Text("\(Fmt.num(row.mv, digits: 0)) 亿 · \(row.cnt) 股").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                            Spacer()
+                            if let yoy = row.yoy { DeltaPill(text: "同比 \(Fmt.signed(yoy, digits: 1, suffix: "%"))", direction: yoy > 0 ? 1 : (yoy < 0 ? -1 : 0)) }
+                        }
+                    }.radarCard(padding: 13)
+                }.buttonStyle(ScalePressStyle())
             }
         }
     }
