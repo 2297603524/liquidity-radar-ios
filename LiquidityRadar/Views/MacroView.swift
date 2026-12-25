@@ -445,12 +445,40 @@ struct MacroView: View {
         }
 
         VStack(spacing: 11) {
+            NavigationLink { StockScreenerView() } label: {
+                hubRow(icon: "line.3.horizontal.decrease.circle.fill", title: "全市场 5,500+ A股与 2,100 基金选股器", desc: "离线 SQLite 毫秒直查：7 大师价值/成长策略筛选，全量支持日 K 线与基本面解剖", color: theme.upRed)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { GlobalFlagshipsView() } label: {
+                hubRow(icon: "globe.asia.australia.fill", title: "全球 400+ 旗舰龙头 10–16 年 K 线库", desc: "A股160龙头 + 美股130巨头 + 港股50旗舰 + 60ETF + 18商品外汇离线百万根真K线", color: theme.blue)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { StrategyBacktestView() } label: {
+                hubRow(icon: "waveform.path.ecg", title: "单标的量化交易策略回测工坊", desc: "双均线 / RSI均值回归 / MACD金叉 / 海龟20-10突破逐日撮合 + 逐笔历史交割单", color: theme.accent)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { PortfolioLedgerView() } label: {
+                hubRow(icon: "briefcase.fill", title: "多币种实盘持仓与盈亏记账本", desc: "自由录入中美港 ETF 与个股持仓，按实时离岸汇率自动汇总总市值与盈亏分布", color: theme.rawGreen)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { WallStreetCalculatorsView() } label: {
+                hubRow(icon: "function", title: "华尔街 6 合 1 机构金融计算器套件", desc: "DCF 现金流估值敏感性矩阵 · 期权 Black-Scholes 五大 Greeks · 凯利公式 · 债券久期 · FIRE", color: theme.purple)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { CrisisMuseumView() } label: {
+                hubRow(icon: "building.columns.fill", title: "全球 30 大历史金融危机博物馆 (1929–2026)", desc: "复盘大萧条、70s滞胀、08次贷、15股灾、20熔断、22加息与924反转的股债金汇规律", color: theme.rawRed)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { MacroCalendarView() } label: {
+                hubRow(icon: "calendar.day.timeline.left", title: "全球央行与宏观经济重大事件日历", desc: "28 项中美欧日核心宏观催化剂（FOMC/非农/CPI/LPR/PMI/BOJ）解读与资产直连", color: theme.teal)
+            }.buttonStyle(ScalePressStyle())
+
             NavigationLink { PortfolioLabView() } label: {
                 hubRow(icon: "chart.pie.fill", title: "华尔街组合回测与宏观压力测试", desc: "桥水全天候 / 60-40 / 杠铃策略真实历史净值、水下回撤与 5 大极端宏观冲击测试", color: theme.accent)
             }.buttonStyle(ScalePressStyle())
 
             NavigationLink { SignalScannerView() } label: {
-                hubRow(icon: "dot.radiowaves.left.and.right", title: "全市场 39 资产量化信号扫描雷达", desc: "自动识别多头突破、MACD金叉、RSI超卖黄金坑，实时排序 20日动量与夏普比率", color: theme.rawRed)
+                hubRow(icon: "dot.radiowaves.left.and.right", title: "全市场 39 资产量化信号扫描雷达", desc: "自动识别多头突破、MACD金叉、RSI超卖黄金坑，实时排序 20日动量与夏普比率", color: theme.orange)
             }.buttonStyle(ScalePressStyle())
 
             NavigationLink { DCASimulatorView() } label: {
@@ -462,7 +490,7 @@ struct MacroView: View {
             }.buttonStyle(ScalePressStyle())
 
             NavigationLink { PlaybookView() } label: {
-                hubRow(icon: "book.closed.fill", title: "机构宏观与量化投研手册（24 章）", desc: "离线内置华尔街美元净流动性、TIPS、ERP、Carry Trade 与全天候实战框架", color: theme.purple)
+                hubRow(icon: "book.closed.fill", title: "机构宏观与量化投研百科书库（60 章）", desc: "覆盖流动性、股票估值DCF/PB-ROE、市场微观、债券久期、量化策略与行为金融全体系", color: theme.purple)
             }.buttonStyle(ScalePressStyle())
         }
     }

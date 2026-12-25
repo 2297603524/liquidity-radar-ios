@@ -134,7 +134,7 @@ struct OverviewView: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(Capsule().fill(theme.accent.opacity(0.15)))
                 Spacer()
-                Text("v6.1 TITAN").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Text("v7.0 OMEGA").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -191,23 +191,64 @@ struct OverviewView: View {
     }
 
     private var titanWorkstationGrid: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            SectionHeaderRow(title: "机构量化投研工坊", trailing: "回测 · 压测 · 雷达 · 定投 · 手册")
+        let dbStats = UniverseDB.shared.fetchStats()
+        return VStack(alignment: .leading, spacing: 9) {
+            SectionHeaderRow(title: "机构量化投研终端 · v7.0 OMEGA", trailing: "5,500股 · 400+十年K线 · 策略回测")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                NavigationLink { StockScreenerView() } label: {
+                    workstationTile(icon: "line.3.horizontal.decrease.circle.fill", title: "5,500+ 选股终端", sub: "A股+2100基金 · 7大师策略", color: theme.upRed)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { GlobalFlagshipsView() } label: {
+                    workstationTile(icon: "globe.asia.australia.fill", title: "全球 \(dbStats.universeCount > 0 ? "\(dbStats.universeCount)" : "400+") 旗舰池", sub: "中美港ETF · 10–16年离线K线", color: theme.blue)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { StrategyBacktestView() } label: {
+                    workstationTile(icon: "waveform.path.ecg", title: "量化策略回测工坊", sub: "双均线/RSI/MACD/海龟逐笔", color: theme.accent)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { PortfolioLedgerView() } label: {
+                    workstationTile(icon: "briefcase.fill", title: "实盘持仓盈亏账本", sub: "中美港多币种净值实时折算", color: theme.rawGreen)
+                }.buttonStyle(ScalePressStyle())
+
                 NavigationLink { PortfolioLabView() } label: {
-                    workstationTile(icon: "chart.pie.fill", title: "组合回测与压测", sub: "全天候 · 回撤 · 5情景模拟", color: theme.accent)
+                    workstationTile(icon: "chart.pie.fill", title: "全天候组合与压测", sub: "水下回撤 · 5情景压力测试", color: theme.teal)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { WallStreetCalculatorsView() } label: {
+                    workstationTile(icon: "function", title: "华尔街6合1计算器", sub: "DCF/期权Greeks/凯利/久期", color: theme.purple)
                 }.buttonStyle(ScalePressStyle())
 
                 NavigationLink { SignalScannerView() } label: {
-                    workstationTile(icon: "dot.radiowaves.left.and.right", title: "39资产信号雷达", sub: "RSI超卖 · MACD金叉榜", color: theme.rawRed)
+                    workstationTile(icon: "dot.radiowaves.left.and.right", title: "39资产信号雷达", sub: "RSI超卖 · MACD金叉扫描", color: theme.orange)
                 }.buttonStyle(ScalePressStyle())
 
+                NavigationLink { CrisisMuseumView() } label: {
+                    workstationTile(icon: "building.columns.fill", title: "百年30大危机馆", sub: "1929–2026 股债金汇全案", color: theme.rawRed)
+                }.buttonStyle(ScalePressStyle())
+            }
+
+            HStack(spacing: 10) {
                 NavigationLink { DCASimulatorView() } label: {
-                    workstationTile(icon: "calendar.badge.clock", title: "10年估值智能定投", sub: "低估倍投 vs 普通定投", color: theme.rawGreen)
+                    HStack(spacing: 8) {
+                        Image(systemName: "calendar.badge.clock").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.rawGreen)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("10年智能定投").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("低估倍投回测").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }.radarCard(padding: 11)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { MacroClockView() } label: {
-                    workstationTile(icon: "dial.high.fill", title: "宏观周期胜率时钟", sub: "GLI×CLI象限 · 60日胜率", color: theme.blue)
+                NavigationLink { MacroCalendarView() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "calendar.day.timeline.left").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.blue)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("全球央行日历").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("28大宏观事件").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }.radarCard(padding: 11)
                 }.buttonStyle(ScalePressStyle())
             }
 
@@ -218,8 +259,8 @@ struct OverviewView: View {
                         Image(systemName: "book.closed.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.purple)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("离线机构投研手册 · 24 章实战框架").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("美元净流动性 / TIPS定价 / ERP择时 / 全天候风险平价 / K线背离").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                        Text("离线机构投研书库 · 60 章全量实战体系").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("流动性 / 股票DCF估值 / 期权Greeks / 海龟量化 / 行为金融 6 大支柱").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)

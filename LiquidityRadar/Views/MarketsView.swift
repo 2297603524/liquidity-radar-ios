@@ -112,12 +112,36 @@ struct MarketsView: View {
     private var proLabBanners: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                NavigationLink { SignalScannerView() } label: {
+                NavigationLink { StockScreenerView() } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.rawRed)
+                        Image(systemName: "line.3.horizontal.decrease.circle.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.upRed)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("信号雷达").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("RSI/MACD扫描").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                            Text("5,500股选股").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("A股+2100基金").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }.radarCard(padding: 12)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { GlobalFlagshipsView() } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "globe.asia.australia.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.blue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("全球旗舰池").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("400+十年K线").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }.radarCard(padding: 12)
+                }.buttonStyle(ScalePressStyle())
+            }
+
+            HStack(spacing: 10) {
+                NavigationLink { StrategyBacktestView() } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "waveform.path.ecg").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("策略回测").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("均线/RSI/海龟").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer(minLength: 0)
                     }.radarCard(padding: 12)
@@ -125,7 +149,7 @@ struct MarketsView: View {
 
                 NavigationLink { PortfolioLabView() } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: "chart.pie.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.accent)
+                        Image(systemName: "chart.pie.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.rawGreen)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("组合回测").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
                             Text("全天候 & 压测").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)

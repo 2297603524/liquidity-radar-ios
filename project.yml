@@ -12,13 +12,17 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: LiquidityRadar
+        excludes:
+          - "Resources/titan_universe.db.gz"
+    dependencies:
+      - sdk: libsqlite3.tbd
     info:
       path: LiquidityRadar/Info.plist
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 流动性雷达
-        CFBundleShortVersionString: "6.1.0"
-        CFBundleVersion: "202612259"
+        CFBundleShortVersionString: "7.0.0"
+        CFBundleVersion: "2026122510"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UILaunchScreen:

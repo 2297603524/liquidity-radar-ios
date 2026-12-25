@@ -481,7 +481,10 @@ struct PlaybookView: View {
     @State private var query: String = ""
     @State private var drillTarget: DrillDownTarget? = nil
 
-    private var chapters: [PlaybookChapter] { store.data?.quant?.playbook ?? [] }
+    private var chapters: [PlaybookChapter] {
+        let dbCh = UniverseDB.shared.fetchResearchChapters()
+        return dbCh.isEmpty ? (store.data?.quant?.playbook ?? []) : dbCh
+    }
 
     private var categories: [String] {
         var out = ["全部"]
@@ -502,7 +505,7 @@ struct PlaybookView: View {
             VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13.5)).foregroundStyle(theme.inkMuted)
-                    TextField("搜索 24 章宏观与量化投研框架（如 净流动性、ERP、全天候）", text: $query)
+                    TextField("搜索 60 章宏观、估值、量化与行为金融框架（如 DCF、海龟、ERP）", text: $query)
                         .font(.system(size: 13.5)).foregroundStyle(theme.ink)
                     if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
                 }
