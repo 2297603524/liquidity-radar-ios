@@ -440,15 +440,15 @@ extension Array where Element == OHLCVBar {
         var avgG = 0.0, avgL = 0.0
         for i in 1...period {
             let diff = self[i].close - self[i - 1].close
-            avgG += max(diff, 0); avgL += max(-diff, 0)
+            avgG += Swift.max(diff, 0); avgL += Swift.max(-diff, 0)
         }
         avgG /= Double(period); avgL /= Double(period)
         func calc(_ g: Double, _ l: Double) -> Double { l < 1e-9 ? (g > 0 ? 100 : 50) : (100 - 100 / (1 + g / l)) }
         out.append(TimePoint(dateStr: self[period].dateStr, value: calc(avgG, avgL)))
         for i in (period + 1)..<count {
             let diff = self[i].close - self[i - 1].close
-            avgG = (avgG * Double(period - 1) + max(diff, 0)) / Double(period)
-            avgL = (avgL * Double(period - 1) + max(-diff, 0)) / Double(period)
+            avgG = (avgG * Double(period - 1) + Swift.max(diff, 0)) / Double(period)
+            avgL = (avgL * Double(period - 1) + Swift.max(-diff, 0)) / Double(period)
             out.append(TimePoint(dateStr: self[i].dateStr, value: calc(avgG, avgL)))
         }
         return out

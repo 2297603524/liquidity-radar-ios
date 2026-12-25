@@ -542,8 +542,9 @@ final class MarketStore: ObservableObject {
             }
             var rTx = URLRequest(url: uTx); rTx.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
             var rSn = URLRequest(url: uSn); rSn.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-            async let bTx = fastSession.data(for: rTx)
-            async let bSn = fastSession.data(for: rSn)
+            let reqTx = rTx, reqSn = rSn
+            async let bTx = fastSession.data(for: reqTx)
+            async let bSn = fastSession.data(for: reqSn)
             let (dTx, _) = try await bTx
             let (dSn, _) = try await bSn
 
@@ -664,8 +665,9 @@ final class MarketStore: ObservableObject {
             guard let uIn = URL(string: uInStr), let uOut = URL(string: uOutStr) else { throw URLError(.badURL) }
             var rIn = URLRequest(url: uIn); rIn.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
             var rOut = URLRequest(url: uOut); rOut.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-            async let bIn = fastSession.data(for: rIn)
-            async let bOut = fastSession.data(for: rOut)
+            let reqIn = rIn, reqOut = rOut
+            async let bIn = fastSession.data(for: reqIn)
+            async let bOut = fastSession.data(for: reqOut)
             let (dIn, _) = try await bIn
             let (dOut, _) = try await bOut
 
