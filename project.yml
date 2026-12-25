@@ -2,14 +2,14 @@ name: LiquidityRadar
 options:
   bundleIdPrefix: com.liquidityradar
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.0"
   xcodeVersion: "16.0"
 
 targets:
   LiquidityRadar:
     type: application
     platform: iOS
-    deploymentTarget: "15.0"
+    deploymentTarget: "16.0"
     sources:
       - path: LiquidityRadar
     info:
@@ -17,10 +17,10 @@ targets:
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 流动性雷达
-        CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "202612242"
+        CFBundleShortVersionString: "3.0.0"
+        CFBundleVersion: "202612253"
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsArbitraryLoads: true
         UILaunchScreen:
           UIColorName: LaunchBg
         UIStatusBarStyle: UIStatusBarStyleLightContent

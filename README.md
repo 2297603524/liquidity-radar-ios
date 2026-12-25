@@ -1,22 +1,15 @@
-# 流动性雷达 · iOS 原生 IPA 构建工程
+# 流动性雷达 · iOS 纯原生版 (v3.0.0)
 
-基于 Swift + `WKWebView` 的轻量级原生 iOS 应用，内嵌加载全球资金面看板（`https://modelscope.cn/studios/wwwwwewe/liquidity-radar?mode=full`）。
+100% 纯原生 SwiftUI + Apple `Swift Charts` 打造的全球宏观与资金面金融终端（**零 WKWebView**、**零外部托管唤醒延迟**）。
 
 ## 核心特性
-- **原生全屏沉浸终端**：自动适配刘海屏 / 灵动岛 / 底部安全区，深曜石 `#06080d` 启动基底零白屏闪烁。
-- **自动隐藏魔搭外层悬浮标**：内置 `WKUserScript` 主框架净化脚本，隐藏 `modelscope.cn` 右侧紫色悬浮球与外层壳元素，打开即纯净全屏看板。
-- **原生交互体验**：支持下拉刷新、顶部琥珀金进度条、侧滑返回/前进、离线断网重试提示以及持久化 Cookie / 本地缓存。
-- **零 Mac 依赖**：自带 GitHub Actions 免费 `macos-latest` + Xcode 自动编译打包未签名 ARM64 `.ipa` 流水线。
+- **0.1 秒秒开**：应用包内嵌入最新离线数据基线（`baseline.json`），冷启动无需等待网络白屏。
+- **并发直连实时更新**：原生 `URLSession` 并发直连东方财富（两融/全球股指/COMEX 金铜）、蛋卷基金（62 指数实时估值）、CBOE（VIX）、美国财政部（10Y TIPS）、Bitstamp/Gate.io（BTC）。
+- **Apple Stocks 级原生交互**：
+  - 5 大原生 Tab（总览 / 资金面 / 行情 / 宏观 / 估值）+ 大标题折叠导航栏
+  - `Swift Charts` 曲线支持手指滑动逐日精准追踪 + `UISelectionFeedbackGenerator` 触感反馈
+  - 原生下拉刷新、原生 `.searchable` 实时检索 62 只指数、原生底部抽屉数据源健康诊断
+  - 内置三大主题：`墨曜终端` / `金融时报` / `极昼冰川`
 
-## 3 分钟免费获取 `.ipa` 安装包
-1. 在 [GitHub](https://github.com/new) 新建一个仓库（公开或私有均可，例如 `liquidity-radar-ios`）。
-2. 将本目录（含 `.github/workflows/build-ipa.yml`、`project.yml`、`LiquidityRadar/`）推送或上传到该仓库的 `main` 分支。
-3. 打开仓库顶部的 **Actions** → 等待 **Build iOS IPA** 运行完成（约 2–3 分钟）。
-4. 在本次运行页面底部的 **Artifacts** 中下载 **`LiquidityRadar-IPA`**，解压即得 **`LiquidityRadar-unsigned.ipa`**。
-   - 也可在 Actions 页面手动点 **Run workflow**，会自动同时发布到仓库 **Releases** 页面供手机直接下载。
-
-## 手机安装方式
-产出的 `LiquidityRadar-unsigned.ipa` 为标准 ARM64 未签名包，兼容全部主流 iOS 签名/安装工具：
-- **巨魔商店（TrollStore）**：直接导入即可永久安装，无需签名、永不过期。
-- **轻松签 / 全能签 / 个人或企业证书**：导入 `.ipa` 签名安装。
-- **Sideloadly / AltStore / 爱思助手**：使用 Apple ID 签名安装到 iPhone。
+## 构建说明
+推送到 `main` 分支后，GitHub Actions（`macos-15-intel` + 预编译 XcodeGen）自动构建未签名 ARM64 Release `.ipa` 并发布到 GitHub Releases。
