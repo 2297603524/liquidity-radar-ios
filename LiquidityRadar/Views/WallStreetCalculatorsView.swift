@@ -192,8 +192,7 @@ struct WallStreetCalculatorsView: View {
 
     // MARK: - 3. 复利与 FIRE 财务自由曲线
 
-    @ViewBuilder
-    private var fireSection: some View {
+    private func computeFireSeries() -> (nomPts: [(Int, Double)], realPts: [(Int, Double)], totalIn: Double, finalNom: Double, finalReal: Double, monthly4Pct: Double, yrsInt: Int) {
         let yrsInt = max(5, Int(years))
         let rNom = annRetPct / 100.0
         let rReal = (1.0 + rNom) / (1.0 + inflPct / 100.0) - 1.0
@@ -209,20 +208,26 @@ struct WallStreetCalculatorsView: View {
         let finalNom = nomPts.last?.1 ?? 0
         let finalReal = realPts.last?.1 ?? 0
         let monthly4Pct = (finalReal * 10000.0 * 0.04) / 12.0
+        return (nomPts, realPts, totalIn, finalNom, finalReal, monthly4Pct, yrsInt)
+    }
+
+    @ViewBuilder
+    private var fireSection: some View {
+        let res = computeFireSeries()
 
         VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
-                StatTile(title: "\(yrsInt)年名义总资产", value: Fmt.num(finalNom, digits: 1), suffix: "万")
-                StatTile(title: "剔除通胀实际购买力", value: Fmt.num(finalReal, digits: 1), suffix: "万")
-                StatTile(title: "累计投入本金", value: Fmt.num(totalIn, digits: 1), suffix: "万")
-                StatTile(title: "4%法则月被动现金流", value: "¥\(Fmt.num(monthly4Pct, digits: 0))", suffix: "/月")
+                StatTile(title: "\(res.yrsInt)年名义总资产", value: Fmt.num(res.finalNom, digits: 1), suffix: "万")
+                StatTile(title: "剔除通胀实际购买力", value: Fmt.num(res.finalReal, digits: 1), suffix: "万")
+                StatTile(title: "累计投入本金", value: Fmt.num(res.totalIn, digits: 1), suffix: "万")
+                StatTile(title: "4%法则月被动现金流", value: "¥\(Fmt.num(res.monthly4Pct, digits: 0))", suffix: "/月")
             }
 
             Chart {
-                ForEach(nomPts, id: \.0) { p in
+                ForEach(res.nomPts, id: \.0) { p in
                     LineMark(x: .value("年", p.0), y: .value("名义", p.1), series: .value("S", "NOM")).lineStyle(StrokeStyle(lineWidth: 2.3)).foregroundStyle(theme.accent)
                 }
-                ForEach(realPts, id: \.0) { p in
+                ForEach(res.realPts, id: \.0) { p in
                     LineMark(x: .value("年", p.0), y: .value("实际", p.1), series: .value("S", "REAL")).lineStyle(StrokeStyle(lineWidth: 1.8, dash: [4, 3])).foregroundStyle(theme.rawGreen)
                 }
             }.frame(height: 185)
@@ -272,8 +277,7 @@ struct WallStreetCalculatorsView: View {
 
     // MARK: - 5. 债券价格与修正久期
 
-    @ViewBuilder
-    private var bondSection: some View {
+    private func computeBondMetrics() -> (px: Double, modDur: Double, shock100bp: Double) {
         let c = couponPct / 100.0 * 100.0
         let y = max(ytmPct / 100.0, 0.001)
         let n = max(1, Int(bondYears))
@@ -286,14 +290,19 @@ struct WallStreetCalculatorsView: View {
         }
         let macDur = weightedT / max(px, 0.01)
         let modDur = macDur / (1.0 + y)
-        let shock100bp = -modDur
+        return (px, modDur, -modDur)
+    }
+
+    @ViewBuilder
+    private var bondSection: some View {
+        let bm = computeBondMetrics()
 
         VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
-                StatTile(title: "理论全价 (面值100)", value: Fmt.num(px, digits: 2), suffix: "")
-                StatTile(title: "修正久期 ModDur", value: Fmt.num(modDur, digits: 2), suffix: "年")
-                StatTile(title: "利率 +100bp 价格冲击", value: Fmt.signed(shock100bp, digits: 1), suffix: "%")
-                StatTile(title: "利率 -100bp 潜在涨幅", value: Fmt.signed(-shock100bp, digits: 1), suffix: "%")
+                StatTile(title: "理论全价 (面值100)", value: Fmt.num(bm.px, digits: 2), suffix: "")
+                StatTile(title: "修正久期 ModDur", value: Fmt.num(bm.modDur, digits: 2), suffix: "年")
+                StatTile(title: "利率 +100bp 价格冲击", value: Fmt.signed(bm.shock100bp, digits: 1), suffix: "%")
+                StatTile(title: "利率 -100bp 潜在涨幅", value: Fmt.signed(-bm.shock100bp, digits: 1), suffix: "%")
             }
             calcSlider("票面年息率", value: $couponPct, range: 0.5...7.0, step: 0.25, fmt: "\(Fmt.num(couponPct, digits: 2))%")
             calcSlider("市场到期收益率 YTM", value: $ytmPct, range: 0.5...8.0, step: 0.1, fmt: "\(Fmt.num(ytmPct, digits: 2))%")
