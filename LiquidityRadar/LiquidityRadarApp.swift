@@ -4,18 +4,22 @@ import SwiftUI
 struct LiquidityRadarApp: App {
     @StateObject private var store = MarketStore()
     @AppStorage("lr.native.theme") private var themeRaw: String = AppTheme.obsidian.rawValue
+    @AppStorage("lr.native.intlColors") private var intlColors: Bool = false
 
-    private var theme: AppTheme {
-        AppTheme(rawValue: themeRaw) ?? .obsidian
+    private var themeTokens: RadarThemeTokens {
+        RadarThemeTokens(
+            mode: AppTheme(rawValue: themeRaw) ?? .obsidian,
+            intlColors: intlColors
+        )
     }
 
     var body: some Scene {
         WindowGroup {
-            RootTabView(themeRaw: $themeRaw)
+            RootTabView(themeRaw: $themeRaw, intlColors: $intlColors)
                 .environmentObject(store)
-                .environment(\.radarTheme, theme)
-                .preferredColorScheme(theme.colorScheme)
-                .tint(theme.accent)
+                .environment(\.radarTheme, themeTokens)
+                .preferredColorScheme(themeTokens.colorScheme)
+                .tint(themeTokens.accent)
                 .task {
                     await store.refreshAllIfNeeded()
                 }

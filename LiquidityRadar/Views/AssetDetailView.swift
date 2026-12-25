@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct AssetDetailView: View {
     @EnvironmentObject private var store: MarketStore
@@ -8,12 +9,19 @@ struct AssetDetailView: View {
     var defaultRange: TimeRange = .y1
     var isStep: Bool = false
 
+    @State private var showCreateAlert: Bool = false
+    @State private var showCompare: Bool = false
+
     private var series: [TimePoint] {
         store.series(for: dest.id)
     }
 
     private var accentColor: Color {
         theme.semanticColor(dest.accentHex)
+    }
+
+    private var isWatched: Bool {
+        store.isWatched(dest.id)
     }
 
     private var refLines: [ChartRefLine] {
@@ -27,17 +35,36 @@ struct AssetDetailView: View {
     private var lowVal: Double? { series.map(\.value).min() }
     private var pctRank: Double? { series.latestPercentile() }
 
+    private var defaultComparePeer: String {
+        switch dest.id {
+        case "gold":      return "realYield"
+        case "realYield": return "gold"
+        case "btc":       return "nasdaq"
+        case "nasdaq":    return "btc"
+        case "hs300":     return "margin"
+        case "margin":    return "hs300"
+        case "copper":    return "gold"
+        case "vix":       return "nasdaq"
+        default:          return "gold"
+        }
+    }
+
+    private var shareSummary: String {
+        let cur = Fmt.num(series.last?.value, digits: dest.digits)
+        let dt = series.last?.dateStr ?? ""
+        let pct = series.dayPct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? ""
+        return "【流动性雷达】\(dest.title)：\(cur)\(dest.unit)（\(pct) · \(dt)）\n\(dest.summary)"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // 主图表卡片
+                // 1. 专业看盘主图卡片（支持 MA20 / MA60 / 布林带 / 历史分位 / 全屏 / 动态风险统计）
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(dest.subtitle)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(theme.inkMuted)
-                        }
+                        Text(dest.subtitle)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(theme.inkMuted)
                         Spacer()
                         if let pct = series.dayPct {
                             let dir = pct > 0 ? 1 : (pct < 0 ? -1 : 0)
@@ -56,27 +83,60 @@ struct AssetDetailView: View {
                         defaultRange: defaultRange,
                         referenceLines: refLines,
                         isStep: isStep,
-                        height: 250
+                        height: 255,
+                        showIndicators: !isStep,
+                        showPeriodStats: true,
+                        chartTitle: dest.title
                     )
                 }
                 .radarCard()
 
-                // 核心统计四宫格
+                // 2. 富途/彭博级快捷操作条（加入自选 / 设阈值预警 / 叠加对比）
+                HStack(spacing: 10) {
+                    quickPillButton(
+                        icon: isWatched ? "star.fill" : "star",
+                        title: isWatched ? "已在自选" : "加自选",
+                        tint: isWatched ? theme.accent : theme.inkSecondary
+                    ) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        store.toggleWatchlist(dest.id)
+                    }
+
+                    quickPillButton(
+                        icon: "bell.badge.plus",
+                        title: "设预警",
+                        tint: theme.rawRed
+                    ) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        showCreateAlert = true
+                    }
+
+                    quickPillButton(
+                        icon: "arrow.left.arrow.right",
+                        title: "叠加对比",
+                        tint: theme.blue
+                    ) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        showCompare = true
+                    }
+                }
+
+                // 3. 全历史统计四宫格
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    StatTile(title: "历史最高", value: Fmt.num(highVal, digits: dest.digits), suffix: dest.unit)
-                    StatTile(title: "历史最低", value: Fmt.num(lowVal, digits: dest.digits), suffix: dest.unit)
-                    StatTile(title: "历史分位", value: pctRank.map { "\(Fmt.num($0, digits: 1))%" } ?? "—", suffix: "")
+                    StatTile(title: "全历史最高", value: Fmt.num(highVal, digits: dest.digits), suffix: dest.unit)
+                    StatTile(title: "全历史最低", value: Fmt.num(lowVal, digits: dest.digits), suffix: dest.unit)
+                    StatTile(title: "全历史分位", value: pctRank.map { "\(Fmt.num($0, digits: 1))%" } ?? "—", suffix: "")
                     StatTile(title: "最新日期", value: series.last?.dateStr ?? "—", suffix: "")
                 }
 
-                // 机构级大白话解读
+                // 4. 机构级大白话信号解读
                 if !dest.summary.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             Image(systemName: "text.quote")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(accentColor)
-                            Text("信号解读")
+                            Text("机构信号解读")
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundStyle(theme.ink)
                         }
@@ -89,7 +149,7 @@ struct AssetDetailView: View {
                     .radarCard()
                 }
 
-                Text("手指在曲线上左右滑动可逐日追踪具体数值，并伴随触感反馈。")
+                Text("提示：开启 MA20 / MA60 / 布林带可叠加技术通道；手指左右拖动曲线可逐日追踪并触发触感反馈。")
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.inkMuted)
                     .padding(.horizontal, 4)
@@ -100,6 +160,55 @@ struct AssetDetailView: View {
         .background(theme.bg.ignoresSafeArea())
         .navigationTitle(dest.title)
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                HStack(spacing: 12) {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        store.toggleWatchlist(dest.id)
+                    } label: {
+                        Image(systemName: isWatched ? "star.fill" : "star")
+                            .foregroundStyle(isWatched ? theme.accent : theme.inkSecondary)
+                    }
+                    ShareLink(item: shareSummary) {
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundStyle(theme.inkSecondary)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showCreateAlert) {
+            CreateAlertSheet(initialAssetId: dest.id)
+                .environmentObject(store)
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(theme.colorScheme)
+        }
+        .sheet(isPresented: $showCompare) {
+            CompareLabSheet(initialLhs: dest.id, initialRhs: defaultComparePeer)
+                .environmentObject(store)
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(theme.colorScheme)
+        }
+    }
+
+    private func quickPillButton(icon: String, title: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.ink)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(theme.card)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
+            )
+        }
     }
 }
 
@@ -145,6 +254,10 @@ struct EtfDetailView: View {
         return last - prev
     }
 
+    private var shareText: String {
+        "【流动性雷达 · ETF 资金】\(fund.name)（\(fund.code)）最新份额 \(Fmt.num(fund.series.last?.value, digits: 2)) 亿份，近20日变化 \(Fmt.signed(change20d, digits: 2, suffix: "亿份"))。"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -168,7 +281,10 @@ struct EtfDetailView: View {
                         unit: "亿份",
                         digits: 2,
                         defaultRange: .y1,
-                        height: 240
+                        height: 240,
+                        showIndicators: true,
+                        showPeriodStats: true,
+                        chartTitle: fund.name
                     )
                 }
                 .radarCard()
@@ -203,6 +319,13 @@ struct EtfDetailView: View {
         .background(theme.bg.ignoresSafeArea())
         .navigationTitle(fund.name)
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                ShareLink(item: shareText) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+            }
+        }
     }
 }
 
@@ -213,39 +336,34 @@ struct ValuationDetailView: View {
     @Environment(\.radarTheme) private var theme
 
     let item: EvaItem
-    @State private var metricTab: Int = 0 // 0 = PE, 1 = PB
+    @State private var metricTab: Int = 0
 
-    private var peSeries: [TimePoint] {
-        store.data?.eva.peHist[item.code] ?? []
-    }
-
-    private var pbSeries: [TimePoint] {
-        store.data?.eva.pbHist[item.code] ?? []
-    }
-
-    private var activeSeries: [TimePoint] {
-        metricTab == 0 ? peSeries : pbSeries
-    }
+    private var peSeries: [TimePoint] { store.data?.eva.peHist[item.code] ?? [] }
+    private var pbSeries: [TimePoint] { store.data?.eva.pbHist[item.code] ?? [] }
+    private var activeSeries: [TimePoint] { metricTab == 0 ? peSeries : pbSeries }
 
     private var activeRefs: [ChartRefLine] {
         guard activeSeries.count >= 10 else { return [] }
         var lines: [ChartRefLine] = []
         if let q30 = activeSeries.quantile(0.3) {
-            lines.append(ChartRefLine(value: q30, label: "30%低估线 \(Fmt.num(q30, digits: 1))", color: theme.downGreen))
+            lines.append(ChartRefLine(value: q30, label: "30%低估 \(Fmt.num(q30, digits: 1))", color: theme.rawGreen))
         }
         if let q50 = activeSeries.quantile(0.5) {
-            lines.append(ChartRefLine(value: q50, label: "中位数 \(Fmt.num(q50, digits: 1))", color: theme.accent))
+            lines.append(ChartRefLine(value: q50, label: "中位 \(Fmt.num(q50, digits: 1))", color: theme.accent))
         }
         if let q70 = activeSeries.quantile(0.7) {
-            lines.append(ChartRefLine(value: q70, label: "70%高估线 \(Fmt.num(q70, digits: 1))", color: theme.upRed))
+            lines.append(ChartRefLine(value: q70, label: "70%高估 \(Fmt.num(q70, digits: 1))", color: theme.rawRed))
         }
         return lines
+    }
+
+    private var shareText: String {
+        "【流动性雷达 · 指数估值】\(item.name)（\(item.code)）PE \(Fmt.num(item.pe, digits: 2))（\(Fmt.num(item.pePct, digits: 1))%分位），PB \(Fmt.num(item.pb, digits: 2))，ROE \(Fmt.num(item.roe, digits: 1))%，股息率 \(Fmt.num(item.div, digits: 2))% · \(theme.zoneTitle(item.zone))区间。"
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // 头部估值状态卡
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text(item.code)
@@ -276,11 +394,10 @@ struct ValuationDetailView: View {
                 }
                 .radarCard()
 
-                // 历史估值曲线（支持 PE / PB 切换）
                 if !peSeries.isEmpty || !pbSeries.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text("历史估值走势与分位线")
+                            Text("历史估值通道与分位线")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(theme.ink)
                             Spacer()
@@ -299,16 +416,19 @@ struct ValuationDetailView: View {
                             digits: 2,
                             defaultRange: .y5,
                             referenceLines: activeRefs,
-                            height: 240
+                            height: 245,
+                            showIndicators: true,
+                            showPeriodStats: true,
+                            chartTitle: "\(item.name) \(metricTab == 0 ? "PE" : "PB")"
                         )
                     }
                     .radarCard()
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("当前实时快照")
+                        Text("实时估值快照")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(theme.ink)
-                        Text("该指数展示蛋卷实时 PE/PB 分位、ROE 与股息率数据；核心宽基与行业指数（如沪深300、恒生科技、创业板指等 22 只）附带完整多年 PE/PB 历史分位曲线。")
+                        Text("当前展示蛋卷实时 PE/PB 分位、ROE 与股息率数据；核心宽基与行业指数（如沪深300、恒生科技、创业板指等 22 只）附带多年历史分位通道曲线。")
                             .font(.system(size: 13))
                             .foregroundStyle(theme.inkSecondary)
                             .lineSpacing(3)
@@ -317,7 +437,6 @@ struct ValuationDetailView: View {
                     .radarCard()
                 }
 
-                // 核心财务与股息指标
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     StatTile(title: "市盈率 PE-TTM", value: Fmt.num(item.pe, digits: 2), suffix: "倍")
                     StatTile(title: "市净率 PB", value: Fmt.num(item.pb, digits: 2), suffix: "倍")
@@ -331,5 +450,12 @@ struct ValuationDetailView: View {
         .background(theme.bg.ignoresSafeArea())
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                ShareLink(item: shareText) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+            }
+        }
     }
 }

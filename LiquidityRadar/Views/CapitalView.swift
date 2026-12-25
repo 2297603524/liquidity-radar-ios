@@ -3,12 +3,11 @@ import SwiftUI
 struct CapitalView: View {
     @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
-    @Binding var themeRaw: String
-    @Binding var showHealthSheet: Bool
+    @Binding var activeSheet: ActiveProSheet?
 
-    @State private var segment: Int = 0 // 0=两融, 1=ETF份额, 2=基金行业持仓
+    @State private var segment: Int = 0 // 0=两融, 1=ETF份额, 2=基金持仓
     @State private var etfCatFilter: String = "全部"
-    @State private var indSort: Int = 0 // 0=市值, 1=同比增减, 2=PE分位
+    @State private var indSort: Int = 0
 
     var body: some View {
         NavigationStack {
@@ -47,13 +46,13 @@ struct CapitalView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    RadarToolbarControls(themeRaw: $themeRaw, showHealthSheet: $showHealthSheet)
+                    RadarToolbarControls(activeSheet: $activeSheet)
                 }
             }
         }
     }
 
-    // MARK: - 两融余额板块
+    // MARK: - 两融余额 + 红绿零轴日净买入柱状图
 
     @ViewBuilder
     private func marginSection(_ m: MarginPack) -> some View {
@@ -69,6 +68,7 @@ struct CapitalView: View {
             StatTile(title: "占流通市值比", value: Fmt.num(latestRatio, digits: 2), suffix: "%")
         }
 
+        // 1. 融资余额主曲线（含均线/布林/全屏/回撤统计）
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("沪深北融资余额走势")
@@ -81,22 +81,46 @@ struct CapitalView: View {
             }
             InteractiveSeriesChart(
                 points: m.financing,
-                accentColor: theme.upRed,
+                accentColor: theme.rawRed,
                 unit: "亿元",
                 digits: 0,
                 defaultRange: .y1,
-                height: 230
+                height: 225,
+                showIndicators: true,
+                showPeriodStats: true,
+                chartTitle: "沪深北融资余额"
             )
         }
         .radarCard()
 
+        // 2. 富途风格单日净买入红绿柱状图
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("两融余额占流通市值比例")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(theme.ink)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("融资单日净买入柱状图")
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                    Text("按日追踪杠杆资金流入/撤出动能 · 手指滑动逐日读数")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.inkMuted)
+                }
                 Spacer()
             }
+            DivergingBarChart(
+                points: m.net,
+                unit: "亿元",
+                digits: 2,
+                defaultRange: .m3,
+                height: 185
+            )
+        }
+        .radarCard()
+
+        // 3. 两融占比
+        VStack(alignment: .leading, spacing: 10) {
+            Text("两融余额占流通市值比例")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(theme.ink)
             InteractiveSeriesChart(
                 points: m.ratio,
                 accentColor: theme.accent,
@@ -104,13 +128,13 @@ struct CapitalView: View {
                 digits: 2,
                 defaultRange: .y1,
                 referenceLines: [ChartRefLine(value: 2.5, label: "2.5% 活跃线", color: theme.accent)],
-                height: 190
+                height: 185
             )
         }
         .radarCard()
     }
 
-    // MARK: - 宽基 ETF 份额板块
+    // MARK: - 宽基 ETF 份额
 
     @ViewBuilder
     private func etfSection(_ pack: EtfPack) -> some View {
@@ -138,7 +162,7 @@ struct CapitalView: View {
         VStack(spacing: 0) {
             ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, fund in
                 let latest = fund.series.last?.value
-                let chg20: Double? = fund.series.count >= 21 && latest != nil
+                let chg20: Double? = (fund.series.count >= 21 && latest != nil)
                     ? (latest! - fund.series[fund.series.count - 21].value)
                     : nil
 
@@ -186,7 +210,7 @@ struct CapitalView: View {
         .radarCard(padding: 4)
     }
 
-    // MARK: - 公募基金行业重仓板块
+    // MARK: - 公募基金行业重仓
 
     @ViewBuilder
     private func fundIndustrySection(_ pack: FundIndPack) -> some View {

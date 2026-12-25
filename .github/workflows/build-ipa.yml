@@ -57,23 +57,23 @@ jobs:
           test -d "$APP_PATH"
           file "$APP_PATH/LiquidityRadar"
           ls -lh "$APP_PATH/baseline.json"
-          rm -rf Payload LiquidityRadar-v3.0.0.ipa
+          rm -rf Payload LiquidityRadar-v4.0.0.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry LiquidityRadar-v3.0.0.ipa Payload
-          ls -lh LiquidityRadar-v3.0.0.ipa
+          zip -qry LiquidityRadar-v4.0.0.ipa Payload
+          ls -lh LiquidityRadar-v4.0.0.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LiquidityRadar-IPA
-          path: LiquidityRadar-v3.0.0.ipa
+          path: LiquidityRadar-v4.0.0.ipa
           retention-days: 90
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.${{ github.run_number }}
-          name: "流动性雷达 纯原生 SwiftUI iOS App (v3.0.${{ github.run_number }})"
-          body: "v3.0 零 WebView 纯原生 SwiftUI + Apple Swift Charts 金融终端（手指滑动图表追踪 + 触感震动 + 内置基线 0.1 秒秒开 + 直连东方财富/蛋卷/CBOE/美财政部/Bitstamp 实时更新）。未签名 ARM64 .ipa，适用于巨魔 TrollStore / 轻松签 / Sideloadly / 爱思助手。"
-          files: LiquidityRadar-v3.0.0.ipa
+          tag_name: v4.0.${{ github.run_number }}
+          name: "流动性雷达 旗舰纯原生 iOS App (v4.0.${{ github.run_number }})"
+          body: "v4.0 旗舰版（Apple Stocks × 彭博 × 富途牛牛标准）：MA20/MA60/布林带技术指标叠加、十字准星浮窗、全屏横屏看盘、红绿柱状图、彭博双资产归一化叠加对比+实时皮尔逊相关系数、62指数估值热力矩阵、自选观察列表、智能阈值预警、全球交易时段时钟、全库秒搜与每日机构晨报分享。未签名 ARM64 .ipa。"
+          files: LiquidityRadar-v4.0.0.ipa

@@ -4,31 +4,45 @@ import UIKit
 struct OverviewView: View {
     @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
-    @Binding var themeRaw: String
-    @Binding var showHealthSheet: Bool
+    @Binding var activeSheet: ActiveProSheet?
 
     var body: some View {
         NavigationStack {
             Group {
                 if let d = store.data {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 15) {
+                            // 1. 彭博级全球交易时段状态条
+                            marketSessionsStrip
+
+                            // 2. 富途/彭博级横向行情脉冲带（Ticker Tape）
+                            liveTickerStrip(d)
+
+                            // 3. 旗舰宏观体制 Hero 卡 + 环形 GLI/CLI 仪表盘 + 四大终端快入口
                             regimeHeroCard(d)
+
+                            // 4. 我的自选置顶速览条
+                            watchlistQuickStrip
+
+                            // 5. 六大核心信号 Bento 网格
                             bentoSignalsSection(d)
+
+                            // 6. 全球主要股指行情
                             globalMarketsCard(d)
+
+                            // 7. 估值洼地 Top 6
                             undervaluedSpotlightCard(d)
                         }
                         .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 24)
+                        .padding(.top, 4)
+                        .padding(.bottom, 26)
                     }
                     .refreshable {
-                        let gen = UIImpactFeedbackGenerator(style: .light)
-                        gen.impactOccurred()
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         await store.refreshAll()
                     }
                 } else {
-                    ProgressView("正在加载金融基线…")
+                    ProgressView("正在加载旗舰金融终端…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -37,13 +51,96 @@ struct OverviewView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    RadarToolbarControls(themeRaw: $themeRaw, showHealthSheet: $showHealthSheet)
+                    RadarToolbarControls(activeSheet: $activeSheet)
                 }
             }
         }
     }
 
-    // MARK: - 1. 宏观体制 Hero 卡片 + GLI/CLI 仪表盘
+    // MARK: - 1. 全球市场交易时段状态条
+
+    private var marketSessionsStrip: some View {
+        let sessions = MarketSessionStatus.currentSessions()
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(sessions) { s in
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(s.isOpen ? theme.rawGreen : theme.inkMuted.opacity(0.45))
+                            .frame(width: 6.5, height: 6.5)
+                        Text(s.name)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(theme.ink)
+                        Text(s.statusText)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(s.isOpen ? theme.rawGreen : theme.inkMuted)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        Capsule()
+                            .fill(theme.card)
+                            .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.8))
+                    )
+                }
+
+                Spacer(minLength: 4)
+
+                Text(store.lastSyncText)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(theme.inkMuted)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .background(Capsule().fill(theme.cardSecondary.opacity(0.75)))
+            }
+        }
+    }
+
+    // MARK: - 2. 富途/彭博横向 Ticker 滚动条
+
+    @ViewBuilder
+    private func liveTickerStrip(_ d: BaselinePayload) -> some View {
+        let tickerIds = ["gold", "btc", "nasdaq", "hs300", "vix", "realYield", "copper", "margin"]
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(tickerIds, id: \.self) { id in
+                    if let asset = store.asset(for: id) {
+                        let s = store.series(for: id)
+                        let pct = s.dayPct
+                        let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
+                        let fg = dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.inkMuted)
+
+                        NavigationLink {
+                            AssetDetailView(dest: asset)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(asset.title.replacingOccurrences(of: "COMEX ", with: "").replacingOccurrences(of: "指数", with: ""))
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(theme.ink)
+                                Text(Fmt.num(s.last?.value, digits: asset.digits == 0 ? 0 : 1))
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.inkSecondary)
+                                Text(asset.unit == "%" ? Fmt.signed(s.dayDelta, digits: 2) : (pct.map { Fmt.signed($0, digits: 1, suffix: "%") } ?? "—"))
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(fg)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(theme.card)
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(fg.opacity(0.25), lineWidth: 0.9))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 3. 宏观体制 Hero 卡片 + 环形仪表盘 + 四大旗舰工具入口
 
     private func regimeInfo(_ d: BaselinePayload) -> (badge: String, headline: String, note: String, color: Color) {
         let gli = d.gli.last?.value ?? 50
@@ -63,14 +160,14 @@ struct OverviewView: View {
                 "全球共振宽松",
                 "海内外流动性双扩张，风险资产顺风",
                 "GLI \(Fmt.num(gli, digits: 1)) 与 CLI \(Fmt.num(cli, digits: 1)) 同步走强，风险偏好提升，成长与顺周期弹性占优。",
-                theme.upRed
+                theme.rawRed
             )
         } else if vix >= 25 || (gli < 35 && cli < 40) {
             return (
                 "避险防御区间",
                 "波动率抬升叠加流动性偏紧，严控回撤",
                 "VIX 报 \(Fmt.num(vix, digits: 1))，全球资金成本高企，建议重点配置黄金、现金及高股息低波方向。",
-                theme.downGreen
+                theme.rawGreen
             )
         } else {
             return (
@@ -102,14 +199,25 @@ struct OverviewView: View {
 
                 Spacer()
 
-                Text(store.lastSyncText)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(theme.inkMuted)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    activeSheet = .brief
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                        Text("机构晨报")
+                    }
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(theme.accent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(Capsule().fill(theme.accent.opacity(0.14)))
+                }
             }
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(info.headline)
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: 17.5, weight: .bold))
                     .foregroundStyle(theme.ink)
                 Text(info.note)
                     .font(.system(size: 13))
@@ -117,157 +225,179 @@ struct OverviewView: View {
                     .foregroundStyle(theme.inkSecondary)
             }
 
-            HStack(spacing: 10) {
-                NavigationLink {
-                    AssetDetailView(
-                        dest: AssetDestination(
-                            id: "gli",
+            // Apple Watch × 彭博双环形仪表盘
+            HStack(spacing: 11) {
+                if let gliAsset = store.asset(for: "gli") {
+                    NavigationLink {
+                        AssetDetailView(dest: gliAsset, defaultRange: .all)
+                    } label: {
+                        RadialLiquidityGauge(
                             title: "GLI 全球流动性",
-                            subtitle: "美元实际利率 · 风险偏好 · 全球广义水龙头",
-                            unit: "分",
-                            digits: 1,
-                            accentHex: "blue",
-                            summary: "GLI 综合反映全球美元资金松紧程度（0-100 刻度）。低于 35 代表海外融资成本偏高，高于 60 代表全球风险资产迎来顺风期。",
-                            refLine: 50,
-                            refLabel: "中性线 50"
-                        ),
-                        defaultRange: .all
-                    )
-                } label: {
-                    LiquidityGaugeBar(
-                        title: "GLI 全球流动性",
-                        value: gliVal,
-                        tag: gliVal >= 60 ? "宽松" : (gliVal <= 35 ? "偏紧" : "中性")
-                    )
+                            value: gliVal,
+                            tag: gliVal >= 60 ? "宽松" : (gliVal <= 35 ? "偏紧" : "中性")
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
 
-                NavigationLink {
-                    AssetDetailView(
-                        dest: AssetDestination(
-                            id: "cli",
+                if let cliAsset = store.asset(for: "cli") {
+                    NavigationLink {
+                        AssetDetailView(dest: cliAsset, defaultRange: .all)
+                    } label: {
+                        RadialLiquidityGauge(
                             title: "CLI 中国流动性",
-                            subtitle: "A股两融 · 货币增速 · 债券利率综合刻度",
-                            unit: "分",
-                            digits: 1,
-                            accentHex: "accent",
-                            summary: "CLI 衡量国内金融市场资金充裕度与杠杆活跃度。高于 55 表示市场内生资金环境稳健偏暖。",
-                            refLine: 50,
-                            refLabel: "中性线 50"
-                        ),
-                        defaultRange: .all
-                    )
-                } label: {
-                    LiquidityGaugeBar(
-                        title: "CLI 中国流动性",
-                        value: cliVal,
-                        tag: cliVal >= 60 ? "充裕" : (cliVal <= 35 ? "偏紧" : "稳健")
-                    )
+                            value: cliVal,
+                            tag: cliVal >= 60 ? "充裕" : (cliVal <= 35 ? "偏紧" : "稳健")
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+            }
+
+            // 彭博/富途四大专业功能快捷栏
+            HStack(spacing: 8) {
+                terminalQuickAction(icon: "doc.plaintext.fill", title: "每日晨报", color: theme.accent) { activeSheet = .brief }
+                terminalQuickAction(icon: "arrow.left.arrow.right", title: "叠加对比", color: theme.blue) { activeSheet = .compare }
+                terminalQuickAction(icon: "bell.badge.fill", title: "阈值预警", color: theme.rawRed) { activeSheet = .alerts }
+                terminalQuickAction(icon: "magnifyingglass", title: "全库秒搜", color: theme.teal) { activeSheet = .search }
             }
         }
         .radarCard()
     }
 
-    // MARK: - 2. 六大核心信号 Bento 网格
+    private func terminalQuickAction(icon: String, title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(color)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.inkSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8.5)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(theme.cardSecondary.opacity(0.85))
+            )
+        }
+    }
+
+    // MARK: - 4. 我的自选横向速览
+
+    @ViewBuilder
+    private var watchlistQuickStrip: some View {
+        let watched = store.watchlistIds.compactMap { store.asset(for: $0) }
+        if !watched.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                SectionHeaderRow(title: "我的自选", trailing: "共 \(watched.count) 项 · 星标同步")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(watched) { asset in
+                            let s = store.series(for: asset.id)
+                            let pct = s.dayPct
+                            let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
+                            let col = theme.semanticColor(asset.accentHex)
+
+                            NavigationLink {
+                                AssetDetailView(dest: asset)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "star.fill")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(theme.accent)
+                                        Text(asset.title)
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(theme.ink)
+                                            .lineLimit(1)
+                                    }
+                                    Text(Fmt.num(s.last?.value, digits: asset.digits) + asset.unit)
+                                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                        .monospacedDigit()
+                                        .foregroundStyle(theme.ink)
+                                    SparklineChart(points: s, color: col)
+                                        .frame(height: 22)
+                                    DeltaPill(
+                                        text: asset.unit == "%"
+                                            ? Fmt.signed(s.dayDelta, digits: 2)
+                                            : (pct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—"),
+                                        direction: dir
+                                    )
+                                }
+                                .frame(width: 128, alignment: .leading)
+                                .radarCard(padding: 11)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 5. 六大核心信号 Bento 网格
 
     @ViewBuilder
     private func bentoSignalsSection(_ d: BaselinePayload) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeaderRow(title: "核心资金信号", trailing: "点击查看历史曲线")
+            SectionHeaderRow(title: "核心资金信号", trailing: "点入查看 MA/布林/对比")
 
             let cols = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
             LazyVGrid(columns: cols, spacing: 11) {
-                bentoTile(
-                    dest: AssetDestination(
-                        id: "margin", title: "A 股两融余额", subtitle: "沪深北交易所融资余额 (亿元)",
-                        unit: "亿", digits: 0, accentHex: "upRed",
-                        summary: "两融余额是 A 股最敏锐的杠杆风向标。余额温和抬升配合正净买入，代表高风险偏好资金正在入场。",
-                        refLine: nil, refLabel: nil
-                    ),
-                    series: d.margin.financing,
-                    valueStr: Fmt.num(d.margin.financing.last?.value, digits: 0),
-                    unit: "亿",
-                    deltaText: d.margin.net.last.map { "净买 \(Fmt.signed($0.value, digits: 1))亿" } ?? "—",
-                    dir: (d.margin.net.last?.value ?? 0) >= 0 ? 1 : -1,
-                    color: theme.upRed
-                )
-
-                bentoTile(
-                    dest: AssetDestination(
-                        id: "realYield", title: "10Y 实际利率", subtitle: "美国 10 年期 TIPS 收益率 (%)",
-                        unit: "%", digits: 2, accentHex: "blue",
-                        summary: "剔除通胀后的全球无风险真实资金成本。数值越高对高估值科技股与不生息黄金的压制越强；进入下行通道则显著利好风险资产。",
-                        refLine: 0.0, refLabel: "0% 零利率线"
-                    ),
-                    series: d.realYield.series,
-                    valueStr: Fmt.num(d.realYield.series.last?.value, digits: 2),
-                    unit: "%",
-                    deltaText: d.realYield.series.dayDelta.map { Fmt.signed($0, digits: 2) + " pct" } ?? "—",
-                    dir: (d.realYield.series.dayDelta ?? 0) >= 0 ? 1 : -1,
-                    color: theme.blue
-                )
-
-                bentoTile(
-                    dest: AssetDestination(
-                        id: "vix", title: "VIX 恐慌指数", subtitle: "CBOE 标普 500 隐含波动率",
-                        unit: "", digits: 2, accentHex: "purple",
-                        summary: "华尔街恐慌温度计：15 以下偏乐观，20-30 波动放大，突破 35 往往对应流动性踩踏后的黄金坑窗口。",
-                        refLine: 20.0, refLabel: "警戒线 20"
-                    ),
-                    series: d.vix.series,
-                    valueStr: Fmt.num(d.vix.series.last?.value, digits: 2),
-                    unit: "",
-                    deltaText: d.vix.series.dayPct.map { Fmt.signed($0, digits: 1, suffix: "%") } ?? "—",
-                    dir: (d.vix.series.dayDelta ?? 0) >= 0 ? 1 : -1,
-                    color: theme.purple
-                )
-
-                bentoTile(
-                    dest: AssetDestination(
-                        id: "gold", title: "COMEX 黄金", subtitle: "国际黄金主力期货 (美元/盎司)",
-                        unit: "$", digits: 1, accentHex: "gold",
-                        summary: "兼具避险、抗滞胀与去美元化央行购金三重逻辑。央行连续增持期间，金价回踩均线往往承接有力。",
-                        refLine: nil, refLabel: nil
-                    ),
-                    series: d.goldPrice.series,
-                    valueStr: Fmt.num(d.goldPrice.series.last?.value, digits: 0),
-                    unit: "$",
-                    deltaText: d.goldPrice.series.dayPct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—",
-                    dir: (d.goldPrice.series.dayDelta ?? 0) >= 0 ? 1 : -1,
-                    color: theme.accent
-                )
-
-                bentoTile(
-                    dest: AssetDestination(
-                        id: "copper", title: "COMEX 铜价", subtitle: "铜博士 · 全球工业景气风向标 (美元/吨)",
-                        unit: "$/t", digits: 0, accentHex: "orange",
-                        summary: "铜广泛用于电力电网、AI 算力中心与新能源制造业，与全球制造业 PMI 和再通胀预期高度正相关。",
-                        refLine: nil, refLabel: nil
-                    ),
-                    series: d.copperPrice.series,
-                    valueStr: Fmt.num(d.copperPrice.series.last?.value, digits: 0),
-                    unit: "$/t",
-                    deltaText: d.copperPrice.series.dayPct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—",
-                    dir: (d.copperPrice.series.dayDelta ?? 0) >= 0 ? 1 : -1,
-                    color: theme.orange
-                )
-
-                bentoTile(
-                    dest: AssetDestination(
-                        id: "btc", title: "比特币 BTC", subtitle: "7×24 全球美元流动性最敏感晴雨表 (USD)",
-                        unit: "$", digits: 0, accentHex: "teal",
-                        summary: "比特币无休市交易，常领先纳斯达克与全球流动性拐点 4-8 周做出反应，是观察全球风险偏好的前沿探针。",
-                        refLine: nil, refLabel: nil
-                    ),
-                    series: d.btc.series,
-                    valueStr: Fmt.num(d.btc.series.last?.value, digits: 0),
-                    unit: "$",
-                    deltaText: d.btc.series.dayPct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—",
-                    dir: (d.btc.series.dayDelta ?? 0) >= 0 ? 1 : -1,
-                    color: theme.teal
-                )
+                if let a = store.asset(for: "margin") {
+                    bentoTile(
+                        dest: a, series: d.margin.financing,
+                        valueStr: Fmt.num(d.margin.financing.last?.value, digits: 0), unit: "亿",
+                        deltaText: d.margin.net.last.map { "净买 \(Fmt.signed($0.value, digits: 1))亿" } ?? "—",
+                        dir: (d.margin.net.last?.value ?? 0) >= 0 ? 1 : -1, color: theme.rawRed
+                    )
+                }
+                if let a = store.asset(for: "realYield") {
+                    bentoTile(
+                        dest: a, series: d.realYield.series,
+                        valueStr: Fmt.num(d.realYield.series.last?.value, digits: 2), unit: "%",
+                        deltaText: d.realYield.series.dayDelta.map { Fmt.signed($0, digits: 2) + " pct" } ?? "—",
+                        dir: (d.realYield.series.dayDelta ?? 0) >= 0 ? 1 : -1, color: theme.blue
+                    )
+                }
+                if let a = store.asset(for: "vix") {
+                    bentoTile(
+                        dest: a, series: d.vix.series,
+                        valueStr: Fmt.num(d.vix.series.last?.value, digits: 2), unit: "",
+                        deltaText: d.vix.series.dayPct.map { Fmt.signed($0, digits: 1, suffix: "%") } ?? "—",
+                        dir: (d.vix.series.dayDelta ?? 0) >= 0 ? 1 : -1, color: theme.purple
+                    )
+                }
+                if let a = store.asset(for: "gold") {
+                    bentoTile(
+                        dest: a, series: d.goldPrice.series,
+                        valueStr: Fmt.num(d.goldPrice.series.last?.value, digits: 0), unit: "$",
+                        deltaText: d.goldPrice.series.dayPct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—",
+                        dir: (d.goldPrice.series.dayDelta ?? 0) >= 0 ? 1 : -1, color: theme.accent
+                    )
+                }
+                if let a = store.asset(for: "copper") {
+                    bentoTile(
+                        dest: a, series: d.copperPrice.series,
+                        valueStr: Fmt.num(d.copperPrice.series.last?.value, digits: 0), unit: "$/t",
+                        deltaText: d.copperPrice.series.dayPct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—",
+                        dir: (d.copperPrice.series.dayDelta ?? 0) >= 0 ? 1 : -1, color: theme.orange
+                    )
+                }
+                if let a = store.asset(for: "btc") {
+                    bentoTile(
+                        dest: a, series: d.btc.series,
+                        valueStr: Fmt.num(d.btc.series.last?.value, digits: 0), unit: "$",
+                        deltaText: d.btc.series.dayPct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—",
+                        dir: (d.btc.series.dayDelta ?? 0) >= 0 ? 1 : -1, color: theme.teal
+                    )
+                }
             }
         }
     }
@@ -321,7 +451,7 @@ struct OverviewView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - 3. 全球主要股指行情卡
+    // MARK: - 6. 全球主要股指行情卡
 
     @ViewBuilder
     private func globalMarketsCard(_ d: BaselinePayload) -> some View {
@@ -362,7 +492,7 @@ struct OverviewView: View {
         }
     }
 
-    // MARK: - 4. 低估机会速览（Top 6）
+    // MARK: - 7. 估值洼地 Top 6
 
     @ViewBuilder
     private func undervaluedSpotlightCard(_ d: BaselinePayload) -> some View {
