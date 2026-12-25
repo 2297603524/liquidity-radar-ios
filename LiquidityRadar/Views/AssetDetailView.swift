@@ -12,8 +12,11 @@ struct AssetDetailView: View {
 
     @State private var showCreateAlert: Bool = false
     @State private var showCompare: Bool = false
+    @State private var chartStyle: Int = 0 // 0=蜡烛K线(若支持), 1=专业折线
 
     private var series: [TimePoint] { store.series(for: dest.id) }
+    private var ohlcvBars: [OHLCVBar] { store.ohlcv(for: dest.id) }
+    private var techSignal: QuantSignalRow? { store.signal(for: dest.id) }
     private var accentColor: Color { theme.semanticColor(dest.accentHex) }
     private var isWatched: Bool { store.isWatched(dest.id) }
 
@@ -59,11 +62,19 @@ struct AssetDetailView: View {
                         }
                     }
 
-                    InteractiveSeriesChart(
-                        points: series, accentColor: accentColor, unit: dest.unit, digits: dest.digits,
-                        defaultRange: defaultRange, referenceLines: refLines, isStep: isStep,
-                        height: 260, showIndicators: !isStep, showPeriodStats: true, chartTitle: dest.title
-                    )
+                    if !ohlcvBars.isEmpty {
+                        FluidSegmentedBar(options: [(0, "蜡烛K线 + 副图"), (1, "折线分位分析")], selection: $chartStyle)
+                    }
+
+                    if !ohlcvBars.isEmpty && chartStyle == 0 {
+                        CandlestickChartView(bars: ohlcvBars, unit: dest.unit, digits: dest.digits, title: dest.title)
+                    } else {
+                        InteractiveSeriesChart(
+                            points: series, accentColor: accentColor, unit: dest.unit, digits: dest.digits,
+                            defaultRange: defaultRange, referenceLines: refLines, isStep: isStep,
+                            height: 260, showIndicators: !isStep, showPeriodStats: true, chartTitle: dest.title
+                        )
+                    }
                 }
                 .radarCard()
 
@@ -77,6 +88,29 @@ struct AssetDetailView: View {
                     quickBtn(icon: "arrow.left.arrow.right", title: "叠加对比", tint: theme.blue) {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred(); showCompare = true
                     }
+                }
+
+                // 量化技术面综合诊断卡
+                if let sig = techSignal {
+                    let scoreCol = sig.trendScore >= 65 ? theme.upRed : (sig.trendScore <= 35 ? theme.downGreen : theme.accent)
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack {
+                            Label("量化技术面综合诊断", systemImage: "cpu.fill")
+                                .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
+                            Spacer()
+                            Text("\(sig.signalTag) · \(sig.trendScore)分")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(scoreCol)
+                                .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(scoreCol.opacity(0.15)))
+                        }
+                        ProgressBarSlim(ratio: Double(sig.trendScore) / 100.0, color: scoreCol).frame(height: 5)
+                        HStack(spacing: 0) {
+                            diagItem("RSI(14)", Fmt.num(sig.rsi14, digits: 1))
+                            diagItem("MACD柱", Fmt.signed(sig.macdHist, digits: 2))
+                            diagItem("20日", sig.unit == "%" ? Fmt.signed(sig.chg20d, digits: 2) : Fmt.signed(sig.chg20d, digits: 1, suffix: "%"))
+                            diagItem("52W回撤", "\(Fmt.num(sig.dd52w, digits: 1))%")
+                            diagItem("夏普", sig.sharpe.map { Fmt.num($0, digits: 2) } ?? "—")
+                        }
+                    }.radarCard(padding: 13)
                 }
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -117,6 +151,13 @@ struct AssetDetailView: View {
         .sheet(isPresented: $showCompare) {
             CompareLabSheet(initialLhs: dest.id, initialRhs: defaultComparePeer).environmentObject(store).environment(\.radarTheme, theme).preferredColorScheme(theme.colorScheme)
         }
+    }
+
+    private func diagItem(_ l: String, _ v: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(l).font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+            Text(v).font(.system(size: 12, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func quickBtn(icon: String, title: String, tint: Color, action: @escaping () -> Void) -> some View {

@@ -57,23 +57,23 @@ jobs:
           test -d "$APP_PATH"
           file "$APP_PATH/LiquidityRadar"
           ls -lh "$APP_PATH/baseline.json"
-          rm -rf Payload LiquidityRadar-v5.5.1.ipa
+          rm -rf Payload LiquidityRadar-v6.0.0.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry LiquidityRadar-v5.5.1.ipa Payload
-          ls -lh LiquidityRadar-v5.5.1.ipa
+          zip -qry LiquidityRadar-v6.0.0.ipa Payload
+          ls -lh LiquidityRadar-v6.0.0.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LiquidityRadar-IPA
-          path: LiquidityRadar-v5.5.1.ipa
+          path: LiquidityRadar-v6.0.0.ipa
           retention-days: 90
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v5.5.${{ github.run_number }}
-          name: "流动性雷达 v5.5.1 Apex 全通道直连精修版 (v5.5.${{ github.run_number }})"
-          body: "v5.5.1 Apex 深度巡检修复版：1) 13路国内直连全部切至零限流极速通道（修复两融报表名 RPTA_RZRQ_LSHJ、行业主力切新浪实时资金流、全球15盘口与A股成交切腾讯+新浪、COMEX铜统一$/吨）；2) GLI/CLI 因子与四维支柱贡献度 0.0 误差精准配平 + 点击因子直达K线详情；3) 悬浮毛玻璃Dock防卡死护栏与全部5套主题List卡片沉浸配色；4) 长按0.14s/20pt宽容锁十字准星与切周期自动复位。未签名 ARM64 .ipa。"
-          files: LiquidityRadar-v5.5.1.ipa
+          tag_name: v6.0.${{ github.run_number }}
+          name: "流动性雷达 v6.0 TITAN 机构旗舰工作站 (v6.0.${{ github.run_number }})"
+          body: "v6.0 TITAN 全量重器版：1) 23大全球核心资产真·OHLCV蜡烛K线图+MA/BOLL+同步副图(VOL/MACD/RSI-14/KDJ)+长按OHLCV读数HUD；2) 华尔街组合回测与压力测试实验室(桥水全天候/60-40/杠铃等5预设+8滑块调仓+水下回撤+CAGR/夏普/卡玛+5大宏观压力情景)；3) 全市场39资产量化信号雷达(多头突破/MACD金叉/RSI超卖坑)+10年估值智能定投模拟器；4) 宏观周期四象限时钟与2021-2026真实历史60日胜率矩阵+24章离线机构投研手册；5) 中国实体经济四连图(CPI/PPI剪刀差/官方PMI/LPR)+全市场50行业主力/30热门概念/40资金龙头/港股通十大活跃股+15路零限流直连。未签名 ARM64 .ipa。"
+          files: LiquidityRadar-v6.0.0.ipa

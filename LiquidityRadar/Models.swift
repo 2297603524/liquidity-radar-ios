@@ -344,11 +344,256 @@ struct V5Snapshot: Codable {
     var netLiquidity: NetLiquidityPack
     var usMacro: USMacroPack
     var cnMacro: CNMacroPack
+    var cnEconomy: CNEconomyPack?
     var fed: FedPack
     var markets: MarketsPack
+    var ohlcv: [String: [OHLCVBar]]?
     var capital: CapitalPack
     var correlation: CorrelationPack
     var eva: EvaPack
+    var quant: QuantPack?
+}
+
+struct OHLCVBar: Identifiable, Hashable, Codable {
+    let dateStr: String
+    let open: Double
+    let high: Double
+    let low: Double
+    let close: Double
+    let volume: Double
+    let date: Date
+
+    var id: String { dateStr }
+    var isUp: Bool { close >= open }
+
+    init(dateStr: String, open: Double, high: Double, low: Double, close: Double, volume: Double) {
+        self.dateStr = dateStr
+        self.open = open
+        self.high = high
+        self.low = low
+        self.close = close
+        self.volume = volume
+        self.date = DateParse.parse(dateStr)
+    }
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        let ds = try c.decode(String.self)
+        let o = try c.decode(Double.self)
+        let h = try c.decode(Double.self)
+        let l = try c.decode(Double.self)
+        let cl = try c.decode(Double.self)
+        let v = (try? c.decode(Double.self)) ?? 0.0
+        self.init(dateStr: ds, open: o, high: h, low: l, close: cl, volume: v)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(dateStr)
+        try c.encode(open)
+        try c.encode(high)
+        try c.encode(low)
+        try c.encode(close)
+        try c.encode(volume)
+    }
+}
+
+struct MACDPoint: Identifiable {
+    let dateStr: String
+    let date: Date
+    let dif: Double
+    let dea: Double
+    let hist: Double
+    var id: String { dateStr }
+}
+
+struct KDJPoint: Identifiable {
+    let dateStr: String
+    let date: Date
+    let k: Double
+    let d: Double
+    let j: Double
+    var id: String { dateStr }
+}
+
+extension Array where Element == OHLCVBar {
+    func macdSeries() -> [MACDPoint] {
+        guard count >= 26 else { return [] }
+        func ema(_ vals: [Double], _ span: Int) -> [Double] {
+            let a = 2.0 / Double(span + 1)
+            var out = [vals[0]]
+            for v in vals.dropFirst() { out.append(a * v + (1 - a) * out.last!) }
+            return out
+        }
+        let closes = map(\.close)
+        let e12 = ema(closes, 12), e26 = ema(closes, 26)
+        let difs = zip(e12, e26).map(-)
+        let deas = ema(difs, 9)
+        return indices.map { i in
+            MACDPoint(dateStr: self[i].dateStr, date: self[i].date, dif: difs[i], dea: deas[i], hist: (difs[i] - deas[i]) * 2.0)
+        }
+    }
+
+    func rsiSeries(period: Int = 14) -> [TimePoint] {
+        guard count > period else { return [] }
+        var out: [TimePoint] = []
+        var avgG = 0.0, avgL = 0.0
+        for i in 1...period {
+            let diff = self[i].close - self[i - 1].close
+            avgG += max(diff, 0); avgL += max(-diff, 0)
+        }
+        avgG /= Double(period); avgL /= Double(period)
+        func calc(_ g: Double, _ l: Double) -> Double { l < 1e-9 ? (g > 0 ? 100 : 50) : (100 - 100 / (1 + g / l)) }
+        out.append(TimePoint(dateStr: self[period].dateStr, value: calc(avgG, avgL)))
+        for i in (period + 1)..<count {
+            let diff = self[i].close - self[i - 1].close
+            avgG = (avgG * Double(period - 1) + max(diff, 0)) / Double(period)
+            avgL = (avgL * Double(period - 1) + max(-diff, 0)) / Double(period)
+            out.append(TimePoint(dateStr: self[i].dateStr, value: calc(avgG, avgL)))
+        }
+        return out
+    }
+
+    func kdjSeries(period: Int = 9) -> [KDJPoint] {
+        guard count >= period else { return [] }
+        var out: [KDJPoint] = []
+        var k = 50.0, d = 50.0
+        for i in (period - 1)..<count {
+            let slice = self[(i - period + 1)...i]
+            let lo = slice.map(\.low).min() ?? self[i].low
+            let hi = slice.map(\.high).max() ?? self[i].high
+            let rsv = hi > lo ? ((self[i].close - lo) / (hi - lo) * 100.0) : 50.0
+            k = (2.0 / 3.0) * k + (1.0 / 3.0) * rsv
+            d = (2.0 / 3.0) * d + (1.0 / 3.0) * k
+            let j = 3.0 * k - 2.0 * d
+            out.append(KDJPoint(dateStr: self[i].dateStr, date: self[i].date, k: k, d: d, j: j))
+        }
+        return out
+    }
+
+    func closePoints() -> [TimePoint] {
+        map { TimePoint(dateStr: $0.dateStr, value: $0.close) }
+    }
+}
+
+struct CNEconomyPack: Codable {
+    var updated: String
+    var cpiYoy: [TimePoint]
+    var cpiMom: [TimePoint]
+    var ppiYoy: [TimePoint]
+    var cpiPpiSpread: [TimePoint]
+    var pmiMfg: [TimePoint]
+    var pmiNonMfg: [TimePoint]
+    var lpr1y: [TimePoint]
+    var lpr5y: [TimePoint]
+}
+
+struct TitanFlowPack: Codable {
+    var updated: String
+    var industriesAll: [TitanSectorRow]
+    var concepts: [TitanSectorRow]
+    var stockInflow: [StockFlowRow]
+    var stockOutflow: [StockFlowRow]
+    var hkTop10: [HKTop10Row]
+}
+
+struct TitanSectorRow: Identifiable, Codable {
+    var id: String { code + name }
+    var code: String
+    var name: String
+    var pct: Double
+    var netYi: Double
+    var netPct: Double
+    var leadStock: String?
+    var leadPct: Double?
+}
+
+struct StockFlowRow: Identifiable, Codable {
+    var id: String { code }
+    var code: String
+    var name: String
+    var price: Double
+    var pct: Double
+    var netYi: Double
+    var amountYi: Double
+    var mainRatio: Double
+}
+
+struct HKTop10Row: Identifiable, Codable {
+    var id: String { code }
+    var date: String
+    var code: String
+    var name: String
+    var price: Double
+    var pct: Double
+    var netBuyYi: Double
+    var buyYi: Double
+    var sellYi: Double
+    var dealYi: Double
+}
+
+struct QuantPack: Codable {
+    var updated: String
+    var signals: [QuantSignalRow]
+    var regimeStats: RegimeStatsPack
+    var playbook: [PlaybookChapter]
+}
+
+struct QuantSignalRow: Identifiable, Codable {
+    var id: String
+    var name: String
+    var category: String
+    var price: Double
+    var unit: String
+    var digits: Int
+    var date: String
+    var chg1d: Double
+    var chg20d: Double
+    var chg60d: Double
+    var ytd: Double
+    var rsi14: Double
+    var macdDif: Double
+    var macdDea: Double
+    var macdHist: Double
+    var ma20Diff: Double
+    var ma60Diff: Double
+    var dd52w: Double
+    var annVol: Double?
+    var sharpe: Double?
+    var trendScore: Int
+    var signalTag: String
+}
+
+struct RegimeStatsPack: Codable {
+    var currentRegime: String
+    var clockX: Double
+    var clockY: Double
+    var advice: String
+    var regimes: [RegimeBucketRow]
+}
+
+struct RegimeBucketRow: Identifiable, Codable {
+    var id: String { regime }
+    var regime: String
+    var isCurrent: Bool
+    var days: Int
+    var assets: [RegimeAssetStat]
+}
+
+struct RegimeAssetStat: Identifiable, Codable {
+    var id: String
+    var name: String
+    var avgRet60d: Double
+    var winRate: Double
+    var samples: Int
+}
+
+struct PlaybookChapter: Identifiable, Codable {
+    var id: String
+    var cat: String
+    var title: String
+    var summary: String
+    var keyRule: String
 }
 
 struct LiquidityV2Pack: Codable {
@@ -468,6 +713,7 @@ struct MarketsPack: Codable {
     var btc: SeriesPack
     var hs300: SeriesPack
     var goldReserve: GoldReservePack
+    var extraSeries: [String: SeriesPack]?
 }
 
 struct CapitalPack: Codable {
@@ -478,6 +724,7 @@ struct CapitalPack: Codable {
     var etf: EtfPack
     var fundInd: FundIndPack
     var chips: ChipsPack
+    var titanFlow: TitanFlowPack?
 }
 
 struct BreadthPack: Codable {

@@ -16,7 +16,8 @@ struct OverviewView: View {
                             marketSessionsStrip
                             liveTickerStrip
                             regimeHeroCard(d).staggeredAppear(0.02)
-                            watchlistQuickStrip.staggeredAppear(0.05)
+                            titanWorkstationGrid.staggeredAppear(0.04)
+                            watchlistQuickStrip.staggeredAppear(0.06)
                             coreBentoSection(d).staggeredAppear(0.09)
                             macroRatiosSection(d).staggeredAppear(0.13)
                             breadthAndSouthboundCard(d).staggeredAppear(0.16)
@@ -117,7 +118,7 @@ struct OverviewView: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(Capsule().fill(theme.accent.opacity(0.15)))
                 Spacer()
-                Text("v5.5 · v2-Inst").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Text("v6.0 TITAN").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -171,6 +172,61 @@ struct OverviewView: View {
             .frame(maxWidth: .infinity).padding(.vertical, 8.5)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary.opacity(0.85)))
         }.buttonStyle(ScalePressStyle())
+    }
+
+    private var titanWorkstationGrid: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            SectionHeaderRow(title: "机构量化投研工坊", trailing: "回测 · 压测 · 雷达 · 定投 · 手册")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                NavigationLink { PortfolioLabView() } label: {
+                    workstationTile(icon: "chart.pie.fill", title: "组合回测与压测", sub: "全天候 · 回撤 · 5情景模拟", color: theme.accent)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { SignalScannerView() } label: {
+                    workstationTile(icon: "dot.radiowaves.left.and.right", title: "39资产信号雷达", sub: "RSI超卖 · MACD金叉榜", color: theme.rawRed)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { DCASimulatorView() } label: {
+                    workstationTile(icon: "calendar.badge.clock", title: "10年估值智能定投", sub: "低估倍投 vs 普通定投", color: theme.rawGreen)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { MacroClockView() } label: {
+                    workstationTile(icon: "dial.high.fill", title: "宏观周期胜率时钟", sub: "GLI×CLI象限 · 60日胜率", color: theme.blue)
+                }.buttonStyle(ScalePressStyle())
+            }
+
+            NavigationLink { PlaybookView() } label: {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.purple.opacity(0.16)).frame(width: 38, height: 38)
+                        Image(systemName: "book.closed.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.purple)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("离线机构投研手册 · 24 章实战框架").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("美元净流动性 / TIPS定价 / ERP择时 / 全天候风险平价 / K线背离").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                }.radarCard(padding: 12)
+            }.buttonStyle(ScalePressStyle())
+        }
+    }
+
+    private func workstationTile(icon: String, title: String, sub: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color.opacity(0.16)).frame(width: 32, height: 32)
+                    Image(systemName: icon).font(.system(size: 14.5, weight: .bold)).foregroundStyle(color)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.6))
+            }
+            Text(title).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+            Text(sub).font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .radarCard(padding: 12)
     }
 
     @ViewBuilder

@@ -1,14 +1,14 @@
 import SwiftUI
 import UIKit
 
-/// Tab 5: 63 指数估值热力矩阵（内嵌清爽搜索栏 + 色阶图例）+ 股债性价比 ERP / 中美利差 / 美债与中债 + 美联储 35 年周期
+/// Tab 5: 63 指数估值与定投 + 中国实体经济(CPI/PPI/PMI/LPR/ERP) + 美债与美联储35年 + 周期时钟与24章投研手册
 struct MacroView: View {
     @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
-    @State private var segment: Int = 0 // 0=63指数估值, 1=股债与利率, 2=美联储周期
-    @State private var evaViewMode: Int = 0 // 0=热力矩阵, 1=详细列表
+    @State private var segment: Int = 0 // 0=63估值, 1=中国经济, 2=美债联储, 3=周期手册
+    @State private var evaViewMode: Int = 0
     @State private var evaZone: String = "all"
     @State private var evaSort: Int = 0
     @State private var query: String = ""
@@ -20,16 +20,18 @@ struct MacroView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             FluidSegmentedBar(
-                                options: [(0, "63 指数估值"), (1, "ERP与利率"), (2, "美联储周期")],
+                                options: [(0, "63 估值"), (1, "中国经济"), (2, "美债联储"), (3, "周期手册")],
                                 selection: $segment
                             )
 
                             if segment == 0 {
                                 valuationSection(d.eva)
                             } else if segment == 1 {
-                                ratesAndDebtSection(d.usMacro, d.cnMacro)
+                                chinaEconomySection(d.cnEconomy, d.cnMacro)
+                            } else if segment == 2 {
+                                usRatesAndFedSection(d.usMacro, d.fed)
                             } else {
-                                fedSection(d.fed)
+                                quantHubSection(d.quant)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -42,7 +44,7 @@ struct MacroView: View {
                 }
             }
             .background(AmbientCanvasBackground())
-            .navigationTitle("宏观与估值")
+            .navigationTitle("宏观与工坊")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -52,7 +54,7 @@ struct MacroView: View {
         }
     }
 
-    // MARK: - 1. 63 指数估值热力矩阵 & 详细列表（内嵌玻璃搜索栏 + 色阶图例）
+    // MARK: - 1. 63 指数估值热力矩阵 + 智能定投入口
 
     private func filteredEva(_ items: [EvaItem]) -> [EvaItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -75,30 +77,30 @@ struct MacroView: View {
         let midCnt = eva.items.filter { $0.zone == "mid" }.count
         let highCnt = eva.items.filter { $0.zone == "high" }.count
 
-        // 专属内嵌玻璃搜索框（不干扰另外两个宏观子页）
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(theme.inkMuted)
-            TextField("搜索 63 只指数名称或代码（如 沪深300、红利）", text: $query)
-                .font(.system(size: 13.5))
-                .foregroundStyle(theme.ink)
-                .autocorrectionDisabled()
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(theme.inkMuted)
+        // 一键直达 10 年估值智能定投模拟器
+        NavigationLink { DCASimulatorView() } label: {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.rawGreen.opacity(0.16)).frame(width: 40, height: 40)
+                    Image(systemName: "calendar.badge.clock").font(.system(size: 17, weight: .bold)).foregroundStyle(theme.rawGreen)
                 }
-            }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("10 年指数估值智能定投模拟器").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("对比普通定投 vs 低估加倍/高估减仓真实超额收益").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
+            }.radarCard(padding: 12)
+        }.buttonStyle(ScalePressStyle())
+
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+            TextField("搜索 63 只指数名称或代码（如 沪深300、红利）", text: $query)
+                .font(.system(size: 13.5)).foregroundStyle(theme.ink).autocorrectionDisabled()
+            if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(theme.inkMuted) } }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(theme.card)
-                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
-        )
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1)))
 
         HStack(spacing: 8) {
             FluidSegmentedBar(options: [(0, "热力矩阵"), (1, "详细列表")], selection: $evaViewMode)
@@ -108,10 +110,8 @@ struct MacroView: View {
                 Button("股息率（高→低）") { evaSort = 2 }
                 Button("ROE（高→低）") { evaSort = 3 }
             } label: {
-                Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
-                    .frame(width: 42, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary))
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
+                    .frame(width: 42, height: 40).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary))
             }
         }
 
@@ -147,16 +147,11 @@ struct MacroView: View {
                             HStack(spacing: 3) {
                                 Text(item.name).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                                 Spacer(minLength: 0)
-                                if eva.peHist[item.code] != nil {
-                                    Image(systemName: "chart.xyaxis.line").font(.system(size: 8.5, weight: .bold)).foregroundStyle(zc)
-                                }
+                                if eva.peHist[item.code] != nil { Image(systemName: "chart.xyaxis.line").font(.system(size: 8.5, weight: .bold)).foregroundStyle(zc) }
                             }
                             Text("\(Fmt.num(item.pePct, digits: 1))%").font(.system(size: 17, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(zc)
-                            HStack {
-                                Text("PE \(Fmt.num(item.pe, digits: 1))")
-                                Spacer()
-                                Text("息\(Fmt.num(item.div, digits: 1))%")
-                            }.font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                            HStack { Text("PE \(Fmt.num(item.pe, digits: 1))"); Spacer(); Text("息\(Fmt.num(item.div, digits: 1))%") }
+                                .font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkSecondary).lineLimit(1)
                         }
                         .padding(9).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.heatmapFill(pePct: item.pePct))
@@ -197,6 +192,221 @@ struct MacroView: View {
         }
     }
 
+    // MARK: - 2. 中国实体经济四连图（PMI / CPI-PPI / LPR）+ 股债 ERP + 中美利差
+
+    @ViewBuilder
+    private func chinaEconomySection(_ ec: CNEconomyPack?, _ cn: CNMacroPack) -> some View {
+        if let ec = ec {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                StatTile(title: "制造业 PMI", value: Fmt.num(ec.pmiMfg.last?.value, digits: 1), suffix: ((ec.pmiMfg.last?.value ?? 50) >= 50 ? "扩张" : "收缩"))
+                StatTile(title: "中国 CPI 同比", value: Fmt.signed(ec.cpiYoy.last?.value, digits: 1), suffix: "%")
+                StatTile(title: "中国 PPI 同比", value: Fmt.signed(ec.ppiYoy.last?.value, digits: 1), suffix: "%")
+                StatTile(title: "1Y / 5Y LPR", value: "\(Fmt.num(ec.lpr1y.last?.value, digits: 2))/\(Fmt.num(ec.lpr5y.last?.value, digits: 2))", suffix: "%")
+            }
+
+            if ec.pmiMfg.count >= 4 {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("中国官方制造业 & 非制造业 PMI").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("50.0 荣枯分界线以上代表经济景气扩张").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    DualSeriesChart(nameA: "制造业PMI", seriesA: ec.pmiMfg, colorA: theme.accent, nameB: "非制造业", seriesB: ec.pmiNonMfg, colorB: theme.blue, unit: "", digits: 1, defaultRange: .y5, height: 195)
+                }.radarCard()
+            }
+
+            if ec.cpiYoy.count >= 4 && ec.ppiYoy.count >= 4 {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("中国 CPI vs PPI 同比通胀剪刀差").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("CPI−PPI 决定中下游制造业与消费行业盈利弹性").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    DualSeriesChart(nameA: "CPI同比", seriesA: ec.cpiYoy, colorA: theme.rawRed, nameB: "PPI同比", seriesB: ec.ppiYoy, colorB: theme.teal, unit: "%", digits: 1, defaultRange: .y5, height: 195)
+                }.radarCard()
+            }
+
+            if ec.lpr1y.count >= 4 {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("中国 1年期 / 5年期 LPR 报价利率周期").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                    DualSeriesChart(nameA: "5Y LPR", seriesA: ec.lpr5y, colorA: theme.purple, nameB: "1Y LPR", seriesB: ec.lpr1y, colorB: theme.blue, unit: "%", digits: 2, defaultRange: .all, height: 185)
+                }.radarCard()
+            }
+        }
+
+        if let erp = cn.hs300Erp, erp.series.count >= 10 {
+            let vals = erp.series.map(\.value)
+            let avg = vals.reduce(0, +) / Double(vals.count)
+            let sd = sqrt(vals.reduce(0) { $0 + ($1 - avg) * ($1 - avg) } / Double(vals.count))
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("沪深 300 股债性价比 ERP").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("盈利收益率 (100/PE) − 中债 10Y · 越高代表权益越便宜").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    Text("中枢 \(Fmt.num(avg, digits: 2))%").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawGreen)
+                        .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(theme.rawGreen.opacity(0.15)))
+                }
+                InteractiveSeriesChart(
+                    points: erp.series, accentColor: theme.rawGreen, unit: "%", digits: 2, defaultRange: .y5,
+                    referenceLines: [
+                        ChartRefLine(value: avg + sd, label: "+1σ \(Fmt.num(avg + sd, digits: 2))%", color: theme.rawGreen),
+                        ChartRefLine(value: avg, label: "均值 \(Fmt.num(avg, digits: 2))%", color: theme.accent)
+                    ],
+                    height: 210, showIndicators: true, showPeriodStats: true, chartTitle: "沪深300 股债ERP"
+                )
+            }.radarCard(highlight: true)
+        }
+
+        if let sp = cn.usCnSpread, sp.series.count >= 10 {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("中美 10Y 国债利差 (CN − US)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                InteractiveSeriesChart(
+                    points: sp.series, accentColor: theme.teal, unit: "%", digits: 2, defaultRange: .y5,
+                    referenceLines: [ChartRefLine(value: 0.0, label: "0% 倒挂分界", color: theme.rawRed)],
+                    height: 195, showIndicators: true, chartTitle: "中美 10Y 利差"
+                )
+            }.radarCard()
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("中国 10Y 国债收益率 & 10Y-2Y 利差").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+            DualSeriesChart(nameA: "中债10Y", seriesA: cn.bondCn10.series, colorA: theme.blue, nameB: "10Y-2Y利差", seriesB: cn.bondSpread.series, colorB: theme.teal, unit: "%", digits: 2, defaultRange: .y3, height: 190)
+        }.radarCard()
+    }
+
+    // MARK: - 3. 美债收益率全结构 + TIPS + 美国国债 + 美联储 35 年周期
+
+    @ViewBuilder
+    private func usRatesAndFedSection(_ us: USMacroPack, _ fed: FedPack) -> some View {
+        if !us.tipsCurve.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                SectionHeaderRow(title: "美国 TIPS 实际收益率期限结构", trailing: "5Y → 30Y")
+                HStack(spacing: 7) {
+                    ForEach(us.tipsCurve) { node in
+                        VStack(spacing: 4) {
+                            Text(node.term).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            Text("\(Fmt.num(node.yield, digits: 2))%").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                        }.frame(maxWidth: .infinity).padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.85)))
+                    }
+                }.radarCard(padding: 12)
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("美国 10Y 实际利率 (TIPS)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+            InteractiveSeriesChart(
+                points: us.realYield.series, accentColor: theme.rawRed, unit: "%", digits: 2, defaultRange: .y5,
+                referenceLines: [ChartRefLine(value: 0.0, label: "0% 零利率", color: theme.inkMuted), ChartRefLine(value: 2.0, label: "2.0% 高压线", color: theme.accent)],
+                height: 210, showIndicators: true, chartTitle: "美国 10Y TIPS"
+            )
+        }.radarCard()
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("美债 10Y vs 2Y 名义收益率曲线").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+            DualSeriesChart(nameA: "美债10Y", seriesA: us.us10.series, colorA: theme.rawRed, nameB: "美债2Y", seriesB: us.us2.series, colorB: theme.blue, unit: "%", digits: 2, defaultRange: .y3, height: 195)
+        }.radarCard()
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("美国联邦总国债规模").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                Spacer()
+                Text("年化利息 $\(Fmt.num(us.interest.series.last?.value, digits: 0))B").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
+            }
+            InteractiveSeriesChart(points: us.debt.series, accentColor: theme.accent, unit: "T$", digits: 2, defaultRange: .y5, height: 185)
+        }.radarCard()
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("美联储基金目标利率上限 (35年周期)").font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.inkMuted)
+                    Text("\(Fmt.num(fed.series.last?.value, digits: 2))%").font(.system(size: 30, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    Label("上次 \(fed.lastMeeting)", systemImage: "calendar").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                    Label("下次 \(fed.nextMeeting)", systemImage: "clock.badge.exclamationmark").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(theme.accent)
+                }
+            }
+            InteractiveSeriesChart(points: fed.series, accentColor: theme.accent, unit: "%", digits: 2, defaultRange: .all, isStep: true, height: 210)
+        }.radarCard(highlight: true)
+
+        SectionHeaderRow(title: "美联储历史政策拐点档案", trailing: "近 35 年 14 次转折")
+
+        VStack(spacing: 9) {
+            ForEach(fed.turns.reversed()) { turn in
+                let isCut = turn.change < 0
+                HStack(alignment: .top, spacing: 12) {
+                    Circle().fill(isCut ? theme.rawGreen : theme.rawRed).frame(width: 10, height: 10).padding(.top, 5)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(turn.date).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                            DeltaPill(text: "\(turn.change > 0 ? "加息 +" : "降息 ")\(Int(turn.change))bp", direction: isCut ? -1 : 1)
+                            Spacer()
+                            Text("至 \(turn.level)%").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                        }
+                        Text(turn.reason).font(.system(size: 13)).lineSpacing(3).foregroundStyle(theme.inkSecondary)
+                    }
+                }.radarCard(padding: 13)
+            }
+        }
+    }
+
+    // MARK: - 4. 量化投研工坊总控台（周期时钟 + 组合回测 + 定投 + 信号雷达 + 24章投研手册）
+
+    @ViewBuilder
+    private func quantHubSection(_ q: QuantPack?) -> some View {
+        if let rs = q?.regimeStats {
+            NavigationLink { MacroClockView() } label: {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Text("当前宏观象限：\(rs.currentRegime)").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.accent)
+                        Spacer()
+                        Label("看60日胜率表", systemImage: "chevron.right").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                    }
+                    Text(rs.advice).font(.system(size: 13)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary)
+                }.radarCard(highlight: true)
+            }.buttonStyle(ScalePressStyle())
+        }
+
+        VStack(spacing: 11) {
+            NavigationLink { PortfolioLabView() } label: {
+                hubRow(icon: "chart.pie.fill", title: "华尔街组合回测与宏观压力测试", desc: "桥水全天候 / 60-40 / 杠铃策略真实历史净值、水下回撤与 5 大极端宏观冲击测试", color: theme.accent)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { SignalScannerView() } label: {
+                hubRow(icon: "dot.radiowaves.left.and.right", title: "全市场 39 资产量化信号扫描雷达", desc: "自动识别多头突破、MACD金叉、RSI超卖黄金坑，实时排序 20日动量与夏普比率", color: theme.rawRed)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { DCASimulatorView() } label: {
+                hubRow(icon: "calendar.badge.clock", title: "10 年指数估值智能定投模拟器", desc: "基于无未来函数历史 PE 分位，实测低估倍投 vs 普通等额定投的超额复利", color: theme.rawGreen)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { MacroClockView() } label: {
+                hubRow(icon: "dial.high.fill", title: "GLI × CLI 流动性四象限周期时钟", desc: "2021–2026 真实历史同象限大类资产未来 60 日平均收益与胜率统计", color: theme.blue)
+            }.buttonStyle(ScalePressStyle())
+
+            NavigationLink { PlaybookView() } label: {
+                hubRow(icon: "book.closed.fill", title: "机构宏观与量化投研手册（24 章）", desc: "离线内置华尔街美元净流动性、TIPS、ERP、Carry Trade 与全天候实战框架", color: theme.purple)
+            }.buttonStyle(ScalePressStyle())
+        }
+    }
+
+    private func hubRow(icon: String, title: String, desc: String, color: Color) -> some View {
+        HStack(spacing: 13) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 13, style: .continuous).fill(color.opacity(0.16)).frame(width: 46, height: 46)
+                Image(systemName: icon).font(.system(size: 19, weight: .bold)).foregroundStyle(color)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                Text(desc).font(.system(size: 11.5)).lineSpacing(2.5).foregroundStyle(theme.inkMuted)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkMuted)
+        }.radarCard(padding: 14)
+    }
+
     private func legendDot(_ label: String, _ col: Color) -> some View {
         HStack(spacing: 4) {
             RoundedRectangle(cornerRadius: 3).fill(col).frame(width: 10, height: 10)
@@ -222,140 +432,5 @@ struct MacroView: View {
             Text(l).font(.system(size: 10)).foregroundStyle(theme.inkMuted)
             Text(v).font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
         }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: - 2. 沪深300 ERP + 中美利差 + 美债 TIPS + 美国国债 + 中债
-
-    @ViewBuilder
-    private func ratesAndDebtSection(_ us: USMacroPack, _ cn: CNMacroPack) -> some View {
-        // 1) 沪深300 股债性价比 ERP
-        if let erp = cn.hs300Erp, erp.series.count >= 10 {
-            let vals = erp.series.map(\.value)
-            let avg = vals.reduce(0, +) / Double(vals.count)
-            let sd = sqrt(vals.reduce(0) { $0 + ($1 - avg) * ($1 - avg) } / Double(vals.count))
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("沪深 300 股债性价比 ERP").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("盈利收益率 (100/PE) − 中债 10Y · 越高代表权益越便宜").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                    }
-                    Spacer()
-                    Text("中枢 \(Fmt.num(avg, digits: 2))%").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawGreen)
-                        .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(theme.rawGreen.opacity(0.15)))
-                }
-                InteractiveSeriesChart(
-                    points: erp.series, accentColor: theme.rawGreen, unit: "%", digits: 2, defaultRange: .y5,
-                    referenceLines: [
-                        ChartRefLine(value: avg + sd, label: "+1σ \(Fmt.num(avg + sd, digits: 2))%", color: theme.rawGreen),
-                        ChartRefLine(value: avg, label: "均值 \(Fmt.num(avg, digits: 2))%", color: theme.accent)
-                    ],
-                    height: 215, showIndicators: true, showPeriodStats: true, chartTitle: "沪深300 股债ERP"
-                )
-            }.radarCard(highlight: true)
-        }
-
-        // 2) 中美 10Y 国债利差
-        if let sp = cn.usCnSpread, sp.series.count >= 10 {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("中美 10Y 国债利差 (CN − US)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("负值倒挂收窄有利于人民币汇率与外资风险偏好回升").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                }
-                InteractiveSeriesChart(
-                    points: sp.series, accentColor: theme.teal, unit: "%", digits: 2, defaultRange: .y5,
-                    referenceLines: [ChartRefLine(value: 0.0, label: "0% 倒挂分界", color: theme.rawRed)],
-                    height: 200, showIndicators: true, chartTitle: "中美 10Y 利差"
-                )
-            }.radarCard()
-        }
-
-        // 3) TIPS 5Y-30Y 期限结构
-        if !us.tipsCurve.isEmpty {
-            VStack(alignment: .leading, spacing: 9) {
-                SectionHeaderRow(title: "美国 TIPS 实际收益率期限结构", trailing: "5Y → 30Y")
-                HStack(spacing: 7) {
-                    ForEach(us.tipsCurve) { node in
-                        VStack(spacing: 4) {
-                            Text(node.term).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                            Text("\(Fmt.num(node.yield, digits: 2))%").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
-                        }.frame(maxWidth: .infinity).padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.85)))
-                    }
-                }.radarCard(padding: 12)
-            }
-        }
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("美国 10Y 实际利率 (TIPS)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-            InteractiveSeriesChart(
-                points: us.realYield.series, accentColor: theme.rawRed, unit: "%", digits: 2, defaultRange: .y5,
-                referenceLines: [ChartRefLine(value: 0.0, label: "0% 零利率", color: theme.inkMuted), ChartRefLine(value: 2.0, label: "2.0% 高压线", color: theme.accent)],
-                height: 215, showIndicators: true, chartTitle: "美国 10Y TIPS"
-            )
-        }.radarCard()
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("美债 10Y vs 2Y 名义收益率曲线").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-            DualSeriesChart(nameA: "美债10Y", seriesA: us.us10.series, colorA: theme.rawRed, nameB: "美债2Y", seriesB: us.us2.series, colorB: theme.blue, unit: "%", digits: 2, defaultRange: .y3, height: 205)
-        }.radarCard()
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("美国 10Y 通胀预期 (Breakeven)").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-            InteractiveSeriesChart(points: us.breakeven.series, accentColor: theme.orange, unit: "%", digits: 2, defaultRange: .y3, referenceLines: [ChartRefLine(value: 2.0, label: "2.0% 目标", color: theme.inkMuted)], height: 185)
-        }.radarCard()
-
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("美国联邦总国债规模").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-                Spacer()
-                Text("年化利息 $\(Fmt.num(us.interest.series.last?.value, digits: 0))B").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
-            }
-            InteractiveSeriesChart(points: us.debt.series, accentColor: theme.accent, unit: "T$", digits: 2, defaultRange: .y5, height: 195)
-        }.radarCard()
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("中国 10Y 国债收益率 & 10Y-2Y 利差").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-            DualSeriesChart(nameA: "中债10Y", seriesA: cn.bondCn10.series, colorA: theme.blue, nameB: "10Y-2Y利差", seriesB: cn.bondSpread.series, colorB: theme.teal, unit: "%", digits: 2, defaultRange: .y3, height: 195)
-        }.radarCard()
-    }
-
-    // MARK: - 3. 美联储利率周期与 35 年拐点档案
-
-    @ViewBuilder
-    private func fedSection(_ fed: FedPack) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("联邦基金目标利率上限").font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.inkMuted)
-                    Text("\(Fmt.num(fed.series.last?.value, digits: 2))%").font(.system(size: 32, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 5) {
-                    Label("上次 \(fed.lastMeeting)", systemImage: "calendar").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                    Label("下次 \(fed.nextMeeting)", systemImage: "clock.badge.exclamationmark").font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.accent)
-                }
-            }
-            InteractiveSeriesChart(points: fed.series, accentColor: theme.accent, unit: "%", digits: 2, defaultRange: .all, isStep: true, height: 220)
-        }.radarCard(highlight: true)
-
-        SectionHeaderRow(title: "历史政策拐点档案", trailing: "近 35 年 14 次转折")
-
-        VStack(spacing: 10) {
-            ForEach(fed.turns.reversed()) { turn in
-                let isCut = turn.change < 0
-                HStack(alignment: .top, spacing: 12) {
-                    Circle().fill(isCut ? theme.rawGreen : theme.rawRed).frame(width: 10, height: 10).padding(.top, 5)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text(turn.date).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
-                            DeltaPill(text: "\(turn.change > 0 ? "加息 +" : "降息 ")\(Int(turn.change))bp", direction: isCut ? -1 : 1)
-                            Spacer()
-                            Text("至 \(turn.level)%").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                        }
-                        Text(turn.reason).font(.system(size: 13)).lineSpacing(3).foregroundStyle(theme.inkSecondary)
-                    }
-                }.radarCard(padding: 13)
-            }
-        }
     }
 }

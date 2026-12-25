@@ -22,14 +22,15 @@ struct MarketsView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             myWatchlistSection
-                            compareLabBanner
+                            proLabBanners
                             goldReserveBanner(d.markets.goldReserve)
 
-                            watchlistGroup(title: "贵金属与能源大宗", ids: ["gold", "silver", "goldSilverRatio", "oil"])
+                            watchlistGroup(title: "A 股七大核心宽基（全量日K线）", ids: ["sh000001", "hs300", "sz399006", "sh000688", "sh000905", "sh000852", "sh000922"])
+                            watchlistGroup(title: "港股与美股五大旗舰（全量日K线）", ids: ["hkHSI", "hkHSTECH", "nasdaq", "usINX", "usDJI"])
+                            watchlistGroup(title: "贵金属与全球能源大宗（全量日K线）", ids: ["gold", "silver", "goldSilverRatio", "oil", "brent", "natgas"])
                             watchlistGroup(title: "工业金属与显性库存", ids: ["copper", "copperGoldRatio", "copperLme", "copperShfe"])
-                            watchlistGroup(title: "宏观利差与股债性价比", ids: ["hs300Erp", "usCnSpread", "usSpread", "breakeven"])
-                            watchlistGroup(title: "全球外汇与信用债", ids: ["dxy", "usdcnh", "jpy", "hyg", "tlt"])
-                            watchlistGroup(title: "全球权益与加密风向", ids: ["nasdaq", "vix", "btc", "hs300"])
+                            watchlistGroup(title: "全球六大外汇与美元信用债", ids: ["dxy", "usdcnh", "eurusd", "gbpusd", "audusd", "jpy", "hyg", "tlt"])
+                            watchlistGroup(title: "波动率 · 加密 · 宏观利差", ids: ["vix", "btc", "hs300Erp", "usCnSpread", "usSpread", "breakeven"])
 
                             correlationMatrixCard(d.correlation)
                         }
@@ -43,7 +44,7 @@ struct MarketsView: View {
                 }
             }
             .background(AmbientCanvasBackground())
-            .navigationTitle("跨资产矩阵")
+            .navigationTitle("K线与跨资产")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -93,7 +94,7 @@ struct MarketsView: View {
                 Button { showWatchlistManager = true } label: {
                     HStack {
                         Image(systemName: "star.circle").foregroundStyle(theme.accent)
-                        Text("点击添加你关注的宏观资产与指标").font(.system(size: 13.5)).foregroundStyle(theme.inkSecondary)
+                        Text("点击添加你关注的 45 项宏观与 K 线资产").font(.system(size: 13.5)).foregroundStyle(theme.inkSecondary)
                         Spacer()
                     }.radarCard(padding: 14)
                 }.buttonStyle(.plain)
@@ -108,28 +109,54 @@ struct MarketsView: View {
         }
     }
 
-    private var compareLabBanner: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            activeSheet = .compare
-        } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.blue.opacity(0.16)).frame(width: 44, height: 44)
-                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 18, weight: .bold)).foregroundStyle(theme.blue)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("彭博跨资产叠加对比实验室").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("Base 100").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(theme.blue)
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.blue.opacity(0.14)))
+    private var proLabBanners: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                NavigationLink { SignalScannerView() } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.rawRed)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("信号雷达").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("RSI/MACD扫描").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }.radarCard(padding: 12)
+                }.buttonStyle(ScalePressStyle())
+
+                NavigationLink { PortfolioLabView() } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "chart.pie.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("组合回测").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("全天候 & 压测").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }.radarCard(padding: 12)
+                }.buttonStyle(ScalePressStyle())
+            }
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                activeSheet = .compare
+            } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.blue.opacity(0.16)).frame(width: 42, height: 42)
+                        Image(systemName: "arrow.left.arrow.right").font(.system(size: 17, weight: .bold)).foregroundStyle(theme.blue)
                     }
-                    Text("任意双标的归一化同图检验 + 实时皮尔逊相关系数 r").font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkMuted)
-            }.radarCard(padding: 13)
-        }.buttonStyle(ScalePressStyle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("彭博跨资产叠加对比实验室").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("Base 100").font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.blue)
+                                .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.blue.opacity(0.14)))
+                        }
+                        Text("45 项资产任意双标的同图检验 + 实时皮尔逊相关系数 r").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                }.radarCard(padding: 12)
+            }.buttonStyle(ScalePressStyle())
+        }
     }
 
     @ViewBuilder
@@ -139,21 +166,21 @@ struct MarketsView: View {
             NavigationLink { AssetDetailView(dest: grAsset, defaultRange: .y5) } label: {
                 HStack(spacing: 12) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.accent.opacity(0.16)).frame(width: 44, height: 44)
-                        Image(systemName: "building.columns.fill").font(.system(size: 19)).foregroundStyle(theme.accent)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.accent.opacity(0.16)).frame(width: 42, height: 42)
+                        Image(systemName: "building.columns.fill").font(.system(size: 18)).foregroundStyle(theme.accent)
                     }
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("中国央行黄金储备").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("连增 \(gr.streak) 月").font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.rawRed)
+                            Text("中国央行黄金储备").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("连增 \(gr.streak) 月").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.rawRed)
                                 .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.rawRed.opacity(0.14)))
                         }
                         Text("\(Fmt.num(gr.ounces, digits: 0)) 万盎司 · 环比 \(Fmt.signed(diff, digits: 0)) (\(gr.updated))")
                             .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                     Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkMuted)
-                }.radarCard(padding: 13)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                }.radarCard(padding: 12)
             }.buttonStyle(ScalePressStyle())
         }
     }
@@ -162,7 +189,7 @@ struct MarketsView: View {
     private func watchlistGroup(title: String, ids: [String]) -> some View {
         let items = ids.compactMap { store.asset(for: $0) }
         VStack(alignment: .leading, spacing: 9) {
-            SectionHeaderRow(title: title, trailing: "点入 MA/布林/对比")
+            SectionHeaderRow(title: title, trailing: "点入 K线/MACD/RSI")
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { idx, asset in
                     watchlistRow(asset: asset, showStar: store.isWatched(asset.id))
@@ -174,6 +201,7 @@ struct MarketsView: View {
 
     private func watchlistRow(asset: AssetDestination, showStar: Bool) -> some View {
         let series = store.series(for: asset.id)
+        let hasK = !store.ohlcv(for: asset.id).isEmpty
         let pct = series.dayPct
         let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
         let col = theme.semanticColor(asset.accentHex)
@@ -182,23 +210,25 @@ struct MarketsView: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
-                        Text(asset.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                        if showStar { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(theme.accent) }
+                        Text(asset.title).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                        if hasK {
+                            Text("K线").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.accent)
+                                .padding(.horizontal, 4.5).padding(.vertical, 1.5).background(Capsule().fill(theme.accent.opacity(0.16)))
+                        }
+                        if showStar { Image(systemName: "star.fill").font(.system(size: 8.5)).foregroundStyle(theme.accent) }
                     }
                     Text(series.last?.dateStr ?? "—").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                }.frame(minWidth: 100, alignment: .leading)
+                }.frame(minWidth: 108, alignment: .leading)
                 Spacer(minLength: 4)
-                SparklineChart(points: series, color: col).frame(width: 62, height: 28)
+                SparklineChart(points: series, color: col).frame(width: 58, height: 26)
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(Fmt.num(series.last?.value, digits: asset.digits) + (asset.unit.isEmpty ? "" : " \(asset.unit)"))
-                        .font(.system(size: 13.5, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1)
+                        .font(.system(size: 13, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1)
                     DeltaPill(text: asset.unit == "%" ? Fmt.signed(series.dayDelta, digits: 2) : (pct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—"), direction: dir)
-                }.frame(minWidth: 86, alignment: .trailing)
-            }.padding(.vertical, 11.5).padding(.horizontal, 14)
+                }.frame(minWidth: 84, alignment: .trailing)
+            }.padding(.vertical, 11).padding(.horizontal, 14)
         }.buttonStyle(.plain)
     }
-
-    // MARK: - 8×8 原生 SwiftUI 相关性热力矩阵（点击任意色块立即打开叠加对比！）
 
     @ViewBuilder
     private func correlationMatrixCard(_ cm: CorrelationPack) -> some View {

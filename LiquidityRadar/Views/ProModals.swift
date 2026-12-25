@@ -111,7 +111,7 @@ struct GlobalSearchSheet: View {
             .background(AmbientCanvasBackground())
             .navigationTitle("全库秒搜")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索 30 项资产 / ETF / 63 只估值指数")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索 45 项K线资产 / ETF / 63 只估值指数")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() }.fontWeight(.semibold) } }
         }
     }
@@ -167,7 +167,7 @@ struct WatchlistManagerSheet: View {
             .background(AmbientCanvasBackground())
             .navigationTitle("管理自选观察")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "筛选 30 项跨资产与宏观指标")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "筛选 45 项跨资产与宏观指标")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() }.fontWeight(.bold) } }
         }
     }
@@ -579,12 +579,12 @@ struct ProSettingsSheet: View {
 
                 Section("维护") {
                     Button(role: .destructive) { store.resetCacheToBundled() } label: {
-                        Label("恢复内置 v5.5 基线快照", systemImage: "arrow.counterclockwise")
+                        Label("恢复内置 v6.0 TITAN 基线快照", systemImage: "arrow.counterclockwise")
                     }
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("v5.5.1 Apex · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Text("v6.0.0 TITAN · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                 }
                 .listRowBackground(theme.card)

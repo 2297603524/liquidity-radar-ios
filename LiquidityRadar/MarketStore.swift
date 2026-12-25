@@ -30,18 +30,35 @@ final class MarketStore: ObservableObject {
         return URLSession(configuration: cfg)
     }()
 
-    /// 全量 30 项宏观 / 跨资产 / 利差 / ERP 注册表
+    /// 全量 45 项宏观 / K线宽基 / 全球大宗外汇 / 利差 / ERP 注册表
     static let catalog: [AssetDestination] = [
-        AssetDestination(id: "gold", title: "COMEX 黄金", subtitle: "国际黄金主力期货 (美元/盎司)", unit: "$", digits: 1, accentHex: "gold", summary: "兼具避险、抗滞胀与去美元化央行购金三重逻辑；央行连增期间回调往往具备强劲底仓承接。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "silver", title: "COMEX 白银", subtitle: "贵金属与光伏工业双属性 (美元/盎司)", unit: "$", digits: 2, accentHex: "silver", summary: "弹性高于黄金，在贵金属主升浪后半段及工业复苏周期往往出现补涨行情。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "oil", title: "WTI 原油", subtitle: "全球通胀与地缘能源定价基准 (美元/桶)", unit: "$", digits: 2, accentHex: "orange", summary: "油价直接牵动美债通胀预期（Breakeven）与美联储降息空间。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "copper", title: "COMEX 铜价", subtitle: "铜博士 · 全球制造业与 AI 电网需求 (美元/吨)", unit: "$/t", digits: 0, accentHex: "orange", summary: "对全球补库周期、新能源电网与算力基建需求极度敏感。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "gold", title: "COMEX 黄金", subtitle: "国际黄金主力期货 (美元/盎司 · 含K线)", unit: "$", digits: 1, accentHex: "gold", summary: "兼具避险、抗滞胀与去美元化央行购金三重逻辑；央行连增期间回调往往具备强劲底仓承接。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "silver", title: "COMEX 白银", subtitle: "贵金属与光伏工业双属性 (美元/盎司 · 含K线)", unit: "$", digits: 2, accentHex: "silver", summary: "弹性高于黄金，在贵金属主升浪后半段及工业复苏周期往往出现补涨行情。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "oil", title: "WTI 原油", subtitle: "全球通胀与地缘能源基准 (美元/桶 · 含K线)", unit: "$", digits: 2, accentHex: "orange", summary: "油价直接牵动美债通胀预期（Breakeven）与美联储降息空间。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "brent", title: "布伦特原油", subtitle: "全球海运原油贸易基准 (美元/桶 · 含K线)", unit: "$", digits: 2, accentHex: "orange", summary: "相比 WTI 更敏感地反映中东地缘风险与欧亚原油现货供需。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "natgas", title: "天然气 NG", subtitle: "北美/全球能源期货 (美元/MMBtu · 含K线)", unit: "$", digits: 3, accentHex: "teal", summary: "兼具季节性供暖波动与 AI 数据中心燃气发电增量需求。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "copper", title: "COMEX 铜价", subtitle: "铜博士 · 全球制造业与 AI 电网 (美元/吨 · 含K线)", unit: "$/t", digits: 0, accentHex: "orange", summary: "对全球补库周期、新能源电网与算力基建需求极度敏感。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000001", title: "上证指数", subtitle: "上海证券交易所综合指数 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "A 股最具代表性的综合大盘晴雨表，银行/能源/央国企权重较高。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "hs300", title: "沪深 300 指数", subtitle: "A 股核心大盘蓝筹基准 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "反映国内核心资产盈利周期与公募/宽基 ETF 配置流向。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399006", title: "创业板指", subtitle: "新能源与医药成长龙头 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "purple", summary: "A 股高景气成长与景气度风向标，对流动性与风险偏好弹性极强。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000688", title: "科创 50", subtitle: "硬科技半导体与 AI 国产替代 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "blue", summary: "聚焦国内硬科技与半导体周期，高弹性自主可控核心宽基。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000905", title: "中证 500", subtitle: "A 股中盘成长核心代表 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "teal", summary: "覆盖细分制造与中盘科技制造龙头，均衡配置中坚力量。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000852", title: "中证 1000", subtitle: "小盘成长与专精特新风向 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "orange", summary: "对两融活跃度与国内流动性边际改善最为敏感的小盘弹性宽基。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000922", title: "中证红利", subtitle: "高股息现金流防御核心 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "downGreen", summary: "低利率时代险资与稳健配置盘的压舱石，股债性价比优势突出。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "hkHSI", title: "恒生指数", subtitle: "香港市场旗舰综合指数 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "accent", summary: "兼具离岸美元流动性与国内基本面双重定价逻辑。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "hkHSTECH", title: "恒生科技", subtitle: "中国互联网与 AI 平台龙头 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "purple", summary: "全球最敏锐的中国科技风险资产，对中美利差与南向资金极度敏感。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "nasdaq", title: "纳斯达克 100", subtitle: "全球 AI 与科技成长总龙头 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "blue", summary: "锚定 AI 资本开支周期与美元长端真实利率。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "usINX", title: "标普 500", subtitle: "美国大盘核心基准指数 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "blue", summary: "全球权益配置核心基准，反映美股整体盈利与回购强度。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "usDJI", title: "道琼斯工业", subtitle: "美国30家蓝筹工业与金融巨头 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "teal", summary: "价值蓝筹与传统工业周期代表，波动率低于纳指。", refLine: nil, refLabel: nil),
         AssetDestination(id: "goldSilverRatio", title: "金银比", subtitle: "黄金价格 / 白银价格比值", unit: "", digits: 1, accentHex: "purple", summary: "高于 80 偏避险情绪，回落往往对应白银与顺周期资产补涨。", refLine: 80.0, refLabel: "80 避险警戒"),
         AssetDestination(id: "copperGoldRatio", title: "铜金比", subtitle: "工业景气 (铜) ÷ 避险情绪 (金)", unit: "", digits: 2, accentHex: "teal", summary: "华尔街经典「增长 vs 避险」领先指标，与长端美债收益率高度同向。", refLine: nil, refLabel: nil),
         AssetDestination(id: "hs300Erp", title: "沪深300 股债ERP", subtitle: "盈利收益率 (100/PE) − 中债10Y (%)", unit: "%", digits: 2, accentHex: "downGreen", summary: "衡量股票相对无风险国债的超额风险补偿；历史处于均值+1σ上方时，A 股中长期赔率极具吸引力。", refLine: 6.0, refLabel: "6.0% 高性价比"),
         AssetDestination(id: "usCnSpread", title: "中美 10Y 利差", subtitle: "中国10Y国债 − 美国10Y国债 (%)", unit: "%", digits: 2, accentHex: "teal", summary: "反映中美货币周期错位与资本跨境流向压力；倒挂收窄通常利好人民币汇率与外资回流。", refLine: 0.0, refLabel: "0% 倒挂线"),
-        AssetDestination(id: "dxy", title: "美元指数 DXY", subtitle: "美元对六大主要货币强弱基准", unit: "", digits: 2, accentHex: "blue", summary: "强美元抽干全球离岸美元流动性，美元回落则释放新兴市场与大宗商品空间。", refLine: 100.0, refLabel: "100 强弱分界"),
-        AssetDestination(id: "usdcnh", title: "离岸人民币 CNH", subtitle: "美元兑离岸人民币汇率", unit: "", digits: 4, accentHex: "upRed", summary: "汇率企稳升值直接打开国内宽货币与外资回流 A 股/港股的空间。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "dxy", title: "美元指数 DXY", subtitle: "美元对六大主要货币强弱基准 (含K线)", unit: "", digits: 2, accentHex: "blue", summary: "强美元抽干全球离岸美元流动性，美元回落则释放新兴市场与大宗商品空间。", refLine: 100.0, refLabel: "100 强弱分界"),
+        AssetDestination(id: "usdcnh", title: "离岸人民币 CNH", subtitle: "美元兑离岸人民币汇率 (含K线)", unit: "", digits: 4, accentHex: "upRed", summary: "汇率企稳升值直接打开国内宽货币与外资回流 A 股/港股的空间。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "eurusd", title: "欧元/美元 EUR", subtitle: "全球最大外汇货币对 (含K线)", unit: "", digits: 4, accentHex: "blue", summary: "占美元指数 57.6% 权重，直接映射美欧利差与美元强弱拐点。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "gbpusd", title: "英镑/美元 GBP", subtitle: "欧洲金融中心汇率基准 (含K线)", unit: "", digits: 4, accentHex: "purple", summary: "对全球风险偏好与英美货币政策分化高度敏感。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "audusd", title: "澳元/美元 AUD", subtitle: "大宗商品货币风向标 (含K线)", unit: "", digits: 4, accentHex: "teal", summary: "高度绑定中国基建需求与铁矿/铜等顺周期商品景气度。", refLine: nil, refLabel: nil),
         AssetDestination(id: "jpy", title: "美元/日元 JPY", subtitle: "全球套息交易核心融资货币", unit: "", digits: 2, accentHex: "purple", summary: "日元急升容易引发全球 Carry Trade 去杠杆冲击。", refLine: nil, refLabel: nil),
         AssetDestination(id: "hyg", title: "高收益信用债 HYG", subtitle: "美国企业垃圾债 ETF · 信用利差代理", unit: "$", digits: 2, accentHex: "downGreen", summary: "HYG 走稳代表企业融资通畅无系统性违约风险，是流动性引擎核心信用因子。", refLine: nil, refLabel: nil),
         AssetDestination(id: "tlt", title: "20Y 长端美债 TLT", subtitle: "美国 20 年期以上国债 ETF", unit: "$", digits: 2, accentHex: "blue", summary: "监控长端美债久期价格与期限溢价波动。", refLine: nil, refLabel: nil),
@@ -53,8 +70,6 @@ final class MarketStore: ObservableObject {
         AssetDestination(id: "breakeven", title: "10Y 通胀预期", subtitle: "美债 10Y 名义 − TIPS 实际收益率 (%)", unit: "%", digits: 2, accentHex: "orange", summary: "市场真金白银交易出来的未来 10 年年均通胀预期。", refLine: 2.0, refLabel: "2.0% 美联储目标"),
         AssetDestination(id: "vix", title: "VIX 恐慌指数", subtitle: "CBOE 标普 500 隐含波动率", unit: "", digits: 2, accentHex: "purple", summary: "15 以下偏乐观，20-30 波动放大，突破 35 往往对应情绪踩踏黄金坑。", refLine: 20.0, refLabel: "警戒线 20"),
         AssetDestination(id: "btc", title: "比特币 BTC", subtitle: "7×24 全球美元流动性前沿晴雨表 (USD)", unit: "$", digits: 0, accentHex: "teal", summary: "对全球过剩流动性变化最为敏锐，常领先科技股 4-8 周发出拐点信号。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "nasdaq", title: "纳斯达克 100", subtitle: "全球 AI 与科技成长资产总龙头", unit: "", digits: 1, accentHex: "blue", summary: "锚定 AI 资本开支周期与美元长端真实利率。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "hs300", title: "沪深 300 指数", subtitle: "A 股核心大盘蓝筹基准", unit: "", digits: 1, accentHex: "upRed", summary: "反映国内核心资产盈利周期与公募/宽基 ETF 配置流向。", refLine: nil, refLabel: nil),
         AssetDestination(id: "copperLme", title: "LME 铜库存", subtitle: "伦敦金属交易所显性库存 (吨)", unit: "吨", digits: 0, accentHex: "blue", summary: "海外显性库存去化预示供需紧张，易诱发逼仓弹性。", refLine: nil, refLabel: nil),
         AssetDestination(id: "copperShfe", title: "上期所铜库存", subtitle: "SHFE 国内显性铜库存 (吨)", unit: "吨", digits: 0, accentHex: "teal", summary: "跟踪国内制造业旺季去库与季节性补库节奏。", refLine: nil, refLabel: nil),
         AssetDestination(id: "goldReserve", title: "央行黄金储备", subtitle: "中国央行黄金储备市值 (亿美元)", unit: "亿美元", digits: 1, accentHex: "gold", summary: "央行持续增持黄金储备是长期战略底仓支撑。", refLine: nil, refLabel: nil),
@@ -71,8 +86,8 @@ final class MarketStore: ObservableObject {
 
     private var cacheURL: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("LiquidityRadarV5", isDirectory: true)
-            .appendingPathComponent("live_v55.json")
+            .appendingPathComponent("LiquidityRadarV6", isDirectory: true)
+            .appendingPathComponent("live_v60.json")
     }
 
     private func loadInitial() {
@@ -693,13 +708,27 @@ final class MarketStore: ObservableObject {
         case "UDI":    return "dxy"
         case "USDCNH": return "usdcnh"
         case "NDX":    return "nasdaq"
+        case "SPX":    return "usINX"
+        case "DJIA":   return "usDJI"
+        case "HSI":    return "hkHSI"
         case "000300": return "hs300"
         default:       return nil
         }
     }
 
+    func ohlcv(for id: String) -> [OHLCVBar] {
+        data?.ohlcv?[id] ?? []
+    }
+
+    func signal(for id: String) -> QuantSignalRow? {
+        data?.quant?.signals.first { $0.id == id }
+    }
+
     func series(for id: String) -> [TimePoint] {
         guard let d = data else { return [] }
+        if let extra = d.markets.extraSeries?[id]?.series, !extra.isEmpty {
+            return extra
+        }
         switch id {
         case "gold":            return d.markets.gold.series
         case "silver":          return d.markets.silver.series

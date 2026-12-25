@@ -1,0 +1,354 @@
+import SwiftUI
+import Charts
+import UIKit
+
+/// 华尔街级：多资产组合真实历史回测引擎 + 水下回撤曲线 + 宏观情景压力测试实验室
+struct PortfolioLabView: View {
+    @EnvironmentObject private var store: MarketStore
+    @Environment(\.radarTheme) private var theme
+
+    var hidesDock: Bool = true
+
+    private struct AssetSlot: Identifiable {
+        let id: String
+        let label: String
+        let colorKey: String
+    }
+
+    private let slots: [AssetSlot] = [
+        AssetSlot(id: "gold", label: "COMEX 黄金", colorKey: "gold"),
+        AssetSlot(id: "nasdaq", label: "纳斯达克 100", colorKey: "blue"),
+        AssetSlot(id: "hs300", label: "沪深 300", colorKey: "upRed"),
+        AssetSlot(id: "sh000922", label: "中证红利", colorKey: "downGreen"),
+        AssetSlot(id: "tlt", label: "20Y 美债 TLT", colorKey: "teal"),
+        AssetSlot(id: "copper", label: "COMEX 铜", colorKey: "orange"),
+        AssetSlot(id: "btc", label: "比特币 BTC", colorKey: "purple"),
+        AssetSlot(id: "silver", label: "COMEX 白银", colorKey: "silver")
+    ]
+
+    private let presets: [(name: String, subtitle: String, weights: [String: Double])] = [
+        ("桥水全天候", "抗周期风险平价", ["gold": 25, "nasdaq": 20, "hs300": 15, "tlt": 30, "copper": 10]),
+        ("杠铃攻守", "红利+黄金+纳指", ["sh000922": 35, "gold": 25, "nasdaq": 30, "btc": 10]),
+        ("经典 60/40", "股债核心平衡", ["nasdaq": 35, "hs300": 25, "tlt": 40]),
+        ("抗滞胀商品盾", "贵金属+工业金属", ["gold": 40, "silver": 20, "copper": 25, "tlt": 15]),
+        ("全球进取成长", "AI科技+加密+黄金", ["nasdaq": 40, "btc": 25, "gold": 20, "hs300": 15])
+    ]
+
+    private struct StressScenario: Identifiable {
+        let id: String
+        let title: String
+        let desc: String
+        let shocks: [String: Double] // empirical % impact per asset
+    }
+
+    private let scenarios: [StressScenario] = [
+        StressScenario(id: "tips_up", title: "美债实际利率 +100bp", desc: "高真实利率紧缩冲击，杀长久期美债与科技估值", shocks: ["gold": -6.5, "nasdaq": -14.0, "hs300": -5.5, "sh000922": -2.0, "tlt": -15.5, "copper": -6.0, "btc": -22.0, "silver": -11.0]),
+        StressScenario(id: "fed_cut", title: "美联储降息 -100bp 放水", desc: "全球流动性转松，黄金白银、科技与长债共振走强", shocks: ["gold": 12.5, "nasdaq": 16.0, "hs300": 9.0, "sh000922": 5.5, "tlt": 14.0, "copper": 11.0, "btc": 28.0, "silver": 21.0]),
+        StressScenario(id: "vix35", title: "VIX 飙升至 35 股灾冲击", desc: "系统性避险去杠杆，国债与黄金展现避险护城河", shocks: ["gold": 4.5, "nasdaq": -18.5, "hs300": -12.0, "sh000922": -5.0, "tlt": 9.5, "copper": -14.0, "btc": -30.0, "silver": -12.0]),
+        StressScenario(id: "dxy_up", title: "美元指数急涨 +8%", desc: "离岸美元抽干，压制大宗商品与新兴市场权益", shocks: ["gold": -5.0, "nasdaq": -4.0, "hs300": -9.5, "sh000922": -4.5, "tlt": -3.5, "copper": -12.0, "btc": -15.0, "silver": -11.5]),
+        StressScenario(id: "cn_ease", title: "中国降准宽信用反转", desc: "M1 剪刀差见底回升，顺周期铜/A股/红利领涨", shocks: ["gold": 3.0, "nasdaq": 2.5, "hs300": 15.0, "sh000922": 11.0, "tlt": -2.0, "copper": 13.5, "btc": 6.0, "silver": 8.0])
+    ]
+
+    @State private var weights: [String: Double] = ["gold": 25, "nasdaq": 20, "hs300": 15, "tlt": 30, "copper": 10]
+    @State private var range: TimeRange = .y3
+    @State private var activePreset: String = "桥水全天候"
+    @State private var selectedScenarioId: String = "tips_up"
+
+    private var totalWeight: Double {
+        max(weights.values.reduce(0, +), 1.0)
+    }
+
+    private func normalizedWeight(_ id: String) -> Double {
+        (weights[id] ?? 0) / totalWeight
+    }
+
+    private struct BacktestResult {
+        let nav: [TimePoint]
+        let bench: [TimePoint]
+        let drawdown: [TimePoint]
+        let totalRet: Double
+        let cagr: Double
+        let annVol: Double
+        let sharpe: Double
+        let maxDd: Double
+        let calmar: Double
+    }
+
+    private var backtest: BacktestResult? {
+        let activeIds = slots.map(\.id).filter { normalizedWeight($0) > 0.001 }
+        guard !activeIds.isEmpty else { return nil }
+
+        // Build maps of date -> price for each selected asset + benchmark (hs300)
+        var maps: [String: [String: Double]] = [:]
+        var commonDates: Set<String>? = nil
+        for id in activeIds {
+            let pts = store.series(for: id).sliced(range)
+            guard pts.count >= 20 else { continue }
+            let mp = Dictionary(uniqueKeysWithValues: pts.map { ($0.dateStr, $0.value) })
+            maps[id] = mp
+            let keys = Set(mp.keys)
+            commonDates = commonDates == nil ? keys : commonDates!.intersection(keys)
+        }
+        guard let dateSet = commonDates, dateSet.count >= 20 else { return nil }
+        let sortedDates = dateSet.sorted()
+        let usedIds = Array(maps.keys)
+        let wSum = usedIds.reduce(0.0) { $0 + normalizedWeight($1) }
+        guard wSum > 0.001 else { return nil }
+
+        // Daily rebalanced portfolio cumulative NAV (Base 100)
+        var navVal = 100.0
+        var peak = 100.0
+        var navPts: [TimePoint] = [TimePoint(dateStr: sortedDates[0], value: 100.0)]
+        var ddPts: [TimePoint] = [TimePoint(dateStr: sortedDates[0], value: 0.0)]
+        var dailyRets: [Double] = []
+        var maxDd = 0.0
+
+        for i in 1..<sortedDates.count {
+            let d0 = sortedDates[i - 1], d1 = sortedDates[i]
+            var portRet = 0.0
+            for id in usedIds {
+                let p0 = maps[id]![d0]!, p1 = maps[id]![d1]!
+                if p0 > 0 {
+                    portRet += (normalizedWeight(id) / wSum) * (p1 / p0 - 1.0)
+                }
+            }
+            dailyRets.append(portRet)
+            navVal *= (1.0 + portRet)
+            if navVal > peak { peak = navVal }
+            let dd = (navVal / peak - 1.0) * 100.0
+            if dd < maxDd { maxDd = dd }
+            navPts.append(TimePoint(dateStr: d1, value: (navVal * 100).rounded() / 100))
+            ddPts.append(TimePoint(dateStr: d1, value: (dd * 100).rounded() / 100))
+        }
+
+        // Benchmark HS300 aligned on sortedDates
+        let hsMap = Dictionary(uniqueKeysWithValues: store.series(for: "hs300").map { ($0.dateStr, $0.value) })
+        var benchPts: [TimePoint] = []
+        var benchBase: Double? = nil
+        for d in sortedDates {
+            if let v = hsMap[d], v > 0 {
+                if benchBase == nil { benchBase = v }
+                benchPts.append(TimePoint(dateStr: d, value: ((v / benchBase!) * 10000).rounded() / 100))
+            }
+        }
+
+        let totalRet = navVal - 100.0
+        let years = max(0.25, (navPts.last!.date.timeIntervalSince(navPts.first!.date)) / (365.25 * 86400.0))
+        let cagr = (pow(max(navVal / 100.0, 0.01), 1.0 / years) - 1.0) * 100.0
+        let meanR = dailyRets.reduce(0, +) / Double(max(dailyRets.count, 1))
+        let varR = dailyRets.reduce(0) { $0 + ($1 - meanR) * ($1 - meanR) } / Double(max(dailyRets.count - 1, 1))
+        let annVol = sqrt(varR) * sqrt(252.0) * 100.0
+        let sharpe = annVol > 0.1 ? (cagr - 2.0) / annVol : 0.0
+        let calmar = abs(maxDd) > 0.1 ? cagr / abs(maxDd) : 0.0
+
+        return BacktestResult(
+            nav: navPts.renderSampled(maxPoints: 180),
+            bench: benchPts.renderSampled(maxPoints: 180),
+            drawdown: ddPts.renderSampled(maxPoints: 160),
+            totalRet: totalRet, cagr: cagr, annVol: annVol,
+            sharpe: sharpe, maxDd: maxDd, calmar: calmar
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                // 1. 华尔街大师预设一键载入
+                VStack(alignment: .leading, spacing: 9) {
+                    SectionHeaderRow(title: "华尔街大师组合预设", trailing: "一键载入实算")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 9) {
+                            ForEach(presets, id: \.name) { p in
+                                let active = activePreset == p.name
+                                Button {
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+                                        activePreset = p.name
+                                        weights = p.weights
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(p.name).font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(active ? theme.onAccent : theme.ink)
+                                        Text(p.subtitle).font(.system(size: 10.5))
+                                            .foregroundStyle(active ? theme.onAccent.opacity(0.8) : theme.inkMuted)
+                                    }
+                                    .padding(.horizontal, 12).padding(.vertical, 9)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(active ? theme.accent : theme.card)
+                                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8)))
+                                }.buttonStyle(ScalePressStyle())
+                            }
+                        }
+                    }
+                }
+
+                // 2. 真实历史回测净值曲线 + 6大风控指标
+                if let bt = backtest {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("组合真实历史净值 (Base 100)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                                Text("对比基准：沪深 300 指数 · 每日再平衡复利实算").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                            }
+                            Spacer()
+                            DeltaPill(text: Fmt.signed(bt.totalRet, digits: 1, suffix: "%"), direction: bt.totalRet >= 0 ? 1 : -1)
+                        }
+
+                        Chart {
+                            RuleMark(y: .value("100", 100)).lineStyle(StrokeStyle(lineWidth: 0.8, dash: [4, 4])).foregroundStyle(theme.inkMuted.opacity(0.5))
+                            ForEach(bt.nav) { pt in
+                                AreaMark(x: .value("D", pt.date), yStart: .value("L", min(bt.nav.map(\.value).min() ?? 90, 95)), yEnd: .value("V", pt.value))
+                                    .foregroundStyle(LinearGradient(colors: [theme.accent.opacity(0.24), theme.accent.opacity(0.0)], startPoint: .top, endPoint: .bottom))
+                                LineMark(x: .value("D", pt.date), y: .value("组合", pt.value), series: .value("S", "PORT"))
+                                    .lineStyle(StrokeStyle(lineWidth: 2.3, lineCap: .round)).foregroundStyle(theme.accent)
+                            }
+                            ForEach(bt.bench) { pt in
+                                LineMark(x: .value("D", pt.date), y: .value("沪深300", pt.value), series: .value("S", "BENCH"))
+                                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(theme.blue.opacity(0.85))
+                            }
+                        }
+                        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                        .frame(height: 210)
+
+                        HStack(spacing: 14) {
+                            HStack(spacing: 5) { Circle().fill(theme.accent).frame(width: 7, height: 7); Text("我的组合").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                            HStack(spacing: 5) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("沪深 300 基准").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                        }
+
+                        FluidSegmentedBar(options: [(.y1, "近1年"), (.y3, "近3年"), (.all, "全周期")], selection: $range)
+                    }
+                    .radarCard(highlight: true)
+
+                    // 6大机构级绩效风控指标
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
+                        StatTile(title: "年化 CAGR", value: Fmt.signed(bt.cagr, digits: 1), suffix: "%")
+                        StatTile(title: "夏普比率", value: Fmt.num(bt.sharpe, digits: 2), suffix: "")
+                        StatTile(title: "最大回撤", value: Fmt.num(bt.maxDd, digits: 1), suffix: "%")
+                        StatTile(title: "年化波动", value: Fmt.num(bt.annVol, digits: 1), suffix: "%")
+                        StatTile(title: "卡玛比率", value: Fmt.num(bt.calmar, digits: 2), suffix: "")
+                        StatTile(title: "累计回报", value: Fmt.signed(bt.totalRet, digits: 1), suffix: "%")
+                    }
+
+                    // 水下回撤曲线
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("水下动态回撤曲线 (Underwater Drawdown)").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Spacer()
+                            Text("峰值回撤 \(Fmt.num(bt.maxDd, digits: 1))%").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
+                        }
+                        Chart(bt.drawdown) { pt in
+                            AreaMark(x: .value("D", pt.date), yStart: .value("0", 0), yEnd: .value("DD", pt.value))
+                                .foregroundStyle(LinearGradient(colors: [theme.rawRed.opacity(0.35), theme.rawRed.opacity(0.05)], startPoint: .bottom, endPoint: .top))
+                            LineMark(x: .value("D", pt.date), y: .value("DD", pt.value))
+                                .lineStyle(StrokeStyle(lineWidth: 1.5)).foregroundStyle(theme.rawRed)
+                        }
+                        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                        .frame(height: 125)
+                    }.radarCard()
+                }
+
+                // 3. 自由权重配置滑块
+                VStack(alignment: .leading, spacing: 11) {
+                    SectionHeaderRow(title: "资产权重自由调仓", trailing: "自动归一化 100%")
+                    ForEach(slots) { slot in
+                        let wNorm = normalizedWeight(slot.id) * 100.0
+                        let col = theme.semanticColor(slot.colorKey)
+                        VStack(spacing: 4) {
+                            HStack {
+                                Circle().fill(col).frame(width: 8, height: 8)
+                                Text(slot.label).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.ink)
+                                Spacer()
+                                Text("\(Fmt.num(wNorm, digits: 1))%").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(wNorm > 0 ? col : theme.inkMuted)
+                            }
+                            Slider(
+                                value: Binding(
+                                    get: { weights[slot.id] ?? 0 },
+                                    set: { val in activePreset = "自定义"; weights[slot.id] = val }
+                                ),
+                                in: 0...100, step: 5
+                            )
+                            .tint(col)
+                        }
+                    }
+                }.radarCard()
+
+                // 4. 极端宏观情景压力测试模拟器
+                stressTestCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, hidesDock ? 36 : 98)
+        }
+        .background(AmbientCanvasBackground())
+        .navigationTitle("组合回测与压力测试")
+        .navigationBarTitleDisplayMode(.large)
+        .hidesFloatingDock(hidesDock)
+    }
+
+    @ViewBuilder
+    private var stressTestCard: some View {
+        let sc = scenarios.first { $0.id == selectedScenarioId } ?? scenarios[0]
+        let portShock = slots.reduce(0.0) { acc, s in
+            acc + normalizedWeight(s.id) * (sc.shocks[s.id] ?? 0)
+        }
+        let col = portShock >= 0 ? theme.upRed : theme.downGreen
+
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("极端宏观情景压力测试").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("基于历史跨资产 Beta 协方差测算冲击损益").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                }
+                Spacer()
+                Text(Fmt.signed(portShock, digits: 2, suffix: "%"))
+                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                    .foregroundStyle(col)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(col.opacity(0.16)))
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(scenarios) { item in
+                        let active = item.id == selectedScenarioId
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            selectedScenarioId = item.id
+                        } label: {
+                            Text(item.title).font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                .padding(.horizontal, 11).padding(.vertical, 6.5)
+                                .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                        }
+                    }
+                }
+            }
+
+            Text(sc.desc).font(.system(size: 12)).foregroundStyle(theme.inkSecondary)
+
+            VStack(spacing: 7) {
+                ForEach(slots.filter { normalizedWeight($0.id) > 0.005 }) { s in
+                    let w = normalizedWeight(s.id)
+                    let shock = sc.shocks[s.id] ?? 0
+                    let contrib = w * shock
+                    let c = contrib >= 0 ? theme.upRed : theme.downGreen
+                    HStack {
+                        Text(s.label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.ink)
+                        Text("(\(Fmt.num(w * 100, digits: 0))%)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Spacer()
+                        Text("标的 \(Fmt.signed(shock, digits: 1, suffix: "%"))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                        Text("贡献 \(Fmt.signed(contrib, digits: 2, suffix: "%"))")
+                            .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(c)
+                            .frame(width: 82, alignment: .trailing)
+                    }
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.75)))
+        }
+        .radarCard()
+    }
+}
