@@ -9,12 +9,12 @@ struct GlobalSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var query: String = ""
-    private let hotTags = ["黄金", "白银", "原油", "DXY", "净流动性", "两融", "VIX", "恒生科技", "红利"]
+    private let hotTags = ["股债ERP", "中美利差", "黄金", "白银", "原油", "DXY", "净流动性", "两融", "恒生科技"]
 
     private var q: String { query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
     private var matchedAssets: [AssetDestination] {
-        guard !q.isEmpty else { return Array(MarketStore.catalog.prefix(8)) }
+        guard !q.isEmpty else { return Array(MarketStore.catalog.prefix(10)) }
         return MarketStore.catalog.filter {
             $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q) || $0.id.lowercased().contains(q)
         }
@@ -107,8 +107,63 @@ struct GlobalSearchSheet: View {
             .background(AmbientCanvasBackground())
             .navigationTitle("全库秒搜")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索 28 项资产 / ETF / 63 只估值指数")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索 30 项资产 / ETF / 63 只估值指数")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() }.fontWeight(.semibold) } }
+        }
+    }
+}
+
+// MARK: - 1.5 自选观察快捷管理器（30 项资产一键勾选）
+
+struct WatchlistManagerSheet: View {
+    @EnvironmentObject private var store: MarketStore
+    @Environment(\.radarTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var query: String = ""
+
+    private var filtered: [AssetDestination] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return MarketStore.catalog }
+        return MarketStore.catalog.filter {
+            $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("点击星标添加或移出首页自选条（已选 \(store.watchlistIds.count) 项）") {
+                    ForEach(filtered) { asset in
+                        let starred = store.isWatched(asset.id)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            store.toggleWatchlist(asset.id)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: starred ? "star.fill" : "star")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(starred ? theme.accent : theme.inkMuted)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(asset.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                                    Text(asset.subtitle).font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                }
+                                Spacer()
+                                let s = store.series(for: asset.id)
+                                Text(Fmt.num(s.last?.value, digits: asset.digits) + asset.unit)
+                                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(theme.inkSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(AmbientCanvasBackground())
+            .navigationTitle("管理自选观察")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "筛选 30 项跨资产与宏观指标")
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() }.fontWeight(.bold) } }
         }
     }
 }
@@ -278,6 +333,8 @@ struct CompareLabSheet: View {
 
     private let presets: [(title: String, a: String, b: String)] = [
         ("黄金 vs 实际利率", "gold", "realYield"),
+        ("沪深300 vs 股债ERP", "hs300", "hs300Erp"),
+        ("黄金 vs 美元净流动", "gold", "netLiq"),
         ("白银 vs 黄金", "silver", "gold"),
         ("铜 vs 黄金", "copper", "gold"),
         ("BTC vs 纳指100", "btc", "nasdaq"),
@@ -286,7 +343,7 @@ struct CompareLabSheet: View {
     ]
 
     private var lhsAsset: AssetDestination { store.asset(for: lhsId) ?? MarketStore.catalog[0] }
-    private var rhsAsset: AssetDestination { store.asset(for: rhsId) ?? MarketStore.catalog[13] }
+    private var rhsAsset: AssetDestination { store.asset(for: rhsId) ?? MarketStore.catalog[15] }
 
     var body: some View {
         NavigationStack {
@@ -399,7 +456,7 @@ struct DailyBriefSheet: View {
     }
 }
 
-// MARK: - 5. 旗舰设置（4 大奢华主题 + 红绿习惯 + 启动缓存策略 + 10 路极速直连诊断）
+// MARK: - 5. 旗舰设置（5 大奢华主题 + 红绿习惯 + 启动缓存策略 + 13 路极速直连诊断）
 
 struct ProSettingsSheet: View {
     @EnvironmentObject private var store: MarketStore
@@ -413,7 +470,7 @@ struct ProSettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("视觉主题（4 套奢华金融皮肤）") {
+                Section("视觉主题（5 套奢华金融皮肤）") {
                     ForEach(AppTheme.allCases) { item in
                         let selected = (themeRaw == item.rawValue)
                         let preview = RadarThemeTokens(mode: item, intlColors: intlColors)
@@ -472,7 +529,7 @@ struct ProSettingsSheet: View {
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("10 路国内多源极速直连").font(.system(size: 14.5, weight: .bold))
+                            Text("13 路国内多源极速直连").font(.system(size: 14.5, weight: .bold))
                             Text("状态：\(store.lastSyncText)").font(.system(size: 12, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer()
@@ -503,17 +560,17 @@ struct ProSettingsSheet: View {
                         }
                     }
                 } header: {
-                    Text("直连通道延迟 (\(store.channels.filter(\.ok).count)/\(max(store.channels.count, 10)))")
+                    Text("直连通道延迟 (\(store.channels.filter(\.ok).count)/\(max(store.channels.count, 13)))")
                 }
 
                 Section("维护") {
                     Button(role: .destructive) { store.resetCacheToBundled() } label: {
-                        Label("恢复内置基线快照", systemImage: "arrow.counterclockwise")
+                        Label("恢复内置 v5.5 基线快照", systemImage: "arrow.counterclockwise")
                     }
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("v5.0.0 Apex · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Text("v5.5.0 Apex · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                 }
             }

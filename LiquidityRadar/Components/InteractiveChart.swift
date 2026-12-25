@@ -9,7 +9,7 @@ struct ChartRefLine: Identifiable {
     let color: Color
 }
 
-// MARK: - 1. 专业级交互主图（MA20 / MA60 / 布林带 / 分位线 / 十字准星 / 动态风险统计 / 全屏）
+// MARK: - 1. 专业级交互主图（不卡滚动长按 0.14s 锁十字准星 + 悬浮毛玻璃 HUD + MA/BOLL/分位/全屏）
 
 struct InteractiveSeriesChart: View {
     @Environment(\.radarTheme) private var theme
@@ -28,6 +28,7 @@ struct InteractiveSeriesChart: View {
 
     @State private var selectedRange: TimeRange = .y1
     @State private var scrubbed: TimePoint? = nil
+    @State private var isScrubbing: Bool = false
     @State private var lastHapticDate: String = ""
     @State private var initializedRange = false
 
@@ -77,6 +78,14 @@ struct InteractiveSeriesChart: View {
         return (d, abs(first) > 1e-9 ? (d / abs(first) * 100.0) : 0)
     }
 
+    private func scrubbedDayDelta(_ pt: TimePoint) -> (delta: Double, pct: Double)? {
+        guard let idx = displayPoints.firstIndex(where: { $0.dateStr == pt.dateStr }), idx > 0 else { return nil }
+        let prev = displayPoints[idx - 1].value
+        let d = pt.value - prev
+        let p = abs(prev) > 1e-9 ? (d / abs(prev) * 100.0) : 0
+        return (d, p)
+    }
+
     private var yDomain: ClosedRange<Double> {
         var vals = displayPoints.map(\.value) + effectiveRefLines.map(\.value)
         if !ma20Full.isEmpty { vals.append(contentsOf: ma20Full.map(\.value)) }
@@ -94,9 +103,19 @@ struct InteractiveSeriesChart: View {
             if showIndicators && !isStep { indicatorToolbar }
 
             if displayPoints.count >= 2 {
-                chartCanvas
-                    .frame(height: height)
-                    .animation(.spring(response: 0.38, dampingFraction: 0.85), value: selectedRange)
+                ZStack(alignment: .topLeading) {
+                    chartCanvas
+                        .frame(height: height)
+                        .animation(.spring(response: 0.38, dampingFraction: 0.85), value: selectedRange)
+
+                    // 悬浮毛玻璃十字准星 HUD
+                    if let sel = scrubbed {
+                        crosshairHudPill(for: sel)
+                            .padding(.top, 4)
+                            .padding(.leading, 4)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topLeading)))
+                    }
+                }
             } else {
                 Text("暂无足够历史序列")
                     .font(.footnote)
@@ -130,12 +149,45 @@ struct InteractiveSeriesChart: View {
         }
     }
 
+    private func crosshairHudPill(for pt: TimePoint) -> some View {
+        let dayChg = scrubbedDayDelta(pt)
+        return HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Circle().fill(accentColor).frame(width: 6, height: 6)
+                Text(pt.dateStr)
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(theme.inkSecondary)
+            }
+            Text(Fmt.num(pt.value, digits: digits) + unit)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(theme.ink)
+            if let dc = dayChg {
+                let dir = dc.delta > 0 ? 1 : (dc.delta < 0 ? -1 : 0)
+                let col = dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.inkMuted)
+                Text(unit == "%" ? Fmt.signed(dc.delta, digits: 2) : Fmt.signed(dc.pct, digits: 2, suffix: "%"))
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(col)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(theme.card.opacity(0.75)))
+                .overlay(Capsule().strokeBorder(accentColor.opacity(0.45), lineWidth: 0.9))
+                .shadow(color: Color.black.opacity(0.22), radius: 8, x: 0, y: 3)
+        )
+        .allowsHitTesting(false)
+    }
+
     private var headerReadout: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(Fmt.num(activePoint?.value, digits: digits))
-                        .font(.system(size: 28, weight: .bold, design: .monospaced))
+                        .font(.system(size: 27, weight: .bold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(theme.ink)
                     if !unit.isEmpty {
@@ -144,10 +196,11 @@ struct InteractiveSeriesChart: View {
                             .foregroundStyle(theme.inkMuted)
                     }
                 }
-                HStack(spacing: 7) {
-                    Text(scrubbed != nil ? "十字追踪 \(scrubbed!.dateStr)" : "最新 \(sliced.last?.dateStr ?? "—")")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                HStack(spacing: 6) {
+                    Text(scrubbed != nil ? "● 锁定 \(scrubbed!.dateStr)" : "最新 \(sliced.last?.dateStr ?? "—") · 长按查值")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(scrubbed != nil ? accentColor : theme.inkMuted)
+                        .lineLimit(1)
                     if let chg = periodChange {
                         let dir = chg.delta > 0 ? 1 : (chg.delta < 0 ? -1 : 0)
                         let txt = unit == "%" ? "\(Fmt.signed(chg.delta, digits: 2)) pct" : "\(Fmt.signed(chg.pct, digits: 1, suffix: "%"))"
@@ -253,10 +306,10 @@ struct InteractiveSeriesChart: View {
             }
 
             if let sel = scrubbed {
-                RuleMark(x: .value("选中", sel.date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(theme.inkMuted.opacity(0.85))
+                RuleMark(x: .value("选中", sel.date)).lineStyle(StrokeStyle(lineWidth: 1.1, dash: [3, 3])).foregroundStyle(accentColor.opacity(0.9))
                 RuleMark(y: .value("选中值", sel.value)).lineStyle(StrokeStyle(lineWidth: 0.8, dash: [3, 3])).foregroundStyle(accentColor.opacity(0.45))
-                PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(88).foregroundStyle(accentColor)
-                PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(34).foregroundStyle(theme.card)
+                PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(96).foregroundStyle(accentColor)
+                PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(36).foregroundStyle(theme.card)
             }
         }
         .chartYScale(domain: yDomain)
@@ -275,20 +328,36 @@ struct InteractiveSeriesChart: View {
             GeometryReader { geo in
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .gesture(
-                        DragGesture(minimumDistance: 0)
+                        LongPressGesture(minimumDuration: 0.14)
+                            .sequenced(before: DragGesture(minimumDistance: 0))
                             .onChanged { value in
-                                let plot = geo[proxy.plotAreaFrame]
-                                let xPos = value.location.x - plot.origin.x
-                                guard xPos >= 0, xPos <= plot.width,
-                                      let targetDate: Date = proxy.value(atX: xPos),
-                                      let nearest = nearestPoint(to: targetDate, in: displayPoints) else { return }
-                                if nearest.dateStr != lastHapticDate {
-                                    lastHapticDate = nearest.dateStr
-                                    haptics.selectionChanged()
+                                switch value {
+                                case .second(true, let drag):
+                                    if !isScrubbing {
+                                        isScrubbing = true
+                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    }
+                                    if let drag = drag {
+                                        let plot = geo[proxy.plotAreaFrame]
+                                        let clampedX = min(max(drag.location.x - plot.origin.x, 0), plot.width)
+                                        if let targetDate: Date = proxy.value(atX: clampedX),
+                                           let nearest = nearestPoint(to: targetDate, in: displayPoints) {
+                                            if nearest.dateStr != lastHapticDate {
+                                                lastHapticDate = nearest.dateStr
+                                                haptics.selectionChanged()
+                                            }
+                                            scrubbed = nearest
+                                        }
+                                    }
+                                default:
+                                    break
                                 }
-                                scrubbed = nearest
                             }
-                            .onEnded { _ in scrubbed = nil; lastHapticDate = "" }
+                            .onEnded { _ in
+                                isScrubbing = false
+                                scrubbed = nil
+                                lastHapticDate = ""
+                            }
                     )
             }
         }
@@ -356,7 +425,7 @@ struct FullScreenChartSheet: View {
     }
 }
 
-// MARK: - 2. 红绿零轴柱状图（两融日净买入 / 南向 60 日 / M1-M2 剪刀差）
+// MARK: - 2. 红绿零轴柱状图（不卡滚动长按查值）
 
 struct DivergingBarChart: View {
     @Environment(\.radarTheme) private var theme
@@ -368,6 +437,7 @@ struct DivergingBarChart: View {
 
     @State private var selectedRange: TimeRange = .m3
     @State private var scrubbed: TimePoint? = nil
+    @State private var isScrubbing: Bool = false
     @State private var initialized = false
     private let haptics = UISelectionFeedbackGenerator()
 
@@ -384,8 +454,9 @@ struct DivergingBarChart: View {
                     .foregroundStyle(dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.ink))
                 Text(unit).font(.system(size: 12)).foregroundStyle(theme.inkMuted)
                 Spacer()
-                Text(scrubbed != nil ? "追踪 \(scrubbed!.dateStr)" : (sliced.last?.dateStr ?? "—"))
-                    .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Text(scrubbed != nil ? "● \(scrubbed!.dateStr)" : (sliced.last?.dateStr ?? "—") + " · 长按")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(scrubbed != nil ? theme.accent : theme.inkMuted)
             }
 
             if sliced.count >= 2 {
@@ -394,10 +465,10 @@ struct DivergingBarChart: View {
                     ForEach(sliced) { pt in
                         BarMark(x: .value("日期", pt.date), y: .value("净额", pt.value))
                             .foregroundStyle(pt.value >= 0 ? theme.upRed : theme.downGreen)
-                            .opacity(scrubbed == nil || scrubbed?.dateStr == pt.dateStr ? 0.92 : 0.35)
+                            .opacity(scrubbed == nil || scrubbed?.dateStr == pt.dateStr ? 0.92 : 0.32)
                     }
                     if let sel = scrubbed {
-                        RuleMark(x: .value("选中", sel.date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2])).foregroundStyle(theme.inkMuted)
+                        RuleMark(x: .value("选中", sel.date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2])).foregroundStyle(theme.accent)
                     }
                 }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
@@ -405,13 +476,29 @@ struct DivergingBarChart: View {
                 .chartOverlay { proxy in
                     GeometryReader { geo in
                         Rectangle().fill(.clear).contentShape(Rectangle())
-                            .gesture(DragGesture(minimumDistance: 0).onChanged { val in
-                                let plot = geo[proxy.plotAreaFrame]
-                                let x = val.location.x - plot.origin.x
-                                guard x >= 0, x <= plot.width, let d: Date = proxy.value(atX: x),
-                                      let near = sliced.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) else { return }
-                                if scrubbed?.dateStr != near.dateStr { haptics.selectionChanged(); scrubbed = near }
-                            }.onEnded { _ in scrubbed = nil })
+                            .gesture(
+                                LongPressGesture(minimumDuration: 0.14)
+                                    .sequenced(before: DragGesture(minimumDistance: 0))
+                                    .onChanged { value in
+                                        switch value {
+                                        case .second(true, let drag):
+                                            if !isScrubbing {
+                                                isScrubbing = true
+                                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                            }
+                                            if let drag = drag {
+                                                let plot = geo[proxy.plotAreaFrame]
+                                                let x = min(max(drag.location.x - plot.origin.x, 0), plot.width)
+                                                if let d: Date = proxy.value(atX: x),
+                                                   let near = sliced.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
+                                                    if scrubbed?.dateStr != near.dateStr { haptics.selectionChanged(); scrubbed = near }
+                                                }
+                                            }
+                                        default: break
+                                        }
+                                    }
+                                    .onEnded { _ in isScrubbing = false; scrubbed = nil }
+                            )
                     }
                 }
                 .frame(height: height)
@@ -426,7 +513,7 @@ struct DivergingBarChart: View {
     }
 }
 
-// MARK: - 3. 双线同图叠加（M1 vs M2 / 美债 10Y vs 2Y）
+// MARK: - 3. 双线同图叠加（不卡滚动长按查值）
 
 struct DualSeriesChart: View {
     @Environment(\.radarTheme) private var theme
@@ -436,6 +523,7 @@ struct DualSeriesChart: View {
 
     @State private var range: TimeRange = .y5
     @State private var scrubbedDate: String? = nil
+    @State private var isScrubbing: Bool = false
     @State private var initialized = false
     private let haptics = UISelectionFeedbackGenerator()
 
@@ -446,11 +534,13 @@ struct DualSeriesChart: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 legendItem(nameA, color: colorA, val: activeA?.value)
                 legendItem(nameB, color: colorB, val: activeB?.value)
                 Spacer()
-                Text(scrubbedDate ?? (activeA?.dateStr ?? "—")).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Text(scrubbedDate.map { "● \($0)" } ?? (activeA?.dateStr ?? "—"))
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(scrubbedDate != nil ? theme.accent : theme.inkMuted)
             }
 
             if dispA.count >= 2 && dispB.count >= 2 {
@@ -459,7 +549,7 @@ struct DualSeriesChart: View {
                     ForEach(dispA) { pt in LineMark(x: .value("D", pt.date), y: .value("V", pt.value), series: .value("L", "A")).lineStyle(StrokeStyle(lineWidth: 2.0, lineCap: .round)).foregroundStyle(colorA) }
                     ForEach(dispB) { pt in LineMark(x: .value("D", pt.date), y: .value("V", pt.value), series: .value("L", "B")).lineStyle(StrokeStyle(lineWidth: 2.0, lineCap: .round)).foregroundStyle(colorB) }
                     if let d = scrubbedDate, let ptA = dispA.first(where: { $0.dateStr == d }) {
-                        RuleMark(x: .value("选中", ptA.date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(theme.inkMuted)
+                        RuleMark(x: .value("选中", ptA.date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(theme.accent)
                     }
                 }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
@@ -467,13 +557,29 @@ struct DualSeriesChart: View {
                 .chartOverlay { proxy in
                     GeometryReader { geo in
                         Rectangle().fill(.clear).contentShape(Rectangle())
-                            .gesture(DragGesture(minimumDistance: 0).onChanged { val in
-                                let plot = geo[proxy.plotAreaFrame]
-                                let x = val.location.x - plot.origin.x
-                                guard x >= 0, x <= plot.width, let target: Date = proxy.value(atX: x),
-                                      let near = dispA.min(by: { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }) else { return }
-                                if scrubbedDate != near.dateStr { haptics.selectionChanged(); scrubbedDate = near.dateStr }
-                            }.onEnded { _ in scrubbedDate = nil })
+                            .gesture(
+                                LongPressGesture(minimumDuration: 0.14)
+                                    .sequenced(before: DragGesture(minimumDistance: 0))
+                                    .onChanged { value in
+                                        switch value {
+                                        case .second(true, let drag):
+                                            if !isScrubbing {
+                                                isScrubbing = true
+                                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                            }
+                                            if let drag = drag {
+                                                let plot = geo[proxy.plotAreaFrame]
+                                                let x = min(max(drag.location.x - plot.origin.x, 0), plot.width)
+                                                if let target: Date = proxy.value(atX: x),
+                                                   let near = dispA.min(by: { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }) {
+                                                    if scrubbedDate != near.dateStr { haptics.selectionChanged(); scrubbedDate = near.dateStr }
+                                                }
+                                            }
+                                        default: break
+                                        }
+                                    }
+                                    .onEnded { _ in isScrubbing = false; scrubbedDate = nil }
+                            )
                     }
                 }
                 .frame(height: height)
@@ -485,15 +591,15 @@ struct DualSeriesChart: View {
     }
 
     private func legendItem(_ title: String, color: Color, val: Double?) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkSecondary)
-            Text(Fmt.num(val, digits: digits) + unit).font(.system(size: 12.5, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink)
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7.5, height: 7.5)
+            Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+            Text(Fmt.num(val, digits: digits) + unit).font(.system(size: 12, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink)
         }
     }
 }
 
-// MARK: - 4. 彭博跨资产归一化叠加图（Base 100 + 实时皮尔逊 r）
+// MARK: - 4. 彭博跨资产归一化叠加图（Base 100 + 实时皮尔逊 r + 不卡滚动长按查值）
 
 struct ComparisonOverlayChart: View {
     @Environment(\.radarTheme) private var theme
@@ -503,6 +609,7 @@ struct ComparisonOverlayChart: View {
     var height: CGFloat = 235
 
     @State private var scrubbedIdx: Int? = nil
+    @State private var isScrubbing: Bool = false
     private let haptics = UISelectionFeedbackGenerator()
 
     private var computed: (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) {
@@ -545,6 +652,9 @@ struct ComparisonOverlayChart: View {
                         Text(rhsTitle).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.ink)
                         if let v = bCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(rhsColor) }
                     }
+                    if let d = aCur?.dateStr, scrubbedIdx != nil {
+                        Text("● 追踪日期 \(d)").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.accent)
+                    }
                 }
                 Spacer()
                 if let r = pack.correlation {
@@ -563,7 +673,7 @@ struct ComparisonOverlayChart: View {
                     ForEach(pack.lhs) { pt in LineMark(x: .value("D", pt.date), y: .value("V", pt.value), series: .value("S", "A")).lineStyle(StrokeStyle(lineWidth: 2.1, lineCap: .round)).foregroundStyle(lhsColor) }
                     ForEach(pack.rhs) { pt in LineMark(x: .value("D", pt.date), y: .value("V", pt.value), series: .value("S", "B")).lineStyle(StrokeStyle(lineWidth: 2.1, lineCap: .round)).foregroundStyle(rhsColor) }
                     if let idx = scrubbedIdx, pack.lhs.indices.contains(idx) {
-                        RuleMark(x: .value("T", pack.lhs[idx].date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(theme.inkMuted)
+                        RuleMark(x: .value("T", pack.lhs[idx].date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(theme.accent)
                     }
                 }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
@@ -571,17 +681,33 @@ struct ComparisonOverlayChart: View {
                 .chartOverlay { proxy in
                     GeometryReader { geo in
                         Rectangle().fill(.clear).contentShape(Rectangle())
-                            .gesture(DragGesture(minimumDistance: 0).onChanged { val in
-                                let plot = geo[proxy.plotAreaFrame]
-                                let x = val.location.x - plot.origin.x
-                                guard x >= 0, x <= plot.width, let d: Date = proxy.value(atX: x) else { return }
-                                var best = 0, bestDist = Double.greatestFiniteMagnitude
-                                for (i, pt) in pack.lhs.enumerated() {
-                                    let dist = abs(pt.date.timeIntervalSince(d))
-                                    if dist < bestDist { bestDist = dist; best = i }
-                                }
-                                if scrubbedIdx != best { haptics.selectionChanged(); scrubbedIdx = best }
-                            }.onEnded { _ in scrubbedIdx = nil })
+                            .gesture(
+                                LongPressGesture(minimumDuration: 0.14)
+                                    .sequenced(before: DragGesture(minimumDistance: 0))
+                                    .onChanged { value in
+                                        switch value {
+                                        case .second(true, let drag):
+                                            if !isScrubbing {
+                                                isScrubbing = true
+                                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                            }
+                                            if let drag = drag {
+                                                let plot = geo[proxy.plotAreaFrame]
+                                                let x = min(max(drag.location.x - plot.origin.x, 0), plot.width)
+                                                if let d: Date = proxy.value(atX: x) {
+                                                    var best = 0, bestDist = Double.greatestFiniteMagnitude
+                                                    for (i, pt) in pack.lhs.enumerated() {
+                                                        let dist = abs(pt.date.timeIntervalSince(d))
+                                                        if dist < bestDist { bestDist = dist; best = i }
+                                                    }
+                                                    if scrubbedIdx != best { haptics.selectionChanged(); scrubbedIdx = best }
+                                                }
+                                            }
+                                        default: break
+                                        }
+                                    }
+                                    .onEnded { _ in isScrubbing = false; scrubbedIdx = nil }
+                            )
                     }
                 }
                 .frame(height: height)

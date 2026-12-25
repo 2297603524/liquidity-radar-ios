@@ -1,13 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// Tab 5: 宏观利率全景 + 美联储 35 年周期 + 63 指数估值热力矩阵
+/// Tab 5: 63 指数估值热力矩阵（内嵌清爽搜索栏 + 色阶图例）+ 股债性价比 ERP / 中美利差 / 美债与中债 + 美联储 35 年周期
 struct MacroView: View {
     @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
-    @State private var segment: Int = 0 // 0=63指数估值, 1=美债与中债, 2=美联储周期
+    @State private var segment: Int = 0 // 0=63指数估值, 1=股债与利率, 2=美联储周期
     @State private var evaViewMode: Int = 0 // 0=热力矩阵, 1=详细列表
     @State private var evaZone: String = "all"
     @State private var evaSort: Int = 0
@@ -20,7 +20,7 @@ struct MacroView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             FluidSegmentedBar(
-                                options: [(0, "63 指数估值"), (1, "美债与中债"), (2, "美联储周期")],
+                                options: [(0, "63 指数估值"), (1, "ERP与利率"), (2, "美联储周期")],
                                 selection: $segment
                             )
 
@@ -44,7 +44,6 @@ struct MacroView: View {
             .background(AmbientCanvasBackground())
             .navigationTitle("宏观与估值")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索 63 只估值指数名或代码")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     RadarToolbarControls(activeSheet: $activeSheet)
@@ -53,7 +52,7 @@ struct MacroView: View {
         }
     }
 
-    // MARK: - 1. 63 指数估值热力矩阵 & 详细列表
+    // MARK: - 1. 63 指数估值热力矩阵 & 详细列表（内嵌玻璃搜索栏 + 色阶图例）
 
     private func filteredEva(_ items: [EvaItem]) -> [EvaItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -75,6 +74,31 @@ struct MacroView: View {
         let lowCnt = eva.items.filter { $0.zone == "low" }.count
         let midCnt = eva.items.filter { $0.zone == "mid" }.count
         let highCnt = eva.items.filter { $0.zone == "high" }.count
+
+        // 专属内嵌玻璃搜索框（不干扰另外两个宏观子页）
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(theme.inkMuted)
+            TextField("搜索 63 只指数名称或代码（如 沪深300、红利）", text: $query)
+                .font(.system(size: 13.5))
+                .foregroundStyle(theme.ink)
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(theme.inkMuted)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(theme.card)
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
+        )
 
         HStack(spacing: 8) {
             FluidSegmentedBar(options: [(0, "热力矩阵"), (1, "详细列表")], selection: $evaViewMode)
@@ -98,7 +122,19 @@ struct MacroView: View {
             zoneChip("high", "高估 \(highCnt)", theme.rawRed)
         }
 
-        Text("共 \(list.count) 只 · 日期 \(eva.date) · 含曲线图标表示支持 10 年 PE/PB 通道")
+        if evaViewMode == 0 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    legendDot("<15% 极低", theme.rawGreen.opacity(0.85))
+                    legendDot("15-30% 低估", theme.rawGreen.opacity(0.45))
+                    legendDot("30-70% 适中", theme.accent.opacity(0.65))
+                    legendDot("70-85% 偏高", theme.rawRed.opacity(0.55))
+                    legendDot(">85% 极高", theme.rawRed.opacity(0.9))
+                }
+            }
+        }
+
+        Text("共 \(list.count) 只 · 日期 \(eva.date) · 含折线图标支持 10 年 PE/PB 分位通道")
             .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
         if evaViewMode == 0 {
@@ -161,6 +197,13 @@ struct MacroView: View {
         }
     }
 
+    private func legendDot(_ label: String, _ col: Color) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 3).fill(col).frame(width: 10, height: 10)
+            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(theme.inkMuted)
+        }
+    }
+
     private func zoneChip(_ key: String, _ title: String, _ col: Color) -> some View {
         let active = evaZone == key
         return Button {
@@ -181,11 +224,52 @@ struct MacroView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - 2. 美债收益率全结构 + TIPS 5Y-30Y + 美国国债 + 中债
+    // MARK: - 2. 沪深300 ERP + 中美利差 + 美债 TIPS + 美国国债 + 中债
 
     @ViewBuilder
     private func ratesAndDebtSection(_ us: USMacroPack, _ cn: CNMacroPack) -> some View {
-        // TIPS 5Y-30Y 完整期限结构
+        // 1) 沪深300 股债性价比 ERP
+        if let erp = cn.hs300Erp, erp.series.count >= 10 {
+            let vals = erp.series.map(\.value)
+            let avg = vals.reduce(0, +) / Double(vals.count)
+            let sd = sqrt(vals.reduce(0) { $0 + ($1 - avg) * ($1 - avg) } / Double(vals.count))
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("沪深 300 股债性价比 ERP").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("盈利收益率 (100/PE) − 中债 10Y · 越高代表权益越便宜").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    Text("中枢 \(Fmt.num(avg, digits: 2))%").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawGreen)
+                        .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(theme.rawGreen.opacity(0.15)))
+                }
+                InteractiveSeriesChart(
+                    points: erp.series, accentColor: theme.rawGreen, unit: "%", digits: 2, defaultRange: .y5,
+                    referenceLines: [
+                        ChartRefLine(value: avg + sd, label: "+1σ \(Fmt.num(avg + sd, digits: 2))%", color: theme.rawGreen),
+                        ChartRefLine(value: avg, label: "均值 \(Fmt.num(avg, digits: 2))%", color: theme.accent)
+                    ],
+                    height: 215, showIndicators: true, showPeriodStats: true, chartTitle: "沪深300 股债ERP"
+                )
+            }.radarCard(highlight: true)
+        }
+
+        // 2) 中美 10Y 国债利差
+        if let sp = cn.usCnSpread, sp.series.count >= 10 {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("中美 10Y 国债利差 (CN − US)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("负值倒挂收窄有利于人民币汇率与外资风险偏好回升").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                }
+                InteractiveSeriesChart(
+                    points: sp.series, accentColor: theme.teal, unit: "%", digits: 2, defaultRange: .y5,
+                    referenceLines: [ChartRefLine(value: 0.0, label: "0% 倒挂分界", color: theme.rawRed)],
+                    height: 200, showIndicators: true, chartTitle: "中美 10Y 利差"
+                )
+            }.radarCard()
+        }
+
+        // 3) TIPS 5Y-30Y 期限结构
         if !us.tipsCurve.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
                 SectionHeaderRow(title: "美国 TIPS 实际收益率期限结构", trailing: "5Y → 30Y")
@@ -206,7 +290,7 @@ struct MacroView: View {
             InteractiveSeriesChart(
                 points: us.realYield.series, accentColor: theme.rawRed, unit: "%", digits: 2, defaultRange: .y5,
                 referenceLines: [ChartRefLine(value: 0.0, label: "0% 零利率", color: theme.inkMuted), ChartRefLine(value: 2.0, label: "2.0% 高压线", color: theme.accent)],
-                height: 220, showIndicators: true, chartTitle: "美国 10Y TIPS"
+                height: 215, showIndicators: true, chartTitle: "美国 10Y TIPS"
             )
         }.radarCard()
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 1. 悬浮毛玻璃 5-Tab 底部导航 Dock + 全局弹窗协调器
+// MARK: - 1. 悬浮毛玻璃 5-Tab 底部导航 Dock + 自动隐藏 + 顶部同步提示 + 全局弹窗协调器
 
 enum ActiveProSheet: String, Identifiable {
     case search, alerts, brief, compare, settings
@@ -14,6 +14,7 @@ struct RootTabView: View {
     @Binding var themeRaw: String
     @Binding var intlColors: Bool
 
+    @StateObject private var dockState = DockVisibilityState()
     @State private var selectedTab: Int = 0
     @State private var activeSheet: ActiveProSheet? = nil
     @Namespace private var dockNS
@@ -50,12 +51,40 @@ struct RootTabView: View {
                     .opacity(selectedTab == 4 ? 1 : 0)
                     .allowsHitTesting(selectedTab == 4)
             }
+            .environmentObject(dockState)
             .animation(.easeOut(duration: 0.18), value: selectedTab)
 
-            // 奢华悬浮毛玻璃底部 Dock（弹簧滑动指示胶囊 + 触感反馈）
+            // 奢华悬浮毛玻璃底部 Dock（进入详情页自动流畅滑出，返回平滑回归）
             floatingGlassDock
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
+                .offset(y: dockState.isHidden ? 130 : 0)
+                .opacity(dockState.isHidden ? 0 : 1)
+                .allowsHitTesting(!dockState.isHidden)
+        }
+        .overlay(alignment: .top) {
+            if let msg = store.toastMessage {
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(theme.rawGreen)
+                    Text(msg)
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(
+                    Capsule()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Capsule().fill(theme.card.opacity(0.82)))
+                        .overlay(Capsule().strokeBorder(theme.accent.opacity(0.55), lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
+                )
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .sheet(item: $activeSheet) { sheet in
             Group {
@@ -68,6 +97,7 @@ struct RootTabView: View {
                 }
             }
             .environmentObject(store)
+            .environmentObject(dockState)
             .environment(\.radarTheme, theme)
             .preferredColorScheme(theme.colorScheme)
             .presentationDragIndicator(.visible)

@@ -25,21 +25,23 @@ struct AssetDetailView: View {
 
     private var defaultComparePeer: String {
         switch dest.id {
-        case "gold":      return "realYield"
-        case "silver":    return "gold"
-        case "oil":       return "dxy"
-        case "realYield": return "gold"
-        case "btc":       return "nasdaq"
-        case "nasdaq":    return "btc"
-        case "hs300":     return "margin"
-        case "margin":    return "hs300"
-        case "copper":    return "gold"
-        default:          return "gold"
+        case "gold":       return "realYield"
+        case "silver":     return "gold"
+        case "oil":        return "dxy"
+        case "realYield":  return "gold"
+        case "btc":        return "nasdaq"
+        case "nasdaq":     return "btc"
+        case "hs300":      return "hs300Erp"
+        case "hs300Erp":   return "hs300"
+        case "usCnSpread": return "usdcnh"
+        case "margin":     return "hs300"
+        case "copper":     return "gold"
+        default:           return "gold"
         }
     }
 
     private var shareSummary: String {
-        "【流动性雷达 v5】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
+        "【流动性雷达 v5.5】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
     }
 
     var body: some View {
@@ -59,7 +61,7 @@ struct AssetDetailView: View {
                     InteractiveSeriesChart(
                         points: series, accentColor: accentColor, unit: dest.unit, digits: dest.digits,
                         defaultRange: defaultRange, referenceLines: refLines, isStep: isStep,
-                        height: 255, showIndicators: !isStep, showPeriodStats: true, chartTitle: dest.title
+                        height: 260, showIndicators: !isStep, showPeriodStats: true, chartTitle: dest.title
                     )
                 }
                 .radarCard()
@@ -92,11 +94,12 @@ struct AssetDetailView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
-            .padding(.bottom, 96)
+            .padding(.bottom, 36)
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(dest.title)
         .navigationBarTitleDisplayMode(.large)
+        .hidesFloatingDock()
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 12) {
@@ -160,7 +163,7 @@ struct EtfDetailView: View {
                         Spacer()
                         if let chg = change20d { DeltaPill(text: "20日 \(Fmt.signed(chg, digits: 2, suffix: "亿份"))", direction: chg > 0 ? 1 : (chg < 0 ? -1 : 0)) }
                     }
-                    InteractiveSeriesChart(points: fund.series, accentColor: theme.blue, unit: "亿份", digits: 2, defaultRange: .y1, height: 240, showIndicators: true, showPeriodStats: true, chartTitle: fund.name)
+                    InteractiveSeriesChart(points: fund.series, accentColor: theme.blue, unit: "亿份", digits: 2, defaultRange: .y1, height: 245, showIndicators: true, showPeriodStats: true, chartTitle: fund.name)
                 }.radarCard()
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -169,11 +172,12 @@ struct EtfDetailView: View {
                     StatTile(title: "期间最高", value: Fmt.num(fund.series.map(\.value).max(), digits: 2), suffix: "亿份")
                     StatTile(title: "最新日期", value: fund.series.last?.dateStr ?? "—", suffix: "")
                 }
-            }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 96)
+            }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 36)
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(fund.name)
         .navigationBarTitleDisplayMode(.large)
+        .hidesFloatingDock()
     }
 }
 
@@ -223,13 +227,13 @@ struct ValuationDetailView: View {
                         InteractiveSeriesChart(
                             points: activeSeries, accentColor: metricTab == 0 ? theme.accent : theme.blue,
                             unit: "x", digits: 2, defaultRange: .y5, referenceLines: activeRefs,
-                            height: 245, showIndicators: true, showPeriodStats: true, chartTitle: "\(item.name) \(metricTab == 0 ? "PE" : "PB")"
+                            height: 250, showIndicators: true, showPeriodStats: true, chartTitle: "\(item.name) \(metricTab == 0 ? "PE" : "PB")"
                         )
                     }.radarCard()
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("实时估值快照").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("展示蛋卷最新实时 PE/PB 分位、ROE 与股息率；带 ✦ 标记的 22 只核心指数附带 10 年历史 PE/PB 分位通道曲线。").font(.system(size: 13)).foregroundStyle(theme.inkSecondary).lineSpacing(3)
+                        Text("展示蛋卷最新实时 PE/PB 分位、ROE 与股息率；带折线图标的 22 只核心指数附带 10 年历史 PE/PB 分位通道曲线。").font(.system(size: 13)).foregroundStyle(theme.inkSecondary).lineSpacing(3)
                     }.frame(maxWidth: .infinity, alignment: .leading).radarCard()
                 }
 
@@ -239,10 +243,11 @@ struct ValuationDetailView: View {
                     StatTile(title: "净资产收益率 ROE", value: Fmt.num(item.roe, digits: 2), suffix: "%")
                     StatTile(title: "股息率 Dividend", value: Fmt.num(item.div, digits: 2), suffix: "%")
                 }
-            }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 96)
+            }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 36)
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.large)
+        .hidesFloatingDock()
     }
 }

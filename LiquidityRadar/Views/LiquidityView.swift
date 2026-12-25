@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Tab 2: 专属 v2-Institutional 流动性引擎（13 因子 GLI / 8 因子 CLI / 华尔街美元净流动性 / M1-M2 与 58 次 RRR）
+/// Tab 2: 专属 v2-Institutional 流动性引擎（13 因子 GLI + 四维归因 / 8 因子 CLI + 四维归因 / 华尔街美元净流动性 / M1-M2 与 58 次 RRR）
 struct LiquidityView: View {
     @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
@@ -20,7 +20,7 @@ struct LiquidityView: View {
                             )
 
                             if segment == 0 {
-                                compositeIndexSection(pack: d.liquidityV2.gli, title: "GLI 全球流动性指数", subtitle: "13 因子四维正交模型 · 750日分位 + 宏观测度锚点", color: theme.purple)
+                                compositeIndexSection(pack: d.liquidityV2.gli, title: "GLI 全球流动性指数", subtitle: "13 因子四维正交模型 · 750日长周期分位 + 宏观结构锚点", color: theme.purple)
                             } else if segment == 1 {
                                 compositeIndexSection(pack: d.liquidityV2.cli, title: "CLI 中国流动性指数", subtitle: "8 因子四维模型 · 货币活化 + 利率斜率 + 汇率 + 两融/ETF", color: theme.accent)
                             } else if segment == 2 {
@@ -51,23 +51,52 @@ struct LiquidityView: View {
 
     @ViewBuilder
     private func compositeIndexSection(pack: CompositeIndexPack, title: String, subtitle: String, color: Color) -> some View {
-        // 1. 走势主图卡
-        VStack(alignment: .leading, spacing: 10) {
+        // 1. 走势主图 + 四维支柱归因卡
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("v2").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                        Text("v2-Inst").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
                             .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.accent.opacity(0.16)))
                     }
                     Text(subtitle).font(.system(size: 11.5)).foregroundStyle(theme.inkMuted)
                 }
                 Spacer()
+                let rCol = pack.score >= 55 ? theme.rawGreen : (pack.score < 35 ? theme.rawRed : theme.accent)
                 Text(pack.regime)
                     .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(pack.score >= 55 ? theme.rawGreen : (pack.score < 35 ? theme.rawRed : theme.accent))
+                    .foregroundStyle(rCol)
                     .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(Capsule().fill((pack.score >= 55 ? theme.rawGreen : (pack.score < 35 ? theme.rawRed : theme.accent)).opacity(0.16)))
+                    .background(Capsule().fill(rCol.opacity(0.16)))
+            }
+
+            // 四维支柱归因网格（2×2）
+            if let pillars = pack.pillars, !pillars.isEmpty {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(pillars) { p in
+                        let pCol = p.avgEase >= 55 ? theme.rawGreen : (p.avgEase <= 35 ? theme.rawRed : theme.accent)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(p.pillar).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                                Spacer()
+                                Text("\(Fmt.num(p.weight, digits: 0))%").font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            }
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text(Fmt.num(p.avgEase, digits: 1))
+                                    .font(.system(size: 16.5, weight: .bold, design: .monospaced)).monospacedDigit()
+                                    .foregroundStyle(pCol)
+                                Text("+\(Fmt.num(p.contribution, digits: 1))")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(theme.inkMuted)
+                            }
+                            ProgressBarSlim(ratio: p.avgEase / 100.0, color: pCol).frame(height: 4.5)
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary.opacity(0.8))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8)))
+                    }
+                }
             }
 
             InteractiveSeriesChart(

@@ -16,11 +16,12 @@ struct OverviewView: View {
                             marketSessionsStrip
                             liveTickerStrip
                             regimeHeroCard(d).staggeredAppear(0.02)
-                            watchlistQuickStrip.staggeredAppear(0.06)
-                            coreBentoSection(d).staggeredAppear(0.10)
-                            breadthAndSouthboundCard(d).staggeredAppear(0.14)
-                            globalQuotesCard(d).staggeredAppear(0.18)
-                            undervaluedSpotlightCard(d).staggeredAppear(0.22)
+                            watchlistQuickStrip.staggeredAppear(0.05)
+                            coreBentoSection(d).staggeredAppear(0.09)
+                            macroRatiosSection(d).staggeredAppear(0.13)
+                            breadthAndSouthboundCard(d).staggeredAppear(0.16)
+                            globalQuotesCard(d).staggeredAppear(0.20)
+                            undervaluedSpotlightCard(d).staggeredAppear(0.24)
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 4)
@@ -68,7 +69,7 @@ struct OverviewView: View {
     }
 
     private var liveTickerStrip: some View {
-        let ids = ["gold", "silver", "oil", "copper", "dxy", "usdcnh", "btc", "nasdaq", "hs300", "vix", "realYield", "margin"]
+        let ids = ["gold", "silver", "oil", "copper", "dxy", "usdcnh", "hs300Erp", "btc", "nasdaq", "hs300", "vix", "realYield", "margin"]
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(ids, id: \.self) { id in
@@ -81,7 +82,7 @@ struct OverviewView: View {
                             HStack(spacing: 6) {
                                 Text(asset.title.replacingOccurrences(of: "COMEX ", with: "").replacingOccurrences(of: "指数", with: ""))
                                     .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.ink)
-                                Text(Fmt.num(s.last?.value, digits: asset.digits == 0 ? 0 : 1))
+                                Text(Fmt.num(s.last?.value, digits: asset.digits == 0 ? 0 : (asset.unit == "%" ? 2 : 1)) + (asset.unit == "%" ? "%" : ""))
                                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.inkSecondary)
                                 Text(asset.unit == "%" ? Fmt.signed(s.dayDelta, digits: 2) : (pct.map { Fmt.signed($0, digits: 1, suffix: "%") } ?? "—"))
                                     .font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(fg)
@@ -99,12 +100,13 @@ struct OverviewView: View {
     @ViewBuilder
     private func regimeHeroCard(_ d: V5Snapshot) -> some View {
         let g = d.liquidityV2.gli, c = d.liquidityV2.cli, fg = d.fearGreed
+        let erp = d.cnMacro.hs300Erp?.series.last?.value
         let badge = (g.score < 35 && c.score >= 50) ? "外紧内宽 · 结构分化"
             : ((g.score >= 55 && c.score >= 55) ? "全球共振宽松" : "震荡均衡期")
         let headline = (g.score < 35 && c.score >= 50)
             ? "美元真实利率压制海外，国内宽货币与杠杆具韧性"
             : ((g.score >= 55 && c.score >= 55) ? "海内外资金面双扩张，风险资产全面顺风" : "多空信号交织，紧扣低估分位与景气主线")
-        let note = "v2 四维模型纳入美元净流动性（$\(Fmt.num(d.netLiquidity.latest, digits: 2))T）与美债期限利差，当前 GLI \(Fmt.num(g.score, digits: 1))、CLI \(Fmt.num(c.score, digits: 1))、10Y TIPS \(Fmt.num(d.usMacro.realYield.series.last?.value, digits: 2))%。"
+        let note = "v2 四维模型纳入美元净流动性（$\(Fmt.num(d.netLiquidity.latest, digits: 2))T）、10Y TIPS（\(Fmt.num(d.usMacro.realYield.series.last?.value, digits: 2))%）与沪深300 ERP（\(Fmt.num(erp, digits: 2))%），当前 GLI \(Fmt.num(g.score, digits: 1))、CLI \(Fmt.num(c.score, digits: 1))。"
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -115,7 +117,7 @@ struct OverviewView: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(Capsule().fill(theme.accent.opacity(0.15)))
                 Spacer()
-                Text("v2-Institutional").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Text("v5.5 · v2-Inst").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -123,7 +125,7 @@ struct OverviewView: View {
                 Text(note).font(.system(size: 12.8)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary)
             }
 
-            // 3 个弹簧动画环形表盘（点击直达流动性/资金面）
+            // 3 个弹簧动画环形表盘
             HStack(spacing: 8) {
                 Button {
                     UISelectionFeedbackGenerator().selectionChanged()
@@ -194,7 +196,7 @@ struct OverviewView: View {
                                     SparklineChart(points: s, color: theme.semanticColor(asset.accentHex)).frame(height: 22)
                                     DeltaPill(text: asset.unit == "%" ? Fmt.signed(s.dayDelta, digits: 2) : (pct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—"), direction: dir)
                                 }
-                                .frame(width: 128, alignment: .leading)
+                                .frame(width: 132, alignment: .leading)
                                 .radarCard(padding: 11)
                             }.buttonStyle(ScalePressStyle())
                         }
@@ -212,32 +214,51 @@ struct OverviewView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)], spacing: 11) {
                 ForEach(ids, id: \.self) { id in
                     if let asset = store.asset(for: id) {
-                        let s = store.series(for: id)
-                        let pct = s.dayPct
-                        let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
-                        let col = theme.semanticColor(asset.accentHex)
-                        NavigationLink { AssetDetailView(dest: asset) } label: {
-                            VStack(alignment: .leading, spacing: 7) {
-                                HStack(spacing: 5) {
-                                    RoundedRectangle(cornerRadius: 2).fill(col).frame(width: 3, height: 12)
-                                    Text(asset.title).font(.system(size: 12.2, weight: .bold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
-                                    Spacer()
-                                    Text(String((s.last?.dateStr ?? "").suffix(5))).font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                                }
-                                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                                    Text(Fmt.num(s.last?.value, digits: asset.digits))
-                                        .font(.system(size: 19.5, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.72)
-                                    if !asset.unit.isEmpty { Text(asset.unit).font(.system(size: 10.5)).foregroundStyle(theme.inkMuted) }
-                                }
-                                SparklineChart(points: s, color: col).frame(height: 28)
-                                DeltaPill(text: asset.unit == "%" ? Fmt.signed(s.dayDelta, digits: 2) + " pct" : (pct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—"), direction: dir)
-                            }
-                            .radarCard(padding: 13)
-                        }.buttonStyle(ScalePressStyle())
+                        bentoTile(asset: asset)
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func macroRatiosSection(_ d: V5Snapshot) -> some View {
+        let ids = ["hs300Erp", "usCnSpread", "goldSilverRatio", "copperGoldRatio"]
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeaderRow(title: "核心比价与股债利差", trailing: "ERP · 利差 · 金银/铜金比")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)], spacing: 11) {
+                ForEach(ids, id: \.self) { id in
+                    if let asset = store.asset(for: id) {
+                        bentoTile(asset: asset)
+                    }
+                }
+            }
+        }
+    }
+
+    private func bentoTile(asset: AssetDestination) -> some View {
+        let s = store.series(for: asset.id)
+        let pct = s.dayPct
+        let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
+        let col = theme.semanticColor(asset.accentHex)
+        return NavigationLink { AssetDetailView(dest: asset) } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(col).frame(width: 3, height: 12)
+                    Text(asset.title).font(.system(size: 12.2, weight: .bold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                    Spacer()
+                    Text(String((s.last?.dateStr ?? "").suffix(5))).font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(Fmt.num(s.last?.value, digits: asset.digits))
+                        .font(.system(size: 19.5, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.72)
+                    if !asset.unit.isEmpty { Text(asset.unit).font(.system(size: 10.5)).foregroundStyle(theme.inkMuted) }
+                }
+                SparklineChart(points: s, color: col).frame(height: 28)
+                DeltaPill(text: asset.unit == "%" ? Fmt.signed(s.dayDelta, digits: 2) + " pct" : (pct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—"), direction: dir)
+            }
+            .radarCard(padding: 13)
+        }.buttonStyle(ScalePressStyle())
     }
 
     @ViewBuilder
@@ -279,25 +300,38 @@ struct OverviewView: View {
     @ViewBuilder
     private func globalQuotesCard(_ d: V5Snapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeaderRow(title: "全球 15 大跨资产盘口", trailing: "股指 · 外汇 · 大宗")
+            SectionHeaderRow(title: "全球 15 大跨资产盘口", trailing: "带 › 可点入K线详情")
             VStack(spacing: 0) {
                 ForEach(Array(d.markets.quotes.enumerated()), id: \.element.id) { idx, row in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.ink)
-                            Text("\(row.region) · \(row.code)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                        }
-                        Spacer()
-                        Text(Fmt.num(row.price, digits: row.price < 20 ? 4 : 2))
-                            .font(.system(size: 14, weight: .semibold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink)
-                        DeltaPill(text: Fmt.signed(row.pct, digits: 2, suffix: "%"), direction: row.pct > 0 ? 1 : (row.pct < 0 ? -1 : 0))
-                            .frame(minWidth: 72, alignment: .trailing)
+                    if let aid = store.assetId(forQuoteCode: row.code), let dest = store.asset(for: aid) {
+                        NavigationLink { AssetDetailView(dest: dest) } label: {
+                            quoteRowContent(row, linked: true)
+                        }.buttonStyle(.plain)
+                    } else {
+                        quoteRowContent(row, linked: false)
                     }
-                    .padding(.vertical, 9.5).padding(.horizontal, 14)
                     if idx < d.markets.quotes.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }
                 }
             }.radarCard(padding: 4)
         }
+    }
+
+    private func quoteRowContent(_ row: GlobalIdxRow, linked: Bool) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.ink)
+                Text("\(row.region) · \(row.code)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+            }
+            Spacer()
+            Text(Fmt.num(row.price, digits: row.price < 20 ? 4 : 2))
+                .font(.system(size: 14, weight: .semibold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink)
+            DeltaPill(text: Fmt.signed(row.pct, digits: 2, suffix: "%"), direction: row.pct > 0 ? 1 : (row.pct < 0 ? -1 : 0))
+                .frame(minWidth: 72, alignment: .trailing)
+            if linked {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
+            }
+        }
+        .padding(.vertical, 9.5).padding(.horizontal, 14)
     }
 
     @ViewBuilder

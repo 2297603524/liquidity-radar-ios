@@ -1,10 +1,19 @@
 import SwiftUI
 import UIKit
 
+struct ComparePairSelection: Identifiable {
+    let id = UUID()
+    let lhs: String
+    let rhs: String
+}
+
 struct MarketsView: View {
     @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
+
+    @State private var showWatchlistManager: Bool = false
+    @State private var comparePair: ComparePairSelection? = nil
 
     var body: some View {
         NavigationStack {
@@ -18,6 +27,7 @@ struct MarketsView: View {
 
                             watchlistGroup(title: "贵金属与能源大宗", ids: ["gold", "silver", "goldSilverRatio", "oil"])
                             watchlistGroup(title: "工业金属与显性库存", ids: ["copper", "copperGoldRatio", "copperLme", "copperShfe"])
+                            watchlistGroup(title: "宏观利差与股债性价比", ids: ["hs300Erp", "usCnSpread", "usSpread", "breakeven"])
                             watchlistGroup(title: "全球外汇与信用债", ids: ["dxy", "usdcnh", "jpy", "hyg", "tlt"])
                             watchlistGroup(title: "全球权益与加密风向", ids: ["nasdaq", "vix", "btc", "hs300"])
 
@@ -40,15 +50,54 @@ struct MarketsView: View {
                     RadarToolbarControls(activeSheet: $activeSheet)
                 }
             }
+            .sheet(isPresented: $showWatchlistManager) {
+                WatchlistManagerSheet()
+                    .environmentObject(store)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $comparePair) { pair in
+                CompareLabSheet(initialLhs: pair.lhs, initialRhs: pair.rhs)
+                    .environmentObject(store)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
     @ViewBuilder
     private var myWatchlistSection: some View {
         let watched = store.watchlistIds.compactMap { store.asset(for: $0) }
-        if !watched.isEmpty {
-            VStack(alignment: .leading, spacing: 9) {
-                SectionHeaderRow(title: "★ 我的自选观察", trailing: "详情页可星标管理")
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("★ 我的自选观察 (\(watched.count))")
+                    .font(.system(size: 16.5, weight: .bold))
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showWatchlistManager = true
+                } label: {
+                    Label("管理自选", systemImage: "slider.horizontal.3")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(theme.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(theme.accent.opacity(0.14)))
+                }
+            }.padding(.horizontal, 2)
+
+            if watched.isEmpty {
+                Button { showWatchlistManager = true } label: {
+                    HStack {
+                        Image(systemName: "star.circle").foregroundStyle(theme.accent)
+                        Text("点击添加你关注的宏观资产与指标").font(.system(size: 13.5)).foregroundStyle(theme.inkSecondary)
+                        Spacer()
+                    }.radarCard(padding: 14)
+                }.buttonStyle(.plain)
+            } else {
                 VStack(spacing: 0) {
                     ForEach(Array(watched.enumerated()), id: \.element.id) { idx, asset in
                         watchlistRow(asset: asset, showStar: true)
@@ -149,36 +198,42 @@ struct MarketsView: View {
         }.buttonStyle(.plain)
     }
 
-    // MARK: - 8×8 原生 SwiftUI 相关性热力矩阵
+    // MARK: - 8×8 原生 SwiftUI 相关性热力矩阵（点击任意色块立即打开叠加对比！）
 
     @ViewBuilder
     private func correlationMatrixCard(_ cm: CorrelationPack) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeaderRow(title: "8×8 跨资产相关性热力矩阵", trailing: "近 \(cm.lookback) 交易日")
             VStack(alignment: .leading, spacing: 8) {
-                Text("红=正相关共振 · 蓝=负相关天然对冲（左右滑动查看完整矩阵）")
+                Text("红=正相关共振 · 蓝=负相关天然对冲 · 点击任意色块秒开双标的叠加对比")
                     .font(.system(size: 11.5)).foregroundStyle(theme.inkMuted)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 4) {
-                        // 表头
                         HStack(spacing: 4) {
                             Text("").frame(width: 54)
                             ForEach(cm.labels, id: \.self) { lbl in
-                                Text(lbl).font(.system(size: 10, weight: .bold)).foregroundStyle(theme.inkSecondary).frame(width: 46)
+                                Text(lbl).font(.system(size: 10, weight: .bold)).foregroundStyle(theme.inkSecondary).frame(width: 48)
                             }
                         }
-                        // 数据行
                         ForEach(0..<cm.labels.count, id: \.self) { i in
                             HStack(spacing: 4) {
                                 Text(cm.labels[i]).font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.inkSecondary).frame(width: 54, alignment: .leading)
                                 ForEach(0..<cm.labels.count, id: \.self) { j in
                                     let val = (i < cm.matrix.count && j < cm.matrix[i].count) ? cm.matrix[i][j] : nil
-                                    Text(val.map { String(format: "%.2f", $0) } ?? "—")
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(theme.ink)
-                                        .frame(width: 46, height: 30)
-                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(theme.corrFill(val)))
+                                    Button {
+                                        guard i != j, i < cm.ids.count, j < cm.ids.count else { return }
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        comparePair = ComparePairSelection(lhs: cm.ids[i], rhs: cm.ids[j])
+                                    } label: {
+                                        Text(val.map { String(format: "%.2f", $0) } ?? "—")
+                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(theme.ink)
+                                            .frame(width: 48, height: 31)
+                                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(theme.corrFill(val)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(i == j)
                                 }
                             }
                         }

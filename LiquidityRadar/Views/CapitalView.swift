@@ -7,6 +7,7 @@ struct CapitalView: View {
 
     @State private var segment: Int = 0 // 0=主力与南向, 1=两融杠杆, 2=ETF份额, 3=基金与筹码
     @State private var sectorDir: Int = 0 // 0=净流入, 1=净流出
+    @State private var chipMode: Int = 0 // 0=最集中Top12, 1=最分散Top8
     @State private var etfCatFilter: String = "全部"
     @State private var indSort: Int = 0
 
@@ -64,7 +65,6 @@ struct CapitalView: View {
             StatTile(title: "港股通近20日累计", value: Fmt.signed(sb.sum20Yi, digits: 1), suffix: "亿元")
         }
 
-        // 行业主力资金双向排行
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -93,7 +93,6 @@ struct CapitalView: View {
             }
         }.radarCard()
 
-        // 港股通南向 60 日柱状图
         if !sb.series.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -199,20 +198,26 @@ struct CapitalView: View {
         }.radarCard(padding: 4)
     }
 
-    // MARK: - 4. 全市场 5,588 股筹码集中度 + 27 公募重仓行业
+    // MARK: - 4. 全市场 5,588 股筹码集中度（最集中 Top12 / 最分散 Top8）+ 27 公募重仓行业
+
+    private func formatHolders(_ n: Int) -> String {
+        if n >= 10000 { return String(format: "%.1f万户", Double(n) / 10000.0) }
+        return "\(n)户"
+    }
 
     @ViewBuilder
     private func fundAndChipsSection(_ chips: ChipsPack, _ pack: FundIndPack) -> some View {
-        // 筹码集中度
+        let chipRows = (chipMode == 0) ? chips.top : (chips.weak ?? [])
+
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("全市场 5,588 股筹码集中度").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("股东户数下降 = 筹码向主力/机构集中 (\(chips.updated))").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    Text("全市场 \(chips.total) 股筹码集中度").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("户数降 = 筹码向主力集中 · 户数升 = 筹码派发 (\(chips.updated))").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                 }
                 Spacer()
                 Text("\(Fmt.num(chips.ratio, digits: 1))% 集中")
-                    .font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                    .font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
                     .padding(.horizontal, 9).padding(.vertical, 4).background(Capsule().fill(theme.accent.opacity(0.16)))
             }
 
@@ -220,18 +225,33 @@ struct CapitalView: View {
                 InteractiveSeriesChart(points: chips.trend, accentColor: theme.accent, unit: "%", digits: 1, defaultRange: .all, height: 150)
             }
 
+            FluidSegmentedBar(options: [(0, "最集中 Top12"), (1, "最分散 Top8")], selection: $chipMode)
+
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(chips.top.prefix(8)) { s in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
+                ForEach(chipRows) { s in
+                    let isConc = s.chg < 0
+                    let col = isConc ? theme.rawGreen : theme.rawRed
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
                             Text(s.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                            Text("\(s.code) · \(s.holders)户").font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            Spacer(minLength: 4)
+                            Text(Fmt.signed(s.chg, digits: 1, suffix: "%"))
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(col)
                         }
-                        Spacer()
-                        Text(Fmt.signed(s.chg, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawGreen)
+                        HStack {
+                            Text("\(s.code) · \(formatHolders(s.holders))")
+                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                            Spacer()
+                            if let px = s.price, px > 0 {
+                                Text("¥\(Fmt.num(px, digits: 2))")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                            }
+                        }
                     }
-                    .padding(9)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.cardSecondary.opacity(0.8)))
+                    .padding(9.5)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.8))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(col.opacity(0.24), lineWidth: 0.8)))
                 }
             }
         }.radarCard()

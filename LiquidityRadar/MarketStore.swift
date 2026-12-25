@@ -7,6 +7,7 @@ final class MarketStore: ObservableObject {
     @Published var data: V5Snapshot?
     @Published var isSyncing: Bool = false
     @Published var lastSyncText: String = "本地极速快照"
+    @Published var toastMessage: String? = nil
     @Published var channels: [ChannelStatus] = []
     @Published var watchlistIds: [String] = []
     @Published var alerts: [PriceAlert] = []
@@ -16,19 +17,20 @@ final class MarketStore: ObservableObject {
     private let alertsKey = "lr.v5.price.alerts"
     private let lastSyncEpochKey = "lr.v5.lastSyncEpoch"
     private let syncPolicyKey = "lr.v5.syncPolicy"
+    private var toastTask: Task<Void, Never>? = nil
 
     /// 4 秒极速超时：绝不因慢源拖慢 App 刷新体验
     private let fastSession: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 4.5
-        cfg.timeoutIntervalForResource = 7.0
+        cfg.timeoutIntervalForRequest = 4.0
+        cfg.timeoutIntervalForResource = 6.5
         cfg.httpAdditionalHeaders = [
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
         ]
         return URLSession(configuration: cfg)
     }()
 
-    /// 全量 24 项宏观/跨资产/比率注册表
+    /// 全量 30 项宏观 / 跨资产 / 利差 / ERP 注册表
     static let catalog: [AssetDestination] = [
         AssetDestination(id: "gold", title: "COMEX 黄金", subtitle: "国际黄金主力期货 (美元/盎司)", unit: "$", digits: 1, accentHex: "gold", summary: "兼具避险、抗滞胀与去美元化央行购金三重逻辑；央行连增期间回调往往具备强劲底仓承接。", refLine: nil, refLabel: nil),
         AssetDestination(id: "silver", title: "COMEX 白银", subtitle: "贵金属与光伏工业双属性 (美元/盎司)", unit: "$", digits: 2, accentHex: "silver", summary: "弹性高于黄金，在贵金属主升浪后半段及工业复苏周期往往出现补涨行情。", refLine: nil, refLabel: nil),
@@ -36,6 +38,8 @@ final class MarketStore: ObservableObject {
         AssetDestination(id: "copper", title: "COMEX 铜价", subtitle: "铜博士 · 全球制造业与 AI 电网需求 (美元/吨)", unit: "$/t", digits: 0, accentHex: "orange", summary: "对全球补库周期、新能源电网与算力基建需求极度敏感。", refLine: nil, refLabel: nil),
         AssetDestination(id: "goldSilverRatio", title: "金银比", subtitle: "黄金价格 / 白银价格比值", unit: "", digits: 1, accentHex: "purple", summary: "高于 80 偏避险情绪，回落往往对应白银与顺周期资产补涨。", refLine: 80.0, refLabel: "80 避险警戒"),
         AssetDestination(id: "copperGoldRatio", title: "铜金比", subtitle: "工业景气 (铜) ÷ 避险情绪 (金)", unit: "", digits: 2, accentHex: "teal", summary: "华尔街经典「增长 vs 避险」领先指标，与长端美债收益率高度同向。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "hs300Erp", title: "沪深300 股债ERP", subtitle: "盈利收益率 (100/PE) − 中债10Y (%)", unit: "%", digits: 2, accentHex: "downGreen", summary: "衡量股票相对无风险国债的超额风险补偿；历史处于均值+1σ上方时，A 股中长期赔率极具吸引力。", refLine: 6.0, refLabel: "6.0% 高性价比"),
+        AssetDestination(id: "usCnSpread", title: "中美 10Y 利差", subtitle: "中国10Y国债 − 美国10Y国债 (%)", unit: "%", digits: 2, accentHex: "teal", summary: "反映中美货币周期错位与资本跨境流向压力；倒挂收窄通常利好人民币汇率与外资回流。", refLine: 0.0, refLabel: "0% 倒挂线"),
         AssetDestination(id: "dxy", title: "美元指数 DXY", subtitle: "美元对六大主要货币强弱基准", unit: "", digits: 2, accentHex: "blue", summary: "强美元抽干全球离岸美元流动性，美元回落则释放新兴市场与大宗商品空间。", refLine: 100.0, refLabel: "100 强弱分界"),
         AssetDestination(id: "usdcnh", title: "离岸人民币 CNH", subtitle: "美元兑离岸人民币汇率", unit: "", digits: 4, accentHex: "upRed", summary: "汇率企稳升值直接打开国内宽货币与外资回流 A 股/港股的空间。", refLine: nil, refLabel: nil),
         AssetDestination(id: "jpy", title: "美元/日元 JPY", subtitle: "全球套息交易核心融资货币", unit: "", digits: 2, accentHex: "purple", summary: "日元急升容易引发全球 Carry Trade 去杠杆冲击。", refLine: nil, refLabel: nil),
@@ -68,7 +72,7 @@ final class MarketStore: ObservableObject {
     private var cacheURL: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("LiquidityRadarV5", isDirectory: true)
-            .appendingPathComponent("live_v5.json")
+            .appendingPathComponent("live_v55.json")
     }
 
     private func loadInitial() {
@@ -78,13 +82,13 @@ final class MarketStore: ObservableObject {
         let cached = cacheURL.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode(V5Snapshot.self, from: $0) }
 
+        // 版本号一致且缓存更新才优先用缓存；升级版本时自动采用全新 v5.5 内置基线
         if let c = cached, let b = bundled {
-            data = (c.generatedAt >= b.generatedAt) ? c : b
+            data = (c.version == b.version && c.generatedAt >= b.generatedAt) ? c : b
         } else {
             data = cached ?? bundled
         }
 
-        // 首次安装自带新鲜内置基线：记录当前时间戳，打开即秒开、不立刻转圈！
         if UserDefaults.standard.double(forKey: lastSyncEpochKey) == 0 {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
         }
@@ -97,6 +101,7 @@ final class MarketStore: ObservableObject {
         if let url = cacheURL { try? FileManager.default.removeItem(at: url) }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
         loadInitial()
+        showToast("已恢复 v5.5.0 内置完整基线快照")
     }
 
     private func persistCache() {
@@ -108,13 +113,27 @@ final class MarketStore: ObservableObject {
         }
     }
 
+    func showToast(_ message: String) {
+        toastTask?.cancel()
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
+            toastMessage = message
+        }
+        toastTask = Task {
+            try? await Task.sleep(nanoseconds: 2_300_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                self.toastMessage = nil
+            }
+        }
+    }
+
     // MARK: - Watchlist & Alerts
 
     private func loadUserPreferences() {
         if let saved = UserDefaults.standard.stringArray(forKey: watchlistKey), !saved.isEmpty {
             watchlistIds = saved
         } else {
-            watchlistIds = ["gold", "silver", "oil", "dxy", "margin", "netLiq"]
+            watchlistIds = ["gold", "silver", "oil", "dxy", "hs300Erp", "margin", "netLiq"]
         }
         if let raw = UserDefaults.standard.data(forKey: alertsKey),
            let decoded = try? JSONDecoder().decode([PriceAlert].self, from: raw) {
@@ -123,6 +142,7 @@ final class MarketStore: ObservableObject {
             alerts = [
                 PriceAlert(assetId: "vix", assetTitle: "VIX 恐慌指数", unit: "", condition: .above, threshold: 25.0, enabled: true, note: "情绪恐慌区间，逆向布局窗口"),
                 PriceAlert(assetId: "realYield", assetTitle: "10Y 实际利率", unit: "%", condition: .below, threshold: 2.0, enabled: true, note: "美元真实融资成本回落"),
+                PriceAlert(assetId: "hs300Erp", assetTitle: "沪深300 股债ERP", unit: "%", condition: .above, threshold: 6.2, enabled: true, note: "A 股进入极高配置性价比区间"),
                 PriceAlert(assetId: "gold", assetTitle: "COMEX 黄金", unit: "$", condition: .above, threshold: 3800.0, enabled: true, note: "金价新高突破"),
                 PriceAlert(assetId: "dxy", assetTitle: "美元指数 DXY", unit: "", condition: .below, threshold: 100.0, enabled: true, note: "美元走弱释放全球流动性"),
                 PriceAlert(assetId: "margin", assetTitle: "A 股两融余额", unit: "亿", condition: .above, threshold: 23000.0, enabled: true, note: "杠杆资金突破加速")
@@ -165,22 +185,23 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    // MARK: - 0ms 冷启动秒开 + 智能 15 分钟静默同步（彻底根治每次打开转圈！）
+    // MARK: - 0ms 冷启动秒开 + 智能静默同步
 
     func maybeSilentRefreshOnLaunch() async {
         let policyRaw = UserDefaults.standard.string(forKey: syncPolicyKey) ?? SyncPolicy.smart15m.rawValue
         let policy = SyncPolicy(rawValue: policyRaw) ?? .smart15m
-        guard let interval = policy.intervalSeconds else { return } // 手动模式：启动 0 网络请求
+        guard let interval = policy.intervalSeconds else { return }
         let lastEpoch = UserDefaults.standard.double(forKey: lastSyncEpochKey)
         if Date().timeIntervalSince1970 - lastEpoch < interval {
-            return // 仍在缓存期内：0ms 秒开，绝不重复刷新！
+            return
         }
         await refreshAll(silent: true)
     }
 
-    /// 多源国内极速闪电刷新（新浪期货/外汇 + 腾讯指数 + 东财数据中心 + 蛋卷估值，全程约 0.5-0.9 秒！）
+    /// 13 路国内极速闪电刷新（新浪期货/外汇 + 腾讯指数 + 东财数据中心/盘口/主力 + 蛋卷估值，全程 < 1 秒）
     func refreshAll(silent: Bool = false) async {
         guard !isSyncing else { return }
+        let tStart = Date()
         if !silent { isSyncing = true }
         defer { isSyncing = false }
 
@@ -196,6 +217,9 @@ final class MarketStore: ObservableObject {
             group.addTask { await self.fetchSinaFx(sort: "08_dxy", name: "美元指数 DXY", symbol: "DINIW", key: "dxy") }
             group.addTask { await self.fetchSinaFx(sort: "09_cnh", name: "离岸人民币 CNH", symbol: "fx_susdcnh", key: "usdcnh") }
             group.addTask { await self.fetchTencentHs300() }
+            group.addTask { await self.fetchGlobalQuotes() }
+            group.addTask { await self.fetchAShareBreadth() }
+            group.addTask { await self.fetchSectorFlow() }
 
             for await (st, mutator) in group {
                 statuses.append(st)
@@ -209,20 +233,57 @@ final class MarketStore: ObservableObject {
         statuses.sort { $0.id < $1.id }
         channels = statuses
         let okCount = statuses.filter(\.ok).count
+        let elapsed = Date().timeIntervalSince(tStart)
         if okCount > 0 {
             let df = DateFormatter(); df.dateFormat = "HH:mm"
             let nowShort = df.string(from: Date())
             if var copy = data {
                 let f2 = DateFormatter(); f2.dateFormat = "yyyy-MM-dd HH:mm"
                 copy.generatedAt = f2.string(from: Date())
-                // 同步刷新衍生比率（金银比 & 铜金比）
+
+                // 端侧实时重算衍生指标（金银比、铜金比、沪深300 ERP）
                 copy.markets.goldSilverRatio.series = Self.ratioSeries(copy.markets.gold.series, copy.markets.silver.series)
                 copy.markets.copperGoldRatio.series = Self.ratioSeries(copy.markets.copper.series, copy.markets.gold.series)
+
+                if let hs300Eva = copy.eva.items.first(where: { $0.code == "SH000300" }), hs300Eva.pe > 0,
+                   let cn10 = copy.cnMacro.bondCn10.series.last?.value {
+                    let erpVal = (((100.0 / hs300Eva.pe) - cn10) * 100).rounded() / 100
+                    let today = copy.eva.date.isEmpty ? String(copy.generatedAt.prefix(10)) : copy.eva.date
+                    var erpPack = copy.cnMacro.hs300Erp ?? SeriesPack(updated: today, series: [])
+                    erpPack.series = merge(erpPack.series, [TimePoint(dateStr: today, value: erpVal)], maxKeep: 1500)
+                    erpPack.updated = today
+                    copy.cnMacro.hs300Erp = erpPack
+                }
+
+                // 若东财盘口遇休市/限流，用已刷新的新浪/腾讯最新价回填 15 盘口对应行
+                let livePatch: [(code: String, series: [TimePoint])] = [
+                    ("GC00Y", copy.markets.gold.series),
+                    ("SI00Y", copy.markets.silver.series),
+                    ("CL00Y", copy.markets.oil.series),
+                    ("HG00Y", copy.markets.copper.series),
+                    ("UDI", copy.markets.dxy.series),
+                    ("USDCNH", copy.markets.usdcnh.series),
+                    ("000300", copy.markets.hs300.series)
+                ]
+                for p in livePatch {
+                    if let idx = copy.markets.quotes.firstIndex(where: { $0.code == p.code }),
+                       let cur = p.series.last?.value, cur > 0 {
+                        copy.markets.quotes[idx].price = cur
+                        if let pct = p.series.dayPct {
+                            copy.markets.quotes[idx].pct = (pct * 100).rounded() / 100
+                        }
+                    }
+                }
                 data = copy
             }
             lastSyncText = "已同步 \(nowShort)"
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
             persistCache()
+            if !silent {
+                showToast("已闪电同步 \(okCount)/\(statuses.count) 通道 · \(String(format: "%.1f", elapsed))s")
+            }
+        } else if !silent {
+            showToast("网络波动，当前展示本地高清快照")
         }
     }
 
@@ -244,7 +305,7 @@ final class MarketStore: ObservableObject {
         return sorted.count > maxKeep ? Array(sorted.suffix(maxKeep)) : sorted
     }
 
-    // ---- 10 路极速国内直连（平均 60-260ms，零限流、零海外超时） ----
+    // ---- 13 路极速国内直连 ----
 
     private nonisolated func fetchMargin() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
@@ -449,9 +510,144 @@ final class MarketStore: ObservableObject {
         }
     }
 
+    private nonisolated func fetchGlobalQuotes() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let secids = "100.HSI,100.KS11,100.GDAXI,100.FTSE,100.DJIA,100.SPX,100.NDX,100.N225,100.UDI,133.USDCNH,101.GC00Y,101.SI00Y,102.CL00Y,101.HG00Y,1.000300"
+        let urlStr = "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f2,f3,f12,f14&secids=\(secids)"
+        do {
+            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
+            var req = URLRequest(url: url); req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+            let (bytes, _) = try await fastSession.data(for: req)
+            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  let diff = (root["data"] as? [String: Any])?["diff"] as? [[String: Any]], !diff.isEmpty else {
+                throw URLError(.cannotParseResponse)
+            }
+            var updates: [String: (Double, Double)] = [:]
+            for r in diff {
+                if let code = r["f12"] as? String, let px = r["f2"] as? Double, let pct = r["f3"] as? Double, px > 0 {
+                    updates[code] = (px, pct)
+                }
+            }
+            guard !updates.isEmpty else { throw URLError(.cannotParseResponse) }
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            let df = DateFormatter(); df.dateFormat = "HH:mm"
+            let nowStr = df.string(from: Date())
+            return (ChannelStatus(id: "11_quotes", name: "全球 15 跨资产盘口", ok: true, updated: nowStr, latencyMs: ms, note: "东财实时行情"), { s in
+                for i in s.markets.quotes.indices {
+                    let code = s.markets.quotes[i].code
+                    if let (px, pct) = updates[code] {
+                        s.markets.quotes[i].price = px
+                        s.markets.quotes[i].pct = pct
+                    }
+                }
+            })
+        } catch {
+            return (ChannelStatus(id: "11_quotes", name: "全球 15 跨资产盘口", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "自动使用缓存/新浪回填"), nil)
+        }
+    }
+
+    private nonisolated func fetchAShareBreadth() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let urlStr = "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f2,f3,f6,f12,f14,f104,f105,f106&secids=1.000001,0.399001,0.399006,1.000300"
+        do {
+            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
+            var req = URLRequest(url: url); req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+            let (bytes, _) = try await fastSession.data(for: req)
+            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  let diff = (root["data"] as? [String: Any])?["diff"] as? [[String: Any]], !diff.isEmpty else {
+                throw URLError(.cannotParseResponse)
+            }
+            var turnover = 0.0, up = 0, down = 0, flat = 0
+            var idxRows: [BreadthIndexRow] = []
+            for r in diff {
+                let code = (r["f12"] as? String) ?? ""
+                let name = (r["f14"] as? String) ?? code
+                let px = r["f2"] as? Double
+                let pct = r["f3"] as? Double
+                idxRows.append(BreadthIndexRow(code: code, name: name, price: px, pct: pct))
+                if code == "000001" || code == "399001" {
+                    if let amt = r["f6"] as? Double { turnover += amt / 1e8 }
+                    up += (r["f104"] as? Int) ?? 0
+                    down += (r["f105"] as? Int) ?? 0
+                    flat += (r["f106"] as? Int) ?? 0
+                }
+            }
+            guard turnover > 100 || (up + down) > 100 else { throw URLError(.cannotParseResponse) }
+            let ratio = (up + down) > 0 ? (Double(up) / Double(up + down) * 1000).rounded() / 10 : 50.0
+            let df = DateFormatter(); df.dateFormat = "HH:mm"
+            let nowStr = df.string(from: Date())
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            return (ChannelStatus(id: "12_breadth", name: "A 股成交与涨跌宽度", ok: true, updated: nowStr, latencyMs: ms, note: "沪深实时宽度"), { s in
+                if turnover > 100 { s.capital.breadth.turnoverYi = turnover.rounded() }
+                if up + down > 100 {
+                    s.capital.breadth.up = up
+                    s.capital.breadth.down = down
+                    s.capital.breadth.flat = flat
+                    s.capital.breadth.upRatio = ratio
+                }
+                if !idxRows.isEmpty { s.capital.breadth.indices = idxRows }
+                s.capital.breadth.updated = nowStr
+            })
+        } catch {
+            return (ChannelStatus(id: "12_breadth", name: "A 股成交与涨跌宽度", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "盘后使用快照"), nil)
+        }
+    }
+
+    private nonisolated func fetchSectorFlow() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let base = "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=10&fid=f62&fs=m:90+t:2&fields=f12,f14,f3,f62,f184&po="
+        do {
+            guard let uIn = URL(string: base + "1"), let uOut = URL(string: base + "0") else { throw URLError(.badURL) }
+            var rIn = URLRequest(url: uIn); rIn.setValue("https://data.eastmoney.com/", forHTTPHeaderField: "Referer")
+            var rOut = URLRequest(url: uOut); rOut.setValue("https://data.eastmoney.com/", forHTTPHeaderField: "Referer")
+            async let bIn = fastSession.data(for: rIn)
+            async let bOut = fastSession.data(for: rOut)
+            let (dIn, _) = try await bIn
+            let (dOut, _) = try await bOut
+
+            func parseRows(_ data: Data) -> [SectorFlowRow] {
+                guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let diff = (root["data"] as? [String: Any])?["diff"] as? [[String: Any]] else { return [] }
+                return diff.compactMap { r in
+                    guard let code = r["f12"] as? String, let name = r["f14"] as? String,
+                          let net = r["f62"] as? Double else { return nil }
+                    let pct = (r["f3"] as? Double) ?? 0
+                    let netPct = (r["f184"] as? Double) ?? 0
+                    return SectorFlowRow(code: code, name: name, pct: pct, netYi: ((net / 1e8) * 100).rounded() / 100, netPct: netPct)
+                }
+            }
+            let inflows = parseRows(dIn), outflows = parseRows(dOut)
+            guard !inflows.isEmpty || !outflows.isEmpty else { throw URLError(.cannotParseResponse) }
+            let df = DateFormatter(); df.dateFormat = "HH:mm"
+            let nowStr = df.string(from: Date())
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            return (ChannelStatus(id: "13_sector", name: "行业主力资金流向", ok: true, updated: nowStr, latencyMs: ms, note: "东财行业板块"), { s in
+                if !inflows.isEmpty { s.capital.sectorFlow.inflow = inflows }
+                if !outflows.isEmpty { s.capital.sectorFlow.outflow = outflows }
+                s.capital.sectorFlow.updated = nowStr
+            })
+        } catch {
+            return (ChannelStatus(id: "13_sector", name: "行业主力资金流向", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "盘后使用快照"), nil)
+        }
+    }
+
     // MARK: - Series & Brief Helpers
 
     func asset(for id: String) -> AssetDestination? { Self.catalog.first { $0.id == id } }
+
+    func assetId(forQuoteCode code: String) -> String? {
+        switch code {
+        case "GC00Y":  return "gold"
+        case "SI00Y":  return "silver"
+        case "CL00Y":  return "oil"
+        case "HG00Y":  return "copper"
+        case "UDI":    return "dxy"
+        case "USDCNH": return "usdcnh"
+        case "NDX":    return "nasdaq"
+        case "000300": return "hs300"
+        default:       return nil
+        }
+    }
 
     func series(for id: String) -> [TimePoint] {
         guard let d = data else { return [] }
@@ -462,6 +658,8 @@ final class MarketStore: ObservableObject {
         case "copper":          return d.markets.copper.series
         case "goldSilverRatio": return d.markets.goldSilverRatio.series
         case "copperGoldRatio": return d.markets.copperGoldRatio.series
+        case "hs300Erp":        return d.cnMacro.hs300Erp?.series ?? []
+        case "usCnSpread":      return d.cnMacro.usCnSpread?.series ?? []
         case "dxy":             return d.markets.dxy.series
         case "usdcnh":          return d.markets.usdcnh.series
         case "jpy":             return d.markets.jpy.series
@@ -500,6 +698,8 @@ final class MarketStore: ObservableObject {
     func buildDailyBrief() -> DailyBriefModel? {
         guard let d = data else { return nil }
         let g = d.liquidityV2.gli, c = d.liquidityV2.cli, fg = d.fearGreed, nl = d.netLiquidity
+        let erp = d.cnMacro.hs300Erp?.series.last?.value
+        let usCn = d.cnMacro.usCnSpread?.series.last?.value
         let tag = (g.score < 35 && c.score >= 50) ? "外紧内宽 · 结构分化"
             : ((g.score >= 55 && c.score >= 55) ? "全球共振宽松" : "宏观震荡均衡")
         let headline = "GLI v2 报 \(Fmt.num(g.score, digits: 1))（\(g.regime)），CLI v2 报 \(Fmt.num(c.score, digits: 1))（\(c.regime)）"
@@ -508,11 +708,12 @@ final class MarketStore: ObservableObject {
         let bullets: [String] = [
             "v2 流动性双指数：GLI \(Fmt.num(g.score, digits: 1))（13因子覆盖 \(Fmt.num(g.coverage, digits: 0))%），CLI \(Fmt.num(c.score, digits: 1))（8因子覆盖 \(Fmt.num(c.coverage, digits: 0))%），市场恐贪 \(Fmt.num(fg.score, digits: 1))（\(fg.label)）。",
             "华尔街美元净流动性：$\(Fmt.num(nl.latest, digits: 2))T（Fed $\(Fmt.num(nl.latestFed, digits: 2))T − TGA $\(Fmt.num(nl.latestTga, digits: 2))T − RRP $\(Fmt.num(nl.latestRrp, digits: 3))T），10Y TIPS \(Fmt.num(d.usMacro.realYield.series.last?.value, digits: 2))%。",
+            "股债性价比与中美利差：沪深300 ERP 报 \(Fmt.num(erp, digits: 2))%（权益相对国债超额收益），中美 10Y 利差 \(Fmt.num(usCn, digits: 2))%。",
             "国内资金与筹码：两融余额 \(Fmt.num(d.capital.margin.financing.last?.value, digits: 0)) 亿，港股通南向近 20 日 \(Fmt.signed(d.capital.southbound.sum20Yi, digits: 1, suffix: "亿"))，5,588 股筹码集中率 \(Fmt.num(d.capital.chips.ratio, digits: 1))%。",
             "大宗与外汇：黄金 $\(Fmt.num(d.markets.gold.series.last?.value, digits: 1))，白银 $\(Fmt.num(d.markets.silver.series.last?.value, digits: 2))（金银比 \(Fmt.num(d.markets.goldSilverRatio.series.last?.value, digits: 1))），WTI 原油 $\(Fmt.num(d.markets.oil.series.last?.value, digits: 2))，DXY \(Fmt.num(d.markets.dxy.series.last?.value, digits: 2))，CNH \(Fmt.num(d.markets.usdcnh.series.last?.value, digits: 4))。",
             "估值洼地前三席：\(lows)。"
         ]
-        let share = "【流动性雷达 v5 · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        return DailyBriefModel(generatedDate: d.generatedAt, regimeTag: tag, headline: headline, executiveSummary: "基于 v2-Institutional 四维模型与 26+ 实时宏观通道合成。", bullets: bullets, shareText: share)
+        let share = "【流动性雷达 v5.5 · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        return DailyBriefModel(generatedDate: d.generatedAt, regimeTag: tag, headline: headline, executiveSummary: "基于 v2-Institutional 四维模型与 30 项跨资产通道合成。", bullets: bullets, shareText: share)
     }
 }

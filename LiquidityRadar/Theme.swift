@@ -3,6 +3,7 @@ import UIKit
 
 enum AppTheme: String, CaseIterable, Identifiable {
     case obsidian
+    case midnight
     case emerald
     case ivory
     case alpine
@@ -12,6 +13,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .obsidian: return "曜石流金"
+        case .midnight: return "深海蓝鲸"
         case .emerald:  return "华尔街翡翠"
         case .ivory:    return "金融时报"
         case .alpine:   return "瑞银极昼"
@@ -21,6 +23,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .obsidian: return "深曜石机构暗色 · 香槟金"
+        case .midnight: return "彭博午夜深蓝 · 冰川电青"
         case .emerald:  return "翡翠暗夜 · 薄荷流光"
         case .ivory:    return "暖白宣纸 · 编辑部猩红"
         case .alpine:   return "瑞士冰川白 · 专业钴蓝"
@@ -28,13 +31,13 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
 
     var colorScheme: ColorScheme {
-        (self == .obsidian || self == .emerald) ? .dark : .light
+        (self == .obsidian || self == .midnight || self == .emerald) ? .dark : .light
     }
 
     var isDark: Bool { colorScheme == .dark }
 }
 
-/// 4 套奢华金融视觉系统 × 红涨绿跌/绿涨红跌自由热切换
+/// 5 套奢华金融视觉系统 × 红涨绿跌/绿涨红跌自由热切换
 struct RadarThemeTokens: Equatable {
     let mode: AppTheme
     let intlColors: Bool
@@ -45,6 +48,7 @@ struct RadarThemeTokens: Equatable {
     var bg: Color {
         switch mode {
         case .obsidian: return Color(red: 5/255, green: 7/255, blue: 13/255)
+        case .midnight: return Color(red: 5/255, green: 10/255, blue: 22/255)
         case .emerald:  return Color(red: 4/255, green: 11/255, blue: 9/255)
         case .ivory:    return Color(red: 246/255, green: 241/255, blue: 231/255)
         case .alpine:   return Color(red: 241/255, green: 245/255, blue: 250/255)
@@ -54,6 +58,7 @@ struct RadarThemeTokens: Equatable {
     var ambientPrimary: Color {
         switch mode {
         case .obsidian: return Color(red: 232/255, green: 184/255, blue: 75/255).opacity(0.16)
+        case .midnight: return Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.17)
         case .emerald:  return Color(red: 46/255, green: 229/255, blue: 157/255).opacity(0.15)
         case .ivory:    return Color(red: 184/255, green: 50/255, blue: 39/255).opacity(0.08)
         case .alpine:   return Color(red: 29/255, green: 78/255, blue: 216/255).opacity(0.08)
@@ -63,6 +68,7 @@ struct RadarThemeTokens: Equatable {
     var ambientSecondary: Color {
         switch mode {
         case .obsidian: return Color(red: 72/255, green: 132/255, blue: 255/255).opacity(0.12)
+        case .midnight: return Color(red: 251/255, green: 191/255, blue: 36/255).opacity(0.10)
         case .emerald:  return Color(red: 245/255, green: 183/255, blue: 76/255).opacity(0.10)
         case .ivory:    return Color(red: 190/255, green: 145/255, blue: 78/255).opacity(0.10)
         case .alpine:   return Color(red: 14/255, green: 165/255, blue: 233/255).opacity(0.09)
@@ -72,6 +78,7 @@ struct RadarThemeTokens: Equatable {
     var card: Color {
         switch mode {
         case .obsidian: return Color(red: 14/255, green: 19/255, blue: 31/255)
+        case .midnight: return Color(red: 11/255, green: 21/255, blue: 40/255)
         case .emerald:  return Color(red: 11/255, green: 24/255, blue: 20/255)
         case .ivory:    return Color(red: 255/255, green: 253/255, blue: 248/255)
         case .alpine:   return Color.white
@@ -81,6 +88,7 @@ struct RadarThemeTokens: Equatable {
     var cardSecondary: Color {
         switch mode {
         case .obsidian: return Color(red: 22/255, green: 30/255, blue: 48/255)
+        case .midnight: return Color(red: 18/255, green: 31/255, blue: 56/255)
         case .emerald:  return Color(red: 18/255, green: 37/255, blue: 31/255)
         case .ivory:    return Color(red: 239/255, green: 231/255, blue: 216/255)
         case .alpine:   return Color(red: 231/255, green: 238/255, blue: 247/255)
@@ -88,16 +96,17 @@ struct RadarThemeTokens: Equatable {
     }
 
     var hairline: Color {
-        isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.075)
+        isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.075)
     }
 
     var specularTop: Color {
-        isDark ? Color.white.opacity(0.18) : Color.white.opacity(0.95)
+        isDark ? Color.white.opacity(0.19) : Color.white.opacity(0.95)
     }
 
     var ink: Color {
         switch mode {
         case .obsidian: return Color(red: 243/255, green: 246/255, blue: 252/255)
+        case .midnight: return Color(red: 240/255, green: 246/255, blue: 255/255)
         case .emerald:  return Color(red: 237/255, green: 247/255, blue: 242/255)
         case .ivory:    return Color(red: 23/255, green: 20/255, blue: 17/255)
         case .alpine:   return Color(red: 11/255, green: 19/255, blue: 36/255)
@@ -107,6 +116,7 @@ struct RadarThemeTokens: Equatable {
     var inkSecondary: Color {
         switch mode {
         case .obsidian: return Color(red: 176/255, green: 188/255, blue: 212/255)
+        case .midnight: return Color(red: 168/255, green: 192/255, blue: 224/255)
         case .emerald:  return Color(red: 166/255, green: 197/255, blue: 184/255)
         case .ivory:    return Color(red: 79/255, green: 70/255, blue: 61/255)
         case .alpine:   return Color(red: 66/255, green: 82/255, blue: 110/255)
@@ -116,6 +126,7 @@ struct RadarThemeTokens: Equatable {
     var inkMuted: Color {
         switch mode {
         case .obsidian: return Color(red: 118/255, green: 133/255, blue: 163/255)
+        case .midnight: return Color(red: 108/255, green: 135/255, blue: 171/255)
         case .emerald:  return Color(red: 108/255, green: 143/255, blue: 129/255)
         case .ivory:    return Color(red: 132/255, green: 119/255, blue: 106/255)
         case .alpine:   return Color(red: 118/255, green: 134/255, blue: 160/255)
@@ -125,6 +136,7 @@ struct RadarThemeTokens: Equatable {
     var accent: Color {
         switch mode {
         case .obsidian: return Color(red: 232/255, green: 184/255, blue: 75/255)
+        case .midnight: return Color(red: 56/255, green: 189/255, blue: 248/255)
         case .emerald:  return Color(red: 46/255, green: 229/255, blue: 157/255)
         case .ivory:    return Color(red: 184/255, green: 50/255, blue: 39/255)
         case .alpine:   return Color(red: 29/255, green: 78/255, blue: 216/255)
@@ -317,6 +329,35 @@ struct StaggeredAppear: ViewModifier {
     }
 }
 
+/// 自动隐藏悬浮毛玻璃 Dock 控制器（进入详情页自动滑出，返回平滑滑入）
+@MainActor
+final class DockVisibilityState: ObservableObject {
+    @Published var detailDepth: Int = 0
+    var isHidden: Bool { detailDepth > 0 }
+
+    func pushDetail() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+            detailDepth += 1
+        }
+    }
+
+    func popDetail() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+            detailDepth = max(0, detailDepth - 1)
+        }
+    }
+}
+
+struct HidesFloatingDockModifier: ViewModifier {
+    @EnvironmentObject private var dockState: DockVisibilityState
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { dockState.pushDetail() }
+            .onDisappear { dockState.popDetail() }
+    }
+}
+
 extension View {
     func radarCard(padding: CGFloat = 15, highlight: Bool = false) -> some View {
         modifier(RadarCardModifier(padding: padding, highlight: highlight))
@@ -324,6 +365,10 @@ extension View {
 
     func staggeredAppear(_ delay: Double = 0.0) -> some View {
         modifier(StaggeredAppear(delay: delay))
+    }
+
+    func hidesFloatingDock() -> some View {
+        modifier(HidesFloatingDockModifier())
     }
 }
 

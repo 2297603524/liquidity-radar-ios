@@ -369,6 +369,15 @@ struct CompositeIndexPack: Codable {
     var totalFactors: Int
     var series: [TimePoint]
     var factors: [LiquidityFactorItem]
+    var pillars: [LiquidityPillarItem]?
+}
+
+struct LiquidityPillarItem: Identifiable, Codable {
+    var id: String { pillar }
+    var pillar: String
+    var weight: Double
+    var contribution: Double
+    var avgEase: Double
 }
 
 struct LiquidityFactorItem: Identifiable, Codable {
@@ -435,6 +444,8 @@ struct CNMacroPack: Codable {
     var bondCn10: SeriesPack
     var bondCn30: SeriesPack
     var bondSpread: SeriesPack
+    var usCnSpread: SeriesPack?
+    var hs300Erp: SeriesPack?
 }
 
 struct MarketsPack: Codable {
@@ -518,6 +529,7 @@ struct ChipsPack: Codable {
     var median: Double
     var trend: [TimePoint]
     var top: [ChipStockRow]
+    var weak: [ChipStockRow]?
 }
 
 struct ChipStockRow: Identifiable, Codable {
@@ -526,6 +538,7 @@ struct ChipStockRow: Identifiable, Codable {
     var name: String
     var chg: Double
     var holders: Int
+    var price: Double?
 }
 
 struct CorrelationPack: Codable {
