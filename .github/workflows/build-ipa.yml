@@ -57,23 +57,23 @@ jobs:
           test -d "$APP_PATH"
           file "$APP_PATH/LiquidityRadar"
           ls -lh "$APP_PATH/baseline.json"
-          rm -rf Payload LiquidityRadar-v5.5.0.ipa
+          rm -rf Payload LiquidityRadar-v5.5.1.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry LiquidityRadar-v5.5.0.ipa Payload
-          ls -lh LiquidityRadar-v5.5.0.ipa
+          zip -qry LiquidityRadar-v5.5.1.ipa Payload
+          ls -lh LiquidityRadar-v5.5.1.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LiquidityRadar-IPA
-          path: LiquidityRadar-v5.5.0.ipa
+          path: LiquidityRadar-v5.5.1.ipa
           retention-days: 90
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v5.5.${{ github.run_number }}
-          name: "流动性雷达 v5.5 Apex 极致精修纯原生旗舰版 (v5.5.${{ github.run_number }})"
-          body: "v5.5 Apex 深度精修版：1) 全量图表单指长按0.14s无缝锁定十字准星+悬浮HUD读数，彻底解决滑动页面误触卡顿；2) 进入详情页自动隐藏悬浮毛玻璃Dock；3) 5套奢华金融主题（新增深海蓝鲸）；4) 新增沪深300股债性价比ERP与中美10Y利差全历史曲线、GLI/CLI四维支柱归因、5588股最集中Top12/最分散Top8筹码切换、8×8相关性热力矩阵一键点击对比、全球15大盘口点击直达详情与自选快捷管理；5) 13路国内极速通道闪电同步+顶部悬浮同步提示。未签名 ARM64 .ipa。"
-          files: LiquidityRadar-v5.5.0.ipa
+          name: "流动性雷达 v5.5.1 Apex 全通道直连精修版 (v5.5.${{ github.run_number }})"
+          body: "v5.5.1 Apex 深度巡检修复版：1) 13路国内直连全部切至零限流极速通道（修复两融报表名 RPTA_RZRQ_LSHJ、行业主力切新浪实时资金流、全球15盘口与A股成交切腾讯+新浪、COMEX铜统一$/吨）；2) GLI/CLI 因子与四维支柱贡献度 0.0 误差精准配平 + 点击因子直达K线详情；3) 悬浮毛玻璃Dock防卡死护栏与全部5套主题List卡片沉浸配色；4) 长按0.14s/20pt宽容锁十字准星与切周期自动复位。未签名 ARM64 .ipa。"
+          files: LiquidityRadar-v5.5.1.ipa

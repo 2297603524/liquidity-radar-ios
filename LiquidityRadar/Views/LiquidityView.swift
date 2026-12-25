@@ -115,39 +115,73 @@ struct LiquidityView: View {
         }
         .radarCard(highlight: true)
 
-        // 2. 透明因子权重拆解列表
-        SectionHeaderRow(title: "透明因子权重拆解（\(pack.factorCount)/\(pack.totalFactors) · 覆盖 \(Fmt.num(pack.coverage, digits: 0))%）", trailing: "满分 100")
+        // 2. 透明因子权重拆解列表（点击对应资产直达 K 线大屏）
+        SectionHeaderRow(title: "透明因子权重拆解（\(pack.factorCount)/\(pack.totalFactors) · 覆盖 \(Fmt.num(pack.coverage, digits: 0))%）", trailing: "点入看单因子K线")
 
         VStack(spacing: 9) {
             ForEach(pack.factors) { f in
-                let ease = f.ease ?? 50
-                let barCol = ease >= 60 ? theme.rawGreen : (ease <= 35 ? theme.rawRed : theme.accent)
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text(f.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text(f.pillar).font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkSecondary)
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.cardSecondary))
-                        Text(f.direction > 0 ? "正向" : "反向").font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(f.direction > 0 ? theme.rawGreen : theme.rawRed)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Capsule().fill((f.direction > 0 ? theme.rawGreen : theme.rawRed).opacity(0.14)))
-                        Spacer()
-                        Text("权重 \(Fmt.num(f.weight, digits: 0))%").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
-                    }
-
-                    HStack(spacing: 8) {
-                        Text("现值 \(f.value.map { Fmt.num($0, digits: 2) + f.unit } ?? "—")")
-                            .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                        ProgressBarSlim(ratio: ease / 100.0, color: barCol).frame(height: 6)
-                        Text("\(Fmt.num(ease, digits: 1))分 · +\(Fmt.num(f.contribution, digits: 1))")
-                            .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(barCol)
-                    }
-
-                    Text(f.why).font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineSpacing(2.5)
+                if let aid = assetIdForFactor(f.key), let dest = store.asset(for: aid) {
+                    NavigationLink { AssetDetailView(dest: dest) } label: {
+                        factorCardBody(f, linked: true)
+                    }.buttonStyle(ScalePressStyle())
+                } else {
+                    factorCardBody(f, linked: false)
                 }
-                .radarCard(padding: 13)
             }
         }
+    }
+
+    private func assetIdForFactor(_ key: String) -> String? {
+        switch key {
+        case "netliq":    return "netLiq"
+        case "realyield": return "realYield"
+        case "us_spread": return "usSpread"
+        case "tlt":       return "tlt"
+        case "vix":       return "vix"
+        case "hyg":       return "hyg"
+        case "uup":       return "dxy"
+        case "jpy":       return "jpy"
+        case "qqq":       return "nasdaq"
+        case "btc":       return "btc"
+        case "gold":      return "gold"
+        case "copper":    return "copper"
+        case "cn10":      return "bondCn10"
+        case "cnh":       return "usdcnh"
+        case "margin":    return "margin"
+        default:          return nil
+        }
+    }
+
+    private func factorCardBody(_ f: LiquidityFactorItem, linked: Bool) -> some View {
+        let ease = f.ease ?? 50
+        let barCol = ease >= 60 ? theme.rawGreen : (ease <= 35 ? theme.rawRed : theme.accent)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(f.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                Text(f.pillar).font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                    .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.cardSecondary))
+                Text(f.direction > 0 ? "正向" : "反向").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(f.direction > 0 ? theme.rawGreen : theme.rawRed)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill((f.direction > 0 ? theme.rawGreen : theme.rawRed).opacity(0.14)))
+                Spacer()
+                Text("权重 \(Fmt.num(f.weight, digits: 0))%").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                if linked {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("现值 \(f.value.map { Fmt.num($0, digits: 2) + f.unit } ?? "—")")
+                    .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                ProgressBarSlim(ratio: ease / 100.0, color: barCol).frame(height: 6)
+                Text("\(Fmt.num(ease, digits: 1))分 · +\(Fmt.num(f.contribution, digits: 1))")
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(barCol)
+            }
+
+            Text(f.why).font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineSpacing(2.5)
+        }
+        .radarCard(padding: 13)
     }
 
     @ViewBuilder

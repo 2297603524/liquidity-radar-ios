@@ -48,13 +48,14 @@ struct GlobalSearchSheet: View {
                             }.padding(.vertical, 4)
                         }
                     }
+                    .listRowBackground(theme.card)
                 }
 
                 if !matchedAssets.isEmpty {
                     Section(q.isEmpty ? "核心宏观与跨资产" : "宏观与跨资产 (\(matchedAssets.count))") {
                         ForEach(matchedAssets) { asset in
                             let s = store.series(for: asset.id)
-                            NavigationLink { AssetDetailView(dest: asset) } label: {
+                            NavigationLink { AssetDetailView(dest: asset, hidesDock: false) } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(asset.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
@@ -67,12 +68,13 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
+                    .listRowBackground(theme.card)
                 }
 
                 if !matchedEtfs.isEmpty {
                     Section("宽基 ETF (\(matchedEtfs.count))") {
                         ForEach(matchedEtfs) { fund in
-                            NavigationLink { EtfDetailView(fund: fund) } label: {
+                            NavigationLink { EtfDetailView(fund: fund, hidesDock: false) } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(fund.name).font(.system(size: 14.5, weight: .semibold))
@@ -84,12 +86,13 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
+                    .listRowBackground(theme.card)
                 }
 
                 if !matchedEva.isEmpty {
                     Section("指数估值 (\(matchedEva.count))") {
                         ForEach(matchedEva) { item in
-                            NavigationLink { ValuationDetailView(item: item) } label: {
+                            NavigationLink { ValuationDetailView(item: item, hidesDock: false) } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.name).font(.system(size: 14.5, weight: .semibold))
@@ -101,6 +104,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
+                    .listRowBackground(theme.card)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -157,6 +161,7 @@ struct WatchlistManagerSheet: View {
                         }
                     }
                 }
+                .listRowBackground(theme.card)
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())
@@ -195,6 +200,7 @@ struct AlertCenterSheet: View {
                             }.padding(.vertical, 3)
                         }
                     }
+                    .listRowBackground(theme.card)
                 }
 
                 Section {
@@ -208,6 +214,7 @@ struct AlertCenterSheet: View {
                             .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(store.notificationsAuthorized ? theme.rawGreen : theme.accent)
                     }
                 }
+                .listRowBackground(theme.card)
 
                 Section("全部预警规则 (\(store.alerts.count))") {
                     ForEach(store.alerts) { alert in
@@ -232,6 +239,7 @@ struct AlertCenterSheet: View {
                         }
                     }
                 }
+                .listRowBackground(theme.card)
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())
@@ -275,6 +283,7 @@ struct CreateAlertSheet: View {
                             .font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
                     }
                 }
+                .listRowBackground(theme.card)
                 Section("触发条件") {
                     Picker("方向", selection: $condition) {
                         ForEach(AlertCondition.allCases) { c in Text(c.label).tag(c) }
@@ -285,6 +294,7 @@ struct CreateAlertSheet: View {
                     }
                     TextField("备注说明", text: $note)
                 }
+                .listRowBackground(theme.card)
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())
@@ -495,6 +505,7 @@ struct ProSettingsSheet: View {
                         }
                     }
                 }
+                .listRowBackground(theme.card)
 
                 Section("行情涨跌色彩习惯") {
                     Toggle(isOn: $intlColors) {
@@ -507,6 +518,7 @@ struct ProSettingsSheet: View {
                         }
                     }
                 }
+                .listRowBackground(theme.card)
 
                 Section("启动速度与数据同步策略") {
                     ForEach(SyncPolicy.allCases) { p in
@@ -525,6 +537,7 @@ struct ProSettingsSheet: View {
                         }
                     }
                 }
+                .listRowBackground(theme.card)
 
                 Section {
                     HStack {
@@ -562,6 +575,7 @@ struct ProSettingsSheet: View {
                 } header: {
                     Text("直连通道延迟 (\(store.channels.filter(\.ok).count)/\(max(store.channels.count, 13)))")
                 }
+                .listRowBackground(theme.card)
 
                 Section("维护") {
                     Button(role: .destructive) { store.resetCacheToBundled() } label: {
@@ -570,9 +584,10 @@ struct ProSettingsSheet: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("v5.5.0 Apex · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Text("v5.5.1 Apex · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                 }
+                .listRowBackground(theme.card)
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())

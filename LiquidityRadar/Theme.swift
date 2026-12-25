@@ -346,15 +346,22 @@ final class DockVisibilityState: ObservableObject {
             detailDepth = max(0, detailDepth - 1)
         }
     }
+
+    func reset() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+            detailDepth = 0
+        }
+    }
 }
 
 struct HidesFloatingDockModifier: ViewModifier {
     @EnvironmentObject private var dockState: DockVisibilityState
+    let enabled: Bool
 
     func body(content: Content) -> some View {
         content
-            .onAppear { dockState.pushDetail() }
-            .onDisappear { dockState.popDetail() }
+            .onAppear { if enabled { dockState.pushDetail() } }
+            .onDisappear { if enabled { dockState.popDetail() } }
     }
 }
 
@@ -367,8 +374,8 @@ extension View {
         modifier(StaggeredAppear(delay: delay))
     }
 
-    func hidesFloatingDock() -> some View {
-        modifier(HidesFloatingDockModifier())
+    func hidesFloatingDock(_ enabled: Bool = true) -> some View {
+        modifier(HidesFloatingDockModifier(enabled: enabled))
     }
 }
 

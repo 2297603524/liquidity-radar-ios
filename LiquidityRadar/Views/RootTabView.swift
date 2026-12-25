@@ -86,7 +86,7 @@ struct RootTabView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .sheet(item: $activeSheet) { sheet in
+        .sheet(item: $activeSheet, onDismiss: { dockState.reset() }) { sheet in
             Group {
                 switch sheet {
                 case .search:   GlobalSearchSheet()
@@ -111,6 +111,7 @@ struct RootTabView: View {
                 Button {
                     if selectedTab != t.idx {
                         UISelectionFeedbackGenerator().selectionChanged()
+                        dockState.reset()
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
                             selectedTab = t.idx
                         }

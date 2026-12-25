@@ -8,6 +8,7 @@ struct AssetDetailView: View {
     let dest: AssetDestination
     var defaultRange: TimeRange = .y1
     var isStep: Bool = false
+    var hidesDock: Bool = true
 
     @State private var showCreateAlert: Bool = false
     @State private var showCompare: Bool = false
@@ -99,7 +100,7 @@ struct AssetDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(dest.title)
         .navigationBarTitleDisplayMode(.large)
-        .hidesFloatingDock()
+        .hidesFloatingDock(hidesDock)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 12) {
@@ -148,6 +149,7 @@ struct StatTile: View {
 struct EtfDetailView: View {
     @Environment(\.radarTheme) private var theme
     let fund: EtfFund
+    var hidesDock: Bool = true
 
     private var change20d: Double? {
         guard fund.series.count >= 21, let last = fund.series.last?.value else { return nil }
@@ -177,7 +179,7 @@ struct EtfDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(fund.name)
         .navigationBarTitleDisplayMode(.large)
-        .hidesFloatingDock()
+        .hidesFloatingDock(hidesDock)
     }
 }
 
@@ -185,6 +187,7 @@ struct ValuationDetailView: View {
     @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
     let item: EvaItem
+    var hidesDock: Bool = true
     @State private var metricTab: Int = 0
 
     private var peSeries: [TimePoint] { store.data?.eva.peHist[item.code] ?? [] }
@@ -248,6 +251,6 @@ struct ValuationDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.large)
-        .hidesFloatingDock()
+        .hidesFloatingDock(hidesDock)
     }
 }

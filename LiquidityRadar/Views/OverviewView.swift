@@ -80,7 +80,7 @@ struct OverviewView: View {
                         let fg = dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.inkMuted)
                         NavigationLink { AssetDetailView(dest: asset) } label: {
                             HStack(spacing: 6) {
-                                Text(asset.title.replacingOccurrences(of: "COMEX ", with: "").replacingOccurrences(of: "指数", with: ""))
+                                Text(asset.title.replacingOccurrences(of: "COMEX ", with: "").replacingOccurrences(of: "沪深300 ", with: "").replacingOccurrences(of: "指数", with: ""))
                                     .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.ink)
                                 Text(Fmt.num(s.last?.value, digits: asset.digits == 0 ? 0 : (asset.unit == "%" ? 2 : 1)) + (asset.unit == "%" ? "%" : ""))
                                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.inkSecondary)

@@ -138,6 +138,11 @@ struct InteractiveSeriesChart: View {
                 initializedRange = true
             }
         }
+        .onChange(of: selectedRange) { _ in
+            scrubbed = nil
+            isScrubbing = false
+            lastHapticDate = ""
+        }
         .fullScreenCover(isPresented: $showFullScreen) {
             FullScreenChartSheet(
                 title: chartTitle.isEmpty ? "全屏专业看盘" : chartTitle,
@@ -328,7 +333,7 @@ struct InteractiveSeriesChart: View {
             GeometryReader { geo in
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .gesture(
-                        LongPressGesture(minimumDuration: 0.14)
+                        LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
                             .sequenced(before: DragGesture(minimumDistance: 0))
                             .onChanged { value in
                                 switch value {
@@ -477,7 +482,7 @@ struct DivergingBarChart: View {
                     GeometryReader { geo in
                         Rectangle().fill(.clear).contentShape(Rectangle())
                             .gesture(
-                                LongPressGesture(minimumDuration: 0.14)
+                                LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
                                     .sequenced(before: DragGesture(minimumDistance: 0))
                                     .onChanged { value in
                                         switch value {
@@ -510,6 +515,7 @@ struct DivergingBarChart: View {
             )
         }
         .onAppear { if !initialized { selectedRange = defaultRange; initialized = true } }
+        .onChange(of: selectedRange) { _ in scrubbed = nil; isScrubbing = false }
     }
 }
 
@@ -558,7 +564,7 @@ struct DualSeriesChart: View {
                     GeometryReader { geo in
                         Rectangle().fill(.clear).contentShape(Rectangle())
                             .gesture(
-                                LongPressGesture(minimumDuration: 0.14)
+                                LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
                                     .sequenced(before: DragGesture(minimumDistance: 0))
                                     .onChanged { value in
                                         switch value {
@@ -588,6 +594,7 @@ struct DualSeriesChart: View {
             FluidSegmentedBar(options: [(.y1, "1年"), (.y3, "3年"), (.y5, "5年"), (.all, "全部")], selection: $range)
         }
         .onAppear { if !initialized { range = defaultRange; initialized = true } }
+        .onChange(of: range) { _ in scrubbedDate = nil; isScrubbing = false }
     }
 
     private func legendItem(_ title: String, color: Color, val: Double?) -> some View {
@@ -682,7 +689,7 @@ struct ComparisonOverlayChart: View {
                     GeometryReader { geo in
                         Rectangle().fill(.clear).contentShape(Rectangle())
                             .gesture(
-                                LongPressGesture(minimumDuration: 0.14)
+                                LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
                                     .sequenced(before: DragGesture(minimumDistance: 0))
                                     .onChanged { value in
                                         switch value {

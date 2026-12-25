@@ -307,9 +307,17 @@ final class MarketStore: ObservableObject {
 
     // ---- 13 路极速国内直连 ----
 
+    private nonisolated static func numVal(_ raw: Any?) -> Double? {
+        if let d = raw as? Double { return d.isFinite ? d : nil }
+        if let i = raw as? Int { return Double(i) }
+        if let n = raw as? NSNumber { let d = n.doubleValue; return d.isFinite ? d : nil }
+        if let s = raw as? String, let d = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return d.isFinite ? d : nil }
+        return nil
+    }
+
     private nonisolated func fetchMargin() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
-        let urlStr = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_RZRQ_LSHJ&columns=DIM_DATE,RZYE,RZJME,RZYEZB&pageSize=60&sortColumns=DIM_DATE&sortTypes=-1"
+        let urlStr = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_RZRQ_LSHJ&columns=DIM_DATE,RZYE,RZJME,RZYEZB&pageSize=60&sortColumns=DIM_DATE&sortTypes=-1"
         do {
             guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
             let (bytes, _) = try await fastSession.data(from: url)
@@ -321,13 +329,13 @@ final class MarketStore: ObservableObject {
             for r in rows {
                 guard let ds = (r["DIM_DATE"] as? String)?.prefix(10) else { continue }
                 let d = String(ds)
-                if let v = r["RZYE"] as? Double { fin.append(TimePoint(dateStr: d, value: ((v / 1e8) * 100).rounded() / 100)) }
-                if let v = r["RZJME"] as? Double { net.append(TimePoint(dateStr: d, value: ((v / 1e8) * 100).rounded() / 100)) }
-                if let v = r["RZYEZB"] as? Double { rat.append(TimePoint(dateStr: d, value: (v * 100).rounded() / 100)) }
+                if let v = Self.numVal(r["RZYE"]) { fin.append(TimePoint(dateStr: d, value: ((v / 1e8) * 100).rounded() / 100)) }
+                if let v = Self.numVal(r["RZJME"]) { net.append(TimePoint(dateStr: d, value: ((v / 1e8) * 100).rounded() / 100)) }
+                if let v = Self.numVal(r["RZYEZB"]) { rat.append(TimePoint(dateStr: d, value: (v * 100).rounded() / 100)) }
             }
             let latest = fin.map(\.dateStr).max() ?? ""
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "01_margin", name: "A 股两融余额", ok: true, updated: latest, latencyMs: ms, note: "东财数据中心"), { [self] s in
+            return (ChannelStatus(id: "01_margin", name: "A 股两融余额", ok: true, updated: latest, latencyMs: ms, note: "东财数据中心直连"), { [self] s in
                 s.capital.margin.financing = self.merge(s.capital.margin.financing, fin, maxKeep: 1500)
                 s.capital.margin.net = self.merge(s.capital.margin.net, net, maxKeep: 1500)
                 s.capital.margin.ratio = self.merge(s.capital.margin.ratio, rat, maxKeep: 1500)
@@ -512,107 +520,148 @@ final class MarketStore: ObservableObject {
 
     private nonisolated func fetchGlobalQuotes() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
-        let secids = "100.HSI,100.KS11,100.GDAXI,100.FTSE,100.DJIA,100.SPX,100.NDX,100.N225,100.UDI,133.USDCNH,101.GC00Y,101.SI00Y,102.CL00Y,101.HG00Y,1.000300"
-        let urlStr = "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f2,f3,f12,f14&secids=\(secids)"
         do {
-            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
-            var req = URLRequest(url: url); req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
-            let (bytes, _) = try await fastSession.data(for: req)
-            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                  let diff = (root["data"] as? [String: Any])?["diff"] as? [[String: Any]], !diff.isEmpty else {
-                throw URLError(.cannotParseResponse)
+            guard let uTx = URL(string: "https://qt.gtimg.cn/q=sh000300,hkHSI,usDJI,usINX,usNDX"),
+                  let uSn = URL(string: "https://hq.sinajs.cn/list=hf_GC,hf_SI,hf_CL,hf_HG,fx_susdcnh,DINIW") else {
+                throw URLError(.badURL)
             }
+            var rTx = URLRequest(url: uTx); rTx.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
+            var rSn = URLRequest(url: uSn); rSn.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+            async let bTx = fastSession.data(for: rTx)
+            async let bSn = fastSession.data(for: rSn)
+            let (dTx, _) = try await bTx
+            let (dSn, _) = try await bSn
+
             var updates: [String: (Double, Double)] = [:]
-            for r in diff {
-                if let code = r["f12"] as? String, let px = r["f2"] as? Double, let pct = r["f3"] as? Double, px > 0 {
-                    updates[code] = (px, pct)
+
+            // Parse Tencent ASCII-safe numeric columns
+            let txStr = String(data: dTx, encoding: .isoLatin1) ?? ""
+            let txKeys: [(key: String, code: String)] = [
+                ("v_sh000300=", "000300"), ("v_hkHSI=", "HSI"),
+                ("v_usDJI=", "DJIA"), ("v_usINX=", "SPX"), ("v_usNDX=", "NDX")
+            ]
+            for line in txStr.split(separator: "\n") {
+                let s = String(line)
+                for item in txKeys where s.contains(item.key) {
+                    let cols = s.split(separator: "~", omittingEmptySubsequences: false)
+                    if cols.count > 32, let px = Double(cols[3]), let pct = Double(cols[32]), px > 0 {
+                        updates[item.code] = ((px * 100).rounded() / 100, (pct * 100).rounded() / 100)
+                    }
                 }
             }
+
+            // Parse Sina futures & FX ASCII-safe numeric columns
+            let snStr = String(data: dSn, encoding: .isoLatin1) ?? ""
+            for line in snStr.split(separator: "\n") {
+                let s = String(line)
+                guard let eqRange = s.range(of: "=\"") else { continue }
+                let lhs = String(s[..<eqRange.lowerBound])
+                let rhsRaw = String(s[eqRange.upperBound...])
+                let body = rhsRaw.split(separator: "\"", maxSplits: 1).first.map(String.init) ?? ""
+                let cols = body.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+                if lhs.hasSuffix("hf_GC") || lhs.hasSuffix("hf_SI") || lhs.hasSuffix("hf_CL") || lhs.hasSuffix("hf_HG") {
+                    if cols.count >= 8, let px = Double(cols[0]), let prev = Double(cols[7]), px > 0, prev > 0 {
+                        let pct = (((px / prev) - 1.0) * 10000).rounded() / 100
+                        if lhs.hasSuffix("hf_GC") { updates["GC00Y"] = ((px * 100).rounded() / 100, pct) }
+                        else if lhs.hasSuffix("hf_SI") { updates["SI00Y"] = ((px * 100).rounded() / 100, pct) }
+                        else if lhs.hasSuffix("hf_CL") { updates["CL00Y"] = ((px * 100).rounded() / 100, pct) }
+                        else if lhs.hasSuffix("hf_HG") {
+                            let scaled = px < 1500 ? ((px * 22.0462) * 10).rounded() / 10 : px
+                            updates["HG00Y"] = (scaled, pct)
+                        }
+                    }
+                } else if lhs.hasSuffix("fx_susdcnh"), cols.count >= 4, let px = Double(cols[1]), let prev = Double(cols[3]), px > 0, prev > 0 {
+                    let pct = (((px / prev) - 1.0) * 10000).rounded() / 100
+                    updates["USDCNH"] = ((px * 10000).rounded() / 10000, pct)
+                } else if lhs.hasSuffix("DINIW"), cols.count >= 4, let px = Double(cols[1]), let prev = Double(cols[3]), px > 0, prev > 0 {
+                    let pct = (((px / prev) - 1.0) * 10000).rounded() / 100
+                    updates["UDI"] = ((px * 100).rounded() / 100, pct)
+                }
+            }
+
             guard !updates.isEmpty else { throw URLError(.cannotParseResponse) }
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
             let df = DateFormatter(); df.dateFormat = "HH:mm"
             let nowStr = df.string(from: Date())
-            return (ChannelStatus(id: "11_quotes", name: "全球 15 跨资产盘口", ok: true, updated: nowStr, latencyMs: ms, note: "东财实时行情"), { s in
+            return (ChannelStatus(id: "11_quotes", name: "全球 15 跨资产盘口", ok: true, updated: nowStr, latencyMs: ms, note: "腾讯+新浪零限流直连"), { s in
                 for i in s.markets.quotes.indices {
                     let code = s.markets.quotes[i].code
                     if let (px, pct) = updates[code] {
                         s.markets.quotes[i].price = px
                         s.markets.quotes[i].pct = pct
+                    } else if code == "HG00Y", s.markets.quotes[i].price < 1500 {
+                        s.markets.quotes[i].price = ((s.markets.quotes[i].price * 22.0462) * 10).rounded() / 10
                     }
                 }
             })
         } catch {
-            return (ChannelStatus(id: "11_quotes", name: "全球 15 跨资产盘口", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "自动使用缓存/新浪回填"), nil)
+            return (ChannelStatus(id: "11_quotes", name: "全球 15 跨资产盘口", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "使用本地快照回填"), nil)
         }
     }
 
     private nonisolated func fetchAShareBreadth() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
-        let urlStr = "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f2,f3,f6,f12,f14,f104,f105,f106&secids=1.000001,0.399001,0.399006,1.000300"
+        let urlStr = "https://qt.gtimg.cn/q=sh000001,sz399001,sz399006,sh000688"
         do {
             guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
-            var req = URLRequest(url: url); req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+            var req = URLRequest(url: url); req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
             let (bytes, _) = try await fastSession.data(for: req)
-            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                  let diff = (root["data"] as? [String: Any])?["diff"] as? [[String: Any]], !diff.isEmpty else {
-                throw URLError(.cannotParseResponse)
-            }
-            var turnover = 0.0, up = 0, down = 0, flat = 0
+            let txt = String(data: bytes, encoding: .isoLatin1) ?? ""
+            let meta: [(key: String, code: String, name: String)] = [
+                ("v_sh000001=", "000001", "上证指数"),
+                ("v_sz399001=", "399001", "深证成指"),
+                ("v_sz399006=", "399006", "创业板指"),
+                ("v_sh000688=", "000688", "科创50")
+            ]
+            var turnover = 0.0
             var idxRows: [BreadthIndexRow] = []
-            for r in diff {
-                let code = (r["f12"] as? String) ?? ""
-                let name = (r["f14"] as? String) ?? code
-                let px = r["f2"] as? Double
-                let pct = r["f3"] as? Double
-                idxRows.append(BreadthIndexRow(code: code, name: name, price: px, pct: pct))
-                if code == "000001" || code == "399001" {
-                    if let amt = r["f6"] as? Double { turnover += amt / 1e8 }
-                    up += (r["f104"] as? Int) ?? 0
-                    down += (r["f105"] as? Int) ?? 0
-                    flat += (r["f106"] as? Int) ?? 0
+            for line in txt.split(separator: "\n") {
+                let s = String(line)
+                for m in meta where s.contains(m.key) {
+                    let cols = s.split(separator: "~", omittingEmptySubsequences: false)
+                    if cols.count > 37, let px = Double(cols[3]), let pct = Double(cols[32]) {
+                        idxRows.append(BreadthIndexRow(code: m.code, name: m.name, price: px, pct: pct))
+                        if (m.code == "000001" || m.code == "399001"), let amtWan = Double(cols[37]) {
+                            turnover += amtWan / 10000.0
+                        }
+                    }
                 }
             }
-            guard turnover > 100 || (up + down) > 100 else { throw URLError(.cannotParseResponse) }
-            let ratio = (up + down) > 0 ? (Double(up) / Double(up + down) * 1000).rounded() / 10 : 50.0
+            guard turnover > 100 || !idxRows.isEmpty else { throw URLError(.cannotParseResponse) }
             let df = DateFormatter(); df.dateFormat = "HH:mm"
             let nowStr = df.string(from: Date())
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "12_breadth", name: "A 股成交与涨跌宽度", ok: true, updated: nowStr, latencyMs: ms, note: "沪深实时宽度"), { s in
-                if turnover > 100 { s.capital.breadth.turnoverYi = turnover.rounded() }
-                if up + down > 100 {
-                    s.capital.breadth.up = up
-                    s.capital.breadth.down = down
-                    s.capital.breadth.flat = flat
-                    s.capital.breadth.upRatio = ratio
-                }
+            return (ChannelStatus(id: "12_breadth", name: "A 股成交与指数盘口", ok: true, updated: nowStr, latencyMs: ms, note: "腾讯财经实时成交"), { s in
+                if turnover > 100 { s.capital.breadth.turnoverYi = (turnover * 10).rounded() / 10 }
                 if !idxRows.isEmpty { s.capital.breadth.indices = idxRows }
                 s.capital.breadth.updated = nowStr
             })
         } catch {
-            return (ChannelStatus(id: "12_breadth", name: "A 股成交与涨跌宽度", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "盘后使用快照"), nil)
+            return (ChannelStatus(id: "12_breadth", name: "A 股成交与指数盘口", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "盘后使用快照"), nil)
         }
     }
 
     private nonisolated func fetchSectorFlow() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
-        let base = "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=10&fid=f62&fs=m:90+t:2&fields=f12,f14,f3,f62,f184&po="
+        let uInStr = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk?page=1&num=10&sort=netamount&asc=0&fenlei=0"
+        let uOutStr = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk?page=1&num=10&sort=netamount&asc=1&fenlei=0"
         do {
-            guard let uIn = URL(string: base + "1"), let uOut = URL(string: base + "0") else { throw URLError(.badURL) }
-            var rIn = URLRequest(url: uIn); rIn.setValue("https://data.eastmoney.com/", forHTTPHeaderField: "Referer")
-            var rOut = URLRequest(url: uOut); rOut.setValue("https://data.eastmoney.com/", forHTTPHeaderField: "Referer")
+            guard let uIn = URL(string: uInStr), let uOut = URL(string: uOutStr) else { throw URLError(.badURL) }
+            var rIn = URLRequest(url: uIn); rIn.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+            var rOut = URLRequest(url: uOut); rOut.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
             async let bIn = fastSession.data(for: rIn)
             async let bOut = fastSession.data(for: rOut)
             let (dIn, _) = try await bIn
             let (dOut, _) = try await bOut
 
             func parseRows(_ data: Data) -> [SectorFlowRow] {
-                guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let diff = (root["data"] as? [String: Any])?["diff"] as? [[String: Any]] else { return [] }
-                return diff.compactMap { r in
-                    guard let code = r["f12"] as? String, let name = r["f14"] as? String,
-                          let net = r["f62"] as? Double else { return nil }
-                    let pct = (r["f3"] as? Double) ?? 0
-                    let netPct = (r["f184"] as? Double) ?? 0
+                guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+                return arr.compactMap { r in
+                    guard let name = r["name"] as? String,
+                          let net = Self.numVal(r["netamount"]) else { return nil }
+                    let code = (r["category"] as? String) ?? name
+                    let pct = ((Self.numVal(r["avg_changeratio"]) ?? 0) * 10000).rounded() / 100
+                    let netPct = ((Self.numVal(r["ratioamount"]) ?? 0) * 10000).rounded() / 100
                     return SectorFlowRow(code: code, name: name, pct: pct, netYi: ((net / 1e8) * 100).rounded() / 100, netPct: netPct)
                 }
             }
@@ -621,7 +670,7 @@ final class MarketStore: ObservableObject {
             let df = DateFormatter(); df.dateFormat = "HH:mm"
             let nowStr = df.string(from: Date())
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "13_sector", name: "行业主力资金流向", ok: true, updated: nowStr, latencyMs: ms, note: "东财行业板块"), { s in
+            return (ChannelStatus(id: "13_sector", name: "行业主力资金流向", ok: true, updated: nowStr, latencyMs: ms, note: "新浪实时资金流"), { s in
                 if !inflows.isEmpty { s.capital.sectorFlow.inflow = inflows }
                 if !outflows.isEmpty { s.capital.sectorFlow.outflow = outflows }
                 s.capital.sectorFlow.updated = nowStr
