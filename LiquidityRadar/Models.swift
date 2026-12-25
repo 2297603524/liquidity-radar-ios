@@ -56,10 +56,7 @@ enum DateParse {
 
     static func parse(_ s: String) -> Date {
         lock.lock()
-        if let hit = cache[s] {
-            lock.unlock()
-            return hit
-        }
+        if let hit = cache[s] { lock.unlock(); return hit }
         lock.unlock()
         let d: Date
         if s.count >= 10, let parsed = ymd.date(from: String(s.prefix(10))) {
@@ -70,7 +67,7 @@ enum DateParse {
             d = Date()
         }
         lock.lock()
-        if cache.count > 16000 { cache.removeAll(keepingCapacity: true) }
+        if cache.count > 20000 { cache.removeAll(keepingCapacity: true) }
         cache[s] = d
         lock.unlock()
         return d
@@ -86,7 +83,6 @@ enum TimeRange: String, CaseIterable, Identifiable {
     case all = "全部"
 
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .m1:  return "1月"
@@ -110,19 +106,40 @@ enum TimeRange: String, CaseIterable, Identifiable {
     }
 }
 
+enum SyncPolicy: String, CaseIterable, Identifiable {
+    case smart15m
+    case smart1h
+    case manual
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .smart15m: return "智能 15 分钟静默同步"
+        case .smart1h:  return "每小时静默同步"
+        case .manual:   return "仅手动下拉刷新"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .smart15m: return "打开秒开不转圈，超过 15 分钟后后台自动更新"
+        case .smart1h:  return "更省流量，超过 1 小时才后台静默更新"
+        case .manual:   return "启动零网络请求，完全由你下拉手动触发"
+        }
+    }
+    var intervalSeconds: Double? {
+        switch self {
+        case .smart15m: return 900
+        case .smart1h:  return 3600
+        case .manual:   return nil
+        }
+    }
+}
+
 extension Array where Element == TimePoint {
     var latest: TimePoint? { last }
     var previous: TimePoint? { count >= 2 ? self[count - 2] : nil }
-
-    var dayDelta: Double? {
-        guard let a = latest?.value, let b = previous?.value else { return nil }
-        return a - b
-    }
-
-    var dayPct: Double? {
-        guard let a = latest?.value, let b = previous?.value, abs(b) > 1e-9 else { return nil }
-        return (a / b - 1.0) * 100.0
-    }
+    var dayDelta: Double? { guard let a = latest?.value, let b = previous?.value else { return nil }; return a - b }
+    var dayPct: Double? { guard let a = latest?.value, let b = previous?.value, abs(b) > 1e-9 else { return nil }; return (a / b - 1.0) * 100.0 }
 
     func sliced(_ range: TimeRange) -> [TimePoint] {
         guard let d = range.days, let lastDate = last?.date else { return self }
@@ -138,13 +155,9 @@ extension Array where Element == TimePoint {
         out.reserveCapacity(maxPoints)
         for i in 0..<maxPoints {
             let idx = Swift.min(count - 1, Int((Double(i) * strideVal).rounded()))
-            if out.last?.dateStr != self[idx].dateStr {
-                out.append(self[idx])
-            }
+            if out.last?.dateStr != self[idx].dateStr { out.append(self[idx]) }
         }
-        if let lastPt = last, out.last?.dateStr != lastPt.dateStr {
-            out.append(lastPt)
-        }
+        if let lastPt = last, out.last?.dateStr != lastPt.dateStr { out.append(lastPt) }
         return out
     }
 
@@ -152,65 +165,46 @@ extension Array where Element == TimePoint {
         guard !isEmpty else { return nil }
         let s = map(\.value).sorted()
         let pos = Double(s.count - 1) * q
-        let lo = Int(floor(pos))
-        let hi = Int(ceil(pos))
+        let lo = Int(floor(pos)), hi = Int(ceil(pos))
         return s[lo] + (s[hi] - s[lo]) * (pos - Double(lo))
     }
 
     func latestPercentile() -> Double? {
         guard count >= 2, let cur = last?.value else { return nil }
-        let le = filter { $0.value <= cur }.count
-        return Double(le) / Double(count) * 100.0
+        return Double(filter { $0.value <= cur }.count) / Double(count) * 100.0
     }
 
-    /// 专业技术指标：简单移动平均线（MA20 / MA60）
     func movingAverage(window: Int) -> [TimePoint] {
         guard window >= 2, count >= window else { return [] }
         var out: [TimePoint] = []
-        out.reserveCapacity(count - window + 1)
-        var sum: Double = 0
+        var sum = 0.0
         for i in 0..<count {
             sum += self[i].value
             if i >= window { sum -= self[i - window].value }
-            if i >= window - 1 {
-                out.append(TimePoint(dateStr: self[i].dateStr, value: sum / Double(window)))
-            }
+            if i >= window - 1 { out.append(TimePoint(dateStr: self[i].dateStr, value: sum / Double(window))) }
         }
         return out
     }
 
-    /// 专业技术指标：布林带（20 日中轨 ± 2σ）
     func bollingerBands(window: Int = 20, k: Double = 2.0) -> [BollingerPoint] {
         guard window >= 3, count >= window else { return [] }
         var out: [BollingerPoint] = []
-        out.reserveCapacity(count - window + 1)
         for i in (window - 1)..<count {
             var sum = 0.0
             for j in (i - window + 1)...i { sum += self[j].value }
             let mean = sum / Double(window)
             var sq = 0.0
-            for j in (i - window + 1)...i {
-                let diff = self[j].value - mean
-                sq += diff * diff
-            }
+            for j in (i - window + 1)...i { let d = self[j].value - mean; sq += d * d }
             let sd = sqrt(sq / Double(window))
             let pt = self[i]
-            out.append(BollingerPoint(
-                dateStr: pt.dateStr,
-                date: pt.date,
-                upper: mean + k * sd,
-                mid: mean,
-                lower: mean - k * sd
-            ))
+            out.append(BollingerPoint(dateStr: pt.dateStr, date: pt.date, upper: mean + k * sd, mid: mean, lower: mean - k * sd))
         }
         return out
     }
 
-    /// 区间最大回撤（%），仅对正值价格序列有意义
     func maxDrawdown() -> Double? {
         guard count >= 2, allSatisfy({ $0.value > 0 }) else { return nil }
-        var peak = self[0].value
-        var maxDd = 0.0
+        var peak = self[0].value, maxDd = 0.0
         for pt in self {
             if pt.value > peak { peak = pt.value }
             let dd = (pt.value / peak - 1.0) * 100.0
@@ -219,100 +213,58 @@ extension Array where Element == TimePoint {
         return maxDd
     }
 
-    /// 区间年化波动率（%），按样本间隔自动折算年化因子
     func annualizedVolatility() -> Double? {
         guard count >= 6, allSatisfy({ $0.value > 0 }) else { return nil }
         var rets: [Double] = []
-        rets.reserveCapacity(count - 1)
         for i in 1..<count {
-            let prev = self[i - 1].value
-            let cur = self[i].value
-            if prev > 0 && cur > 0 {
-                rets.append(log(cur / prev))
-            }
+            let p = self[i - 1].value, c = self[i].value
+            if p > 0 && c > 0 { rets.append(log(c / p)) }
         }
         guard rets.count >= 5 else { return nil }
         let mean = rets.reduce(0, +) / Double(rets.count)
         let variance = rets.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(rets.count - 1)
         let spanDays = Swift.max(1.0, (last!.date.timeIntervalSince(first!.date)) / 86400.0)
-        let periodsPerYear = Swift.min(365.0, Swift.max(12.0, Double(rets.count) / (spanDays / 365.0)))
-        return sqrt(variance) * sqrt(periodsPerYear) * 100.0
+        let ppy = Swift.min(365.0, Swift.max(12.0, Double(rets.count) / (spanDays / 365.0)))
+        return sqrt(variance) * sqrt(ppy) * 100.0
     }
 
-    /// 彭博级跨资产归一化叠加（Base 100）+ 实时皮尔逊相关系数 r
-    static func normalizedCompare(
-        _ lhs: [TimePoint],
-        _ rhs: [TimePoint],
-        range: TimeRange
-    ) -> (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) {
-        let aSliced = lhs.sliced(range)
-        let bSliced = rhs.sliced(range)
+    static func normalizedCompare(_ lhs: [TimePoint], _ rhs: [TimePoint], range: TimeRange) -> (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) {
+        let aSliced = lhs.sliced(range), bSliced = rhs.sliced(range)
         guard aSliced.count >= 3, bSliced.count >= 3 else { return ([], [], nil) }
-
-        // 按最近日期对齐（兼容日频/周频/月频序列）
         var bMap: [String: Double] = [:]
-        bMap.reserveCapacity(bSliced.count)
         for p in bSliced { bMap[p.dateStr] = p.value }
-
         var pairs: [(String, Double, Double)] = []
         for pa in aSliced {
-            if let bv = bMap[pa.dateStr] {
-                pairs.append((pa.dateStr, pa.value, bv))
-            }
+            if let bv = bMap[pa.dateStr] { pairs.append((pa.dateStr, pa.value, bv)) }
         }
-
-        // 若精确日期重合太少（如月频 vs 日频），按最近邻日期对齐
         if pairs.count < 8 {
             pairs.removeAll()
             let sortedB = bSliced.sorted { $0.date < $1.date }
             for pa in aSliced {
-                if let near = nearestByDate(pa.date, in: sortedB),
-                   abs(near.date.timeIntervalSince(pa.date)) <= 35 * 86400 {
+                if let near = nearestByDate(pa.date, in: sortedB), abs(near.date.timeIntervalSince(pa.date)) <= 35 * 86400 {
                     pairs.append((pa.dateStr, pa.value, near.value))
                 }
             }
         }
         guard pairs.count >= 3 else { return ([], [], nil) }
-
-        // 皮尔逊相关系数 r（原始序列水平相关性）
         let n = Double(pairs.count)
-        let xs = pairs.map { $0.1 }
-        let ys = pairs.map { $0.2 }
-        let mx = xs.reduce(0, +) / n
-        let my = ys.reduce(0, +) / n
+        let xs = pairs.map { $0.1 }, ys = pairs.map { $0.2 }
+        let mx = xs.reduce(0, +) / n, my = ys.reduce(0, +) / n
         var num = 0.0, dx2 = 0.0, dy2 = 0.0
         for i in 0..<pairs.count {
-            let dx = xs[i] - mx
-            let dy = ys[i] - my
-            num += dx * dy
-            dx2 += dx * dx
-            dy2 += dy * dy
+            let dx = xs[i] - mx, dy = ys[i] - my
+            num += dx * dy; dx2 += dx * dx; dy2 += dy * dy
         }
         let corr: Double? = (dx2 > 1e-12 && dy2 > 1e-12) ? (num / sqrt(dx2 * dy2)) : nil
-
-        // Base 100 归一化（对可能经过 0 的利率序列使用 0-100 区间标准化，避免除以 0）
-        let aCanRebase = abs(xs[0]) > 1e-6 && xs.allSatisfy { $0 > 0 }
-        let bCanRebase = abs(ys[0]) > 1e-6 && ys.allSatisfy { $0 > 0 }
-
-        let normA: [TimePoint]
-        if aCanRebase {
-            let base = xs[0]
-            normA = pairs.map { TimePoint(dateStr: $0.0, value: ($0.1 / base) * 100.0) }
-        } else {
-            let lo = xs.min() ?? 0, hi = xs.max() ?? 1, span = Swift.max(hi - lo, 1e-6)
-            normA = pairs.map { TimePoint(dateStr: $0.0, value: 80.0 + (($0.1 - lo) / span) * 40.0) }
+        func norm(_ arr: [Double]) -> [TimePoint] {
+            if abs(arr[0]) > 1e-6 && arr.allSatisfy({ $0 > 0 }) {
+                let b = arr[0]
+                return pairs.enumerated().map { TimePoint(dateStr: $1.0, value: (arr[$0] / b) * 100.0) }
+            }
+            let lo = arr.min() ?? 0, hi = arr.max() ?? 1, span = Swift.max(hi - lo, 1e-6)
+            return pairs.enumerated().map { TimePoint(dateStr: $1.0, value: 80.0 + ((arr[$0] - lo) / span) * 40.0) }
         }
-
-        let normB: [TimePoint]
-        if bCanRebase {
-            let base = ys[0]
-            normB = pairs.map { TimePoint(dateStr: $0.0, value: ($0.2 / base) * 100.0) }
-        } else {
-            let lo = ys.min() ?? 0, hi = ys.max() ?? 1, span = Swift.max(hi - lo, 1e-6)
-            normB = pairs.map { TimePoint(dateStr: $0.0, value: 80.0 + (($0.2 - lo) / span) * 40.0) }
-        }
-
-        return (normA, normB, corr)
+        return (norm(xs), norm(ys), corr)
     }
 
     private static func nearestByDate(_ target: Date, in sorted: [TimePoint]) -> TimePoint? {
@@ -322,14 +274,10 @@ extension Array where Element == TimePoint {
             let mid = (lo + hi) / 2
             if sorted[mid].date < target { lo = mid + 1 } else { hi = mid }
         }
-        if lo > 0 && abs(sorted[lo - 1].date.timeIntervalSince(target)) < abs(sorted[lo].date.timeIntervalSince(target)) {
-            return sorted[lo - 1]
-        }
+        if lo > 0 && abs(sorted[lo - 1].date.timeIntervalSince(target)) < abs(sorted[lo].date.timeIntervalSince(target)) { return sorted[lo - 1] }
         return sorted[lo]
     }
 }
-
-// MARK: - 全球市场交易时段实时时钟（彭博/富途标配）
 
 struct MarketSessionStatus: Identifiable {
     let id: String
@@ -339,58 +287,32 @@ struct MarketSessionStatus: Identifiable {
 
     static func currentSessions(now: Date = Date()) -> [MarketSessionStatus] {
         var result: [MarketSessionStatus] = []
-
-        // A股（北京时间 09:30-11:30, 13:00-15:00 工作日）
         if let tz = TimeZone(identifier: "Asia/Shanghai") {
-            var cal = Calendar(identifier: .gregorian)
-            cal.timeZone = tz
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
             let c = cal.dateComponents([.weekday, .hour, .minute], from: now)
-            let wd = c.weekday ?? 1
+            let isWd = (2...6).contains(c.weekday ?? 1)
             let mins = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-            let isWorkday = (2...6).contains(wd)
-            let cnOpen = isWorkday && ((mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900))
-            let cnNoon = isWorkday && (mins > 690 && mins < 780)
-            result.append(MarketSessionStatus(
-                id: "cn", name: "A股", isOpen: cnOpen,
-                statusText: cnOpen ? "交易中" : (cnNoon ? "午间休市" : "已收盘")
-            ))
-
-            // 港股（09:30-12:00, 13:00-16:00）
-            let hkOpen = isWorkday && ((mins >= 570 && mins <= 720) || (mins >= 780 && mins <= 960))
-            let hkNoon = isWorkday && (mins > 720 && mins < 780)
-            result.append(MarketSessionStatus(
-                id: "hk", name: "港股", isOpen: hkOpen,
-                statusText: hkOpen ? "交易中" : (hkNoon ? "午间休市" : "已收盘")
-            ))
+            let cnOpen = isWd && ((mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900))
+            let hkOpen = isWd && ((mins >= 570 && mins <= 720) || (mins >= 780 && mins <= 960))
+            result.append(MarketSessionStatus(id: "cn", name: "A股", isOpen: cnOpen, statusText: cnOpen ? "盘中" : "休市"))
+            result.append(MarketSessionStatus(id: "hk", name: "港股", isOpen: hkOpen, statusText: hkOpen ? "盘中" : "休市"))
         }
-
-        // 美股（纽约时间 09:30-16:00 常规，04:00-09:30 盘前，16:00-20:00 盘后）
         if let tz = TimeZone(identifier: "America/New_York") {
-            var cal = Calendar(identifier: .gregorian)
-            cal.timeZone = tz
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
             let c = cal.dateComponents([.weekday, .hour, .minute], from: now)
-            let wd = c.weekday ?? 1
+            let isWd = (2...6).contains(c.weekday ?? 1)
             let mins = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-            let isWorkday = (2...6).contains(wd)
-            let usOpen = isWorkday && (mins >= 570 && mins <= 960)
-            let usPre = isWorkday && (mins >= 240 && mins < 570)
-            let usAfter = isWorkday && (mins > 960 && mins <= 1200)
-            result.append(MarketSessionStatus(
-                id: "us", name: "美股", isOpen: usOpen,
-                statusText: usOpen ? "盘中" : (usPre ? "盘前" : (usAfter ? "盘后" : "休市"))
-            ))
+            let usOpen = isWd && (mins >= 570 && mins <= 960)
+            let usPre = isWd && (mins >= 240 && mins < 570)
+            result.append(MarketSessionStatus(id: "us", name: "美股", isOpen: usOpen, statusText: usOpen ? "盘中" : (usPre ? "盘前" : "休市")))
         }
-
-        result.append(MarketSessionStatus(id: "crypto", name: "BTC", isOpen: true, statusText: "24H"))
+        result.append(MarketSessionStatus(id: "btc", name: "BTC", isOpen: true, statusText: "24H"))
         return result
     }
 }
 
-// MARK: - 智能阈值预警模型
-
 enum AlertCondition: String, CaseIterable, Codable, Identifiable {
-    case above
-    case below
+    case above, below
     var id: String { rawValue }
     var symbol: String { self == .above ? "≥" : "≤" }
     var label: String { self == .above ? "上穿 / 高于" : "下破 / 低于" }
@@ -412,33 +334,205 @@ struct PriceAlert: Identifiable, Hashable, Codable {
     }
 }
 
-// MARK: - 数据基线全量模型
+// MARK: - v5.0 全量数据模型（与 Web v5.0 v5_snapshot.json 1:1 完全一致）
 
-struct BaselinePayload: Codable {
+struct V5Snapshot: Codable {
+    var version: String
     var generatedAt: String
-    var gli: [TimePoint]
-    var cli: [TimePoint]
-    var margin: MarginPack
-    var goldReserve: GoldReservePack
-    var goldPrice: SeriesPack
-    var copperPrice: SeriesPack
+    var liquidityV2: LiquidityV2Pack
+    var fearGreed: FearGreedPack
+    var netLiquidity: NetLiquidityPack
+    var usMacro: USMacroPack
+    var cnMacro: CNMacroPack
+    var fed: FedPack
+    var markets: MarketsPack
+    var capital: CapitalPack
+    var correlation: CorrelationPack
+    var eva: EvaPack
+}
+
+struct LiquidityV2Pack: Codable {
+    var method: String
+    var gli: CompositeIndexPack
+    var cli: CompositeIndexPack
+}
+
+struct CompositeIndexPack: Codable {
+    var method: String
+    var score: Double
+    var prev: Double
+    var delta: Double
+    var date: String
+    var regime: String
+    var coverage: Double
+    var factorCount: Int
+    var totalFactors: Int
+    var series: [TimePoint]
+    var factors: [LiquidityFactorItem]
+}
+
+struct LiquidityFactorItem: Identifiable, Codable {
+    var id: String { key }
+    var key: String
+    var name: String
+    var pillar: String
+    var weight: Double
+    var direction: Int
+    var unit: String
+    var value: Double?
+    var ease: Double?
+    var contribution: Double
+    var why: String
+}
+
+struct FearGreedPack: Codable {
+    var score: Double
+    var label: String
+    var components: [FGComponent]
+}
+
+struct FGComponent: Identifiable, Codable {
+    var id: String { name }
+    var name: String
+    var weight: Double
+    var score: Double
+}
+
+struct NetLiquidityPack: Codable {
+    var updated: String
+    var latest: Double?
+    var latestFed: Double?
+    var latestTga: Double?
+    var latestRrp: Double?
+    var net: [TimePoint]
+    var fed: [TimePoint]
+    var tga: [TimePoint]
+    var rrp: [TimePoint]
+}
+
+struct USMacroPack: Codable {
+    var us10: SeriesPack
+    var us2: SeriesPack
+    var usSpread: SeriesPack
+    var breakeven: SeriesPack
+    var realYield: SeriesPack
+    var tipsCurve: [TipsTermNode]
+    var debt: SeriesPack
+    var interest: SeriesPack
+}
+
+struct TipsTermNode: Identifiable, Codable {
+    var id: String { term }
+    var term: String
+    var yield: Double
+}
+
+struct CNMacroPack: Codable {
+    var m1yoy: [TimePoint]
+    var m2yoy: [TimePoint]
+    var rrr: [TimePoint]
+    var bondCn2: SeriesPack
+    var bondCn10: SeriesPack
+    var bondCn30: SeriesPack
+    var bondSpread: SeriesPack
+}
+
+struct MarketsPack: Codable {
+    var quotes: [GlobalIdxRow]
+    var gold: SeriesPack
+    var silver: SeriesPack
+    var oil: SeriesPack
+    var copper: SeriesPack
     var copperLme: SeriesPack
     var copperShfe: SeriesPack
+    var goldSilverRatio: SeriesPack
+    var copperGoldRatio: SeriesPack
+    var dxy: SeriesPack
+    var usdcnh: SeriesPack
+    var jpy: SeriesPack
+    var hyg: SeriesPack
+    var tlt: SeriesPack
     var vix: SeriesPack
     var nasdaq: SeriesPack
     var btc: SeriesPack
     var hs300: SeriesPack
-    var realYield: SeriesPack
-    var bondCn10: SeriesPack
-    var bondSpread: SeriesPack
-    var m1yoy: [TimePoint]
-    var m2yoy: [TimePoint]
-    var rrr: [TimePoint]
-    var fed: FedPack
-    var globalIdx: [GlobalIdxRow]
+    var goldReserve: GoldReservePack
+}
+
+struct CapitalPack: Codable {
+    var breadth: BreadthPack
+    var sectorFlow: SectorFlowPack
+    var southbound: SouthboundPack
+    var margin: MarginPack
     var etf: EtfPack
     var fundInd: FundIndPack
-    var eva: EvaPack
+    var chips: ChipsPack
+}
+
+struct BreadthPack: Codable {
+    var turnoverYi: Double
+    var up: Int
+    var down: Int
+    var flat: Int
+    var upRatio: Double
+    var indices: [BreadthIndexRow]
+    var updated: String
+}
+
+struct BreadthIndexRow: Identifiable, Codable {
+    var id: String { code }
+    var code: String
+    var name: String
+    var price: Double?
+    var pct: Double?
+}
+
+struct SectorFlowPack: Codable {
+    var inflow: [SectorFlowRow]
+    var outflow: [SectorFlowRow]
+    var updated: String
+}
+
+struct SectorFlowRow: Identifiable, Codable {
+    var id: String { code + name }
+    var code: String
+    var name: String
+    var pct: Double
+    var netYi: Double
+    var netPct: Double
+}
+
+struct SouthboundPack: Codable {
+    var date: String
+    var netYi: Double
+    var sum20Yi: Double
+    var series: [TimePoint]
+}
+
+struct ChipsPack: Codable {
+    var updated: String
+    var total: Int
+    var valid: Int
+    var concentrated: Int
+    var ratio: Double
+    var median: Double
+    var trend: [TimePoint]
+    var top: [ChipStockRow]
+}
+
+struct ChipStockRow: Identifiable, Codable {
+    var id: String { code }
+    var code: String
+    var name: String
+    var chg: Double
+    var holders: Int
+}
+
+struct CorrelationPack: Codable {
+    var ids: [String]
+    var labels: [String]
+    var matrix: [[Double?]]
+    var lookback: Int
 }
 
 struct MarginPack: Codable {
@@ -489,6 +583,14 @@ struct GlobalIdxRow: Identifiable, Codable {
 struct EtfPack: Codable {
     var updated: String
     var funds: [EtfFund]
+    var sectorFlows: [EtfSectorFlowRow]
+}
+
+struct EtfSectorFlowRow: Identifiable, Codable {
+    var id: String { name }
+    var name: String
+    var net20Yi: Double
+    var lastYi: Double
 }
 
 struct EtfFund: Identifiable, Hashable, Codable {

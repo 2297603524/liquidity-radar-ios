@@ -5,44 +5,43 @@ struct CapitalView: View {
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
-    @State private var segment: Int = 0 // 0=两融, 1=ETF份额, 2=基金持仓
+    @State private var segment: Int = 0 // 0=主力与南向, 1=两融杠杆, 2=ETF份额, 3=基金与筹码
+    @State private var sectorDir: Int = 0 // 0=净流入, 1=净流出
     @State private var etfCatFilter: String = "全部"
     @State private var indSort: Int = 0
 
     var body: some View {
         NavigationStack {
             Group {
-                if let d = store.data {
+                if let cap = store.data?.capital {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            Picker("资金面维度", selection: $segment) {
-                                Text("两融余额").tag(0)
-                                Text("ETF 份额").tag(1)
-                                Text("基金持仓").tag(2)
-                            }
-                            .pickerStyle(.segmented)
+                            FluidSegmentedBar(
+                                options: [(0, "主力南向"), (1, "两融杠杆"), (2, "ETF 份额"), (3, "基金筹码")],
+                                selection: $segment
+                            )
 
                             if segment == 0 {
-                                marginSection(d.margin)
+                                flowAndSouthboundSection(cap)
                             } else if segment == 1 {
-                                etfSection(d.etf)
+                                marginSection(cap.margin)
+                            } else if segment == 2 {
+                                etfSection(cap.etf)
                             } else {
-                                fundIndustrySection(d.fundInd)
+                                fundAndChipsSection(cap.chips, cap.fundInd)
                             }
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
-                        .padding(.bottom, 24)
+                        .padding(.bottom, 98)
                     }
-                    .refreshable {
-                        await store.refreshAll()
-                    }
+                    .refreshable { await store.refreshAll(silent: false) }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(theme.bg.ignoresSafeArea())
-            .navigationTitle("资金面")
+            .background(AmbientCanvasBackground())
+            .navigationTitle("资金与筹码")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -52,92 +51,114 @@ struct CapitalView: View {
         }
     }
 
-    // MARK: - 两融余额 + 红绿零轴日净买入柱状图
+    // MARK: - 1. A 股行业主力流向 + 港股通南向 60 日柱图
+
+    @ViewBuilder
+    private func flowAndSouthboundSection(_ cap: CapitalPack) -> some View {
+        let sb = cap.southbound
+        let rows = sectorDir == 0 ? cap.sectorFlow.inflow : cap.sectorFlow.outflow
+        let maxAbs = max(rows.map { abs($0.netYi) }.max() ?? 1.0, 1.0)
+
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            StatTile(title: "港股通南向单日", value: Fmt.signed(sb.netYi, digits: 2), suffix: "亿元")
+            StatTile(title: "港股通近20日累计", value: Fmt.signed(sb.sum20Yi, digits: 1), suffix: "亿元")
+        }
+
+        // 行业主力资金双向排行
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("A 股行业主力资金排行").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("按板块主力净流入/净流出实时排序 (亿元)").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                }
+                Spacer()
+                FluidSegmentedBar(options: [(0, "净流入"), (1, "净流出")], selection: $sectorDir).frame(width: 132)
+            }
+
+            VStack(spacing: 9) {
+                ForEach(rows) { r in
+                    let isPos = r.netYi >= 0
+                    let col = isPos ? theme.upRed : theme.downGreen
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(r.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                            DeltaPill(text: Fmt.signed(r.pct, digits: 2, suffix: "%"), direction: r.pct > 0 ? 1 : (r.pct < 0 ? -1 : 0))
+                            Spacer()
+                            Text(Fmt.signed(r.netYi, digits: 2, suffix: " 亿"))
+                                .font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                        }
+                        ProgressBarSlim(ratio: abs(r.netYi) / maxAbs, color: col).frame(height: 5.5)
+                    }
+                }
+            }
+        }.radarCard()
+
+        // 港股通南向 60 日柱状图
+        if !sb.series.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("港股通南向每日净买入 (60日)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Spacer()
+                    Text(sb.date).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                }
+                DivergingBarChart(points: sb.series, unit: "亿元", digits: 2, defaultRange: .m3, height: 185)
+            }.radarCard()
+        }
+    }
+
+    // MARK: - 2. 两融杠杆
 
     @ViewBuilder
     private func marginSection(_ m: MarginPack) -> some View {
         let sum20 = m.net.suffix(20).map(\.value).reduce(0, +)
-        let latestFin = m.financing.last?.value
-        let latestNet = m.net.last?.value
-        let latestRatio = m.ratio.last?.value
-
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            StatTile(title: "融资余额", value: Fmt.num(latestFin, digits: 0), suffix: "亿元")
-            StatTile(title: "单日净买入", value: Fmt.signed(latestNet, digits: 2), suffix: "亿元")
+            StatTile(title: "融资余额", value: Fmt.num(m.financing.last?.value, digits: 0), suffix: "亿元")
+            StatTile(title: "单日净买入", value: Fmt.signed(m.net.last?.value, digits: 2), suffix: "亿元")
             StatTile(title: "近20日累计净买", value: Fmt.signed(sum20, digits: 1), suffix: "亿元")
-            StatTile(title: "占流通市值比", value: Fmt.num(latestRatio, digits: 2), suffix: "%")
+            StatTile(title: "占流通市值比", value: Fmt.num(m.ratio.last?.value, digits: 2), suffix: "%")
         }
 
-        // 1. 融资余额主曲线（含均线/布林/全屏/回撤统计）
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("沪深北融资余额走势")
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(theme.ink)
+                Text("沪深北融资余额走势").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
                 Spacer()
-                Text("更新 \(m.updated)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(theme.inkMuted)
+                Text("更新 \(m.updated)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
-            InteractiveSeriesChart(
-                points: m.financing,
-                accentColor: theme.rawRed,
-                unit: "亿元",
-                digits: 0,
-                defaultRange: .y1,
-                height: 225,
-                showIndicators: true,
-                showPeriodStats: true,
-                chartTitle: "沪深北融资余额"
-            )
-        }
-        .radarCard()
+            InteractiveSeriesChart(points: m.financing, accentColor: theme.rawRed, unit: "亿元", digits: 0, defaultRange: .y1, height: 225, showIndicators: true, showPeriodStats: true, chartTitle: "沪深北融资余额")
+        }.radarCard()
 
-        // 2. 富途风格单日净买入红绿柱状图
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("融资单日净买入柱状图")
-                        .font(.system(size: 15.5, weight: .bold))
-                        .foregroundStyle(theme.ink)
-                    Text("按日追踪杠杆资金流入/撤出动能 · 手指滑动逐日读数")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(theme.inkMuted)
-                }
-                Spacer()
-            }
-            DivergingBarChart(
-                points: m.net,
-                unit: "亿元",
-                digits: 2,
-                defaultRange: .m3,
-                height: 185
-            )
-        }
-        .radarCard()
+            Text("融资单日净买入柱状图（红正绿负）").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+            DivergingBarChart(points: m.net, unit: "亿元", digits: 2, defaultRange: .m3, height: 185)
+        }.radarCard()
 
-        // 3. 两融占比
         VStack(alignment: .leading, spacing: 10) {
-            Text("两融余额占流通市值比例")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(theme.ink)
-            InteractiveSeriesChart(
-                points: m.ratio,
-                accentColor: theme.accent,
-                unit: "%",
-                digits: 2,
-                defaultRange: .y1,
-                referenceLines: [ChartRefLine(value: 2.5, label: "2.5% 活跃线", color: theme.accent)],
-                height: 185
-            )
-        }
-        .radarCard()
+            Text("两融余额占流通市值比例").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+            InteractiveSeriesChart(points: m.ratio, accentColor: theme.accent, unit: "%", digits: 2, defaultRange: .y1, referenceLines: [ChartRefLine(value: 2.5, label: "2.5% 活跃线", color: theme.accent)], height: 185)
+        }.radarCard()
     }
 
-    // MARK: - 宽基 ETF 份额
+    // MARK: - 3. ETF 份额 & 板块 20 日净流入
 
     @ViewBuilder
     private func etfSection(_ pack: EtfPack) -> some View {
+        if !pack.sectorFlows.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                SectionHeaderRow(title: "6 大板块 ETF 近 20 日净流入", trailing: "长线配置风向")
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
+                    ForEach(pack.sectorFlows) { sf in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(sf.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
+                            Text(Fmt.signed(sf.net20Yi, digits: 1, suffix: " 亿"))
+                                .font(.system(size: 16.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(sf.net20Yi >= 0 ? theme.upRed : theme.downGreen)
+                            Text("最新日 \(Fmt.signed(sf.lastYi, digits: 1)) 亿").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        }.frame(maxWidth: .infinity, alignment: .leading).radarCard(padding: 12)
+                    }
+                }
+            }
+        }
+
         let cats = ["全部"] + Array(Set(pack.funds.map(\.cat))).sorted()
         let filtered = pack.funds.filter { etfCatFilter == "全部" || $0.cat == etfCatFilter }
 
@@ -145,14 +166,10 @@ struct CapitalView: View {
             HStack(spacing: 8) {
                 ForEach(cats, id: \.self) { cat in
                     let active = etfCatFilter == cat
-                    Button {
-                        etfCatFilter = cat
-                    } label: {
-                        Text(cat)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(active ? .white : theme.inkSecondary)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6.5)
+                    Button { etfCatFilter = cat } label: {
+                        Text(cat).font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                            .padding(.horizontal, 13).padding(.vertical, 6.5)
                             .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
                     }
                 }
@@ -162,58 +179,64 @@ struct CapitalView: View {
         VStack(spacing: 0) {
             ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, fund in
                 let latest = fund.series.last?.value
-                let chg20: Double? = (fund.series.count >= 21 && latest != nil)
-                    ? (latest! - fund.series[fund.series.count - 21].value)
-                    : nil
-
-                NavigationLink {
-                    EtfDetailView(fund: fund)
-                } label: {
+                let chg20: Double? = (fund.series.count >= 21 && latest != nil) ? (latest! - fund.series[fund.series.count - 21].value) : nil
+                NavigationLink { EtfDetailView(fund: fund) } label: {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(fund.name)
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(theme.ink)
-                                .lineLimit(1)
-                            Text("\(fund.code) · \(fund.cat)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(theme.inkMuted)
+                            Text(fund.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                            Text("\(fund.code) · \(fund.cat)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer(minLength: 6)
-
-                        SparklineChart(points: fund.series, color: (chg20 ?? 0) >= 0 ? theme.upRed : theme.downGreen)
-                            .frame(width: 58, height: 26)
-
+                        SparklineChart(points: fund.series, color: (chg20 ?? 0) >= 0 ? theme.upRed : theme.downGreen).frame(width: 56, height: 26)
                         VStack(alignment: .trailing, spacing: 3) {
-                            Text("\(Fmt.num(latest, digits: 2)) 亿份")
-                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.ink)
-                            if let c = chg20 {
-                                DeltaPill(
-                                    text: "20日 \(Fmt.signed(c, digits: 1))",
-                                    direction: c > 0 ? 1 : (c < 0 ? -1 : 0)
-                                )
-                            }
+                            Text("\(Fmt.num(latest, digits: 2)) 亿份").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                            if let c = chg20 { DeltaPill(text: "20日 \(Fmt.signed(c, digits: 1))", direction: c > 0 ? 1 : (c < 0 ? -1 : 0)) }
                         }
-                    }
-                    .padding(.vertical, 11)
-                    .padding(.horizontal, 14)
-                }
-                .buttonStyle(.plain)
-
-                if idx < filtered.count - 1 {
-                    Divider().overlay(theme.hairline).padding(.leading, 14)
-                }
+                    }.padding(.vertical, 11).padding(.horizontal, 14)
+                }.buttonStyle(.plain)
+                if idx < filtered.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }
             }
-        }
-        .radarCard(padding: 4)
+        }.radarCard(padding: 4)
     }
 
-    // MARK: - 公募基金行业重仓
+    // MARK: - 4. 全市场 5,588 股筹码集中度 + 27 公募重仓行业
 
     @ViewBuilder
-    private func fundIndustrySection(_ pack: FundIndPack) -> some View {
+    private func fundAndChipsSection(_ chips: ChipsPack, _ pack: FundIndPack) -> some View {
+        // 筹码集中度
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("全市场 5,588 股筹码集中度").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("股东户数下降 = 筹码向主力/机构集中 (\(chips.updated))").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                }
+                Spacer()
+                Text("\(Fmt.num(chips.ratio, digits: 1))% 集中")
+                    .font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                    .padding(.horizontal, 9).padding(.vertical, 4).background(Capsule().fill(theme.accent.opacity(0.16)))
+            }
+
+            if chips.trend.count >= 2 {
+                InteractiveSeriesChart(points: chips.trend, accentColor: theme.accent, unit: "%", digits: 1, defaultRange: .all, height: 150)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(chips.top.prefix(8)) { s in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                            Text("\(s.code) · \(s.holders)户").font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer()
+                        Text(Fmt.signed(s.chg, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawGreen)
+                    }
+                    .padding(9)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.cardSecondary.opacity(0.8)))
+                }
+            }
+        }.radarCard()
+
+        // 公募重仓 27 行业
         let sortedRows: [FundIndRow] = {
             switch indSort {
             case 1: return pack.rows.sorted { ($0.yoy ?? -999) > ($1.yoy ?? -999) }
@@ -225,12 +248,8 @@ struct CapitalView: View {
 
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("公募重仓行业分布 (\(pack.date))")
-                    .font(.system(size: 14.5, weight: .bold))
-                    .foregroundStyle(theme.ink)
-                Text("合计重仓市值 \(Fmt.num(pack.totalMv, digits: 0)) 亿元 · 共 \(pack.rows.count) 个行业")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(theme.inkMuted)
+                Text("公募重仓 27 行业 (\(pack.date))").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                Text("总市值 \(Fmt.num(pack.totalMv, digits: 0)) 亿元").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
             Spacer()
             Menu {
@@ -238,57 +257,27 @@ struct CapitalView: View {
                 Button("按同比增速") { indSort = 1 }
                 Button("按 PE 低分位") { indSort = 2 }
             } label: {
-                Label("排序", systemImage: "arrow.up.arrow.down")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(theme.accent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(theme.cardSecondary))
+                Label("排序", systemImage: "arrow.up.arrow.down").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.accent)
+                    .padding(.horizontal, 10).padding(.vertical, 6).background(Capsule().fill(theme.cardSecondary))
             }
-        }
-        .radarCard(padding: 13)
+        }.radarCard(padding: 13)
 
         VStack(spacing: 10) {
             ForEach(sortedRows) { row in
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 7) {
                     HStack {
-                        Text(row.name)
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(theme.ink)
-                        Text("龙头 \(row.top)")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(theme.inkMuted)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(theme.cardSecondary))
+                        Text(row.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("龙头 \(row.top)").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(theme.cardSecondary))
                         Spacer()
-                        Text("\(Fmt.num(row.ratio, digits: 2))%")
-                            .font(.system(size: 14.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(theme.accent)
+                        Text("\(Fmt.num(row.ratio, digits: 2))%").font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
                     }
-
-                    ProgressBarSlim(ratio: row.ratio / max(maxRatio, 1.0), color: theme.accent)
-                        .frame(height: 6)
-
+                    ProgressBarSlim(ratio: row.ratio / max(maxRatio, 1.0), color: theme.accent).frame(height: 5.5)
                     HStack {
-                        Text("\(Fmt.num(row.mv, digits: 0)) 亿 · \(row.cnt) 股")
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(theme.inkSecondary)
+                        Text("\(Fmt.num(row.mv, digits: 0)) 亿 · \(row.cnt) 股").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
                         Spacer()
-                        if let pe = row.pe, let pct = row.pePct {
-                            Text("PE \(Fmt.num(pe, digits: 1)) (\(Fmt.num(pct, digits: 0))%分位)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(theme.inkMuted)
-                        }
-                        if let yoy = row.yoy {
-                            DeltaPill(
-                                text: "同比 \(Fmt.signed(yoy, digits: 1, suffix: "%"))",
-                                direction: yoy > 0 ? 1 : (yoy < 0 ? -1 : 0)
-                            )
-                        }
+                        if let yoy = row.yoy { DeltaPill(text: "同比 \(Fmt.signed(yoy, digits: 1, suffix: "%"))", direction: yoy > 0 ? 1 : (yoy < 0 ? -1 : 0)) }
                     }
-                }
-                .radarCard(padding: 13)
+                }.radarCard(padding: 13)
             }
         }
     }

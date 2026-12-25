@@ -1,12 +1,10 @@
 import SwiftUI
 import UIKit
 
+// MARK: - 1. 悬浮毛玻璃 5-Tab 底部导航 Dock + 全局弹窗协调器
+
 enum ActiveProSheet: String, Identifiable {
-    case search
-    case alerts
-    case brief
-    case compare
-    case settings
+    case search, alerts, brief, compare, settings
     var id: String { rawValue }
 }
 
@@ -18,52 +16,55 @@ struct RootTabView: View {
 
     @State private var selectedTab: Int = 0
     @State private var activeSheet: ActiveProSheet? = nil
+    @Namespace private var dockNS
+
+    private let tabs: [(idx: Int, title: String, icon: String)] = [
+        (0, "总览", "waveform.path.ecg"),
+        (1, "流动性", "drop.fill"),
+        (2, "资金面", "chart.bar.xaxis"),
+        (3, "跨资产", "chart.xyaxis.line"),
+        (4, "宏观估值", "square.grid.2x2.fill")
+    ]
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            OverviewView(activeSheet: $activeSheet)
-                .tabItem {
-                    Label("总览", systemImage: "waveform.path.ecg")
-                }
-                .tag(0)
+        ZStack(alignment: .bottom) {
+            // 保留每个 Tab 独立的 NavigationStack 状态与滚动位置
+            ZStack {
+                OverviewView(activeSheet: $activeSheet, selectedTab: $selectedTab)
+                    .opacity(selectedTab == 0 ? 1 : 0)
+                    .allowsHitTesting(selectedTab == 0)
 
-            CapitalView(activeSheet: $activeSheet)
-                .tabItem {
-                    Label("资金面", systemImage: "arrow.left.arrow.right.circle.fill")
-                }
-                .tag(1)
+                LiquidityView(activeSheet: $activeSheet)
+                    .opacity(selectedTab == 1 ? 1 : 0)
+                    .allowsHitTesting(selectedTab == 1)
 
-            MarketsView(activeSheet: $activeSheet)
-                .tabItem {
-                    Label("行情", systemImage: "chart.xyaxis.line")
-                }
-                .tag(2)
+                CapitalView(activeSheet: $activeSheet)
+                    .opacity(selectedTab == 2 ? 1 : 0)
+                    .allowsHitTesting(selectedTab == 2)
 
-            MacroView(activeSheet: $activeSheet)
-                .tabItem {
-                    Label("宏观", systemImage: "globe.asia.australia.fill")
-                }
-                .tag(3)
+                MarketsView(activeSheet: $activeSheet)
+                    .opacity(selectedTab == 3 ? 1 : 0)
+                    .allowsHitTesting(selectedTab == 3)
 
-            ValuationView(activeSheet: $activeSheet)
-                .tabItem {
-                    Label("估值", systemImage: "square.grid.2x2.fill")
-                }
-                .tag(4)
+                MacroView(activeSheet: $activeSheet)
+                    .opacity(selectedTab == 4 ? 1 : 0)
+                    .allowsHitTesting(selectedTab == 4)
+            }
+            .animation(.easeOut(duration: 0.18), value: selectedTab)
+
+            // 奢华悬浮毛玻璃底部 Dock（弹簧滑动指示胶囊 + 触感反馈）
+            floatingGlassDock
+                .padding(.horizontal, 14)
+                .padding(.bottom, 6)
         }
         .sheet(item: $activeSheet) { sheet in
             Group {
                 switch sheet {
-                case .search:
-                    GlobalSearchSheet()
-                case .alerts:
-                    AlertCenterSheet()
-                case .brief:
-                    DailyBriefSheet()
-                case .compare:
-                    CompareLabSheet()
-                case .settings:
-                    ProSettingsSheet(themeRaw: $themeRaw, intlColors: $intlColors)
+                case .search:   GlobalSearchSheet()
+                case .alerts:   AlertCenterSheet()
+                case .brief:    DailyBriefSheet()
+                case .compare:  CompareLabSheet()
+                case .settings: ProSettingsSheet(themeRaw: $themeRaw, intlColors: $intlColors)
                 }
             }
             .environmentObject(store)
@@ -72,9 +73,63 @@ struct RootTabView: View {
             .presentationDragIndicator(.visible)
         }
     }
+
+    private var floatingGlassDock: some View {
+        HStack(spacing: 4) {
+            ForEach(tabs, id: \.idx) { t in
+                let active = selectedTab == t.idx
+                Button {
+                    if selectedTab != t.idx {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
+                            selectedTab = t.idx
+                        }
+                    }
+                } label: {
+                    VStack(spacing: 3.5) {
+                        Image(systemName: t.icon)
+                            .font(.system(size: 16.5, weight: active ? .bold : .medium))
+                            .scaleEffect(active ? 1.08 : 1.0)
+                        Text(t.title)
+                            .font(.system(size: 10, weight: active ? .bold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(active ? theme.accent : theme.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background {
+                        if active {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(theme.accent.opacity(theme.isDark ? 0.18 : 0.14))
+                                .matchedGeometryEffect(id: "dockPill", in: dockNS)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(theme.card.opacity(theme.isDark ? 0.72 : 0.78))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(colors: [theme.specularTop, theme.hairline], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 1
+                        )
+                )
+                .shadow(color: Color.black.opacity(theme.isDark ? 0.48 : 0.14), radius: 22, x: 0, y: 10)
+        )
+    }
 }
 
-// MARK: - 顶级金融 App 通用右上角工具条（全库秒搜 + 智能预警铃铛红点 + 设置/数据源）
+// MARK: - 通用右上角工具栏（全库秒搜 + 预警红点 + 设置中心）
 
 struct RadarToolbarControls: View {
     @EnvironmentObject private var store: MarketStore
@@ -86,7 +141,6 @@ struct RadarToolbarControls: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // 1. 全库秒搜按钮
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 activeSheet = .search
@@ -98,7 +152,6 @@ struct RadarToolbarControls: View {
                     .background(Circle().fill(theme.cardSecondary))
             }
 
-            // 2. 智能预警中心（带触发红点角标）
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 activeSheet = .alerts
@@ -121,17 +174,13 @@ struct RadarToolbarControls: View {
                 }
             }
 
-            // 3. 终端设置 & 10 通道状态
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 activeSheet = .settings
             } label: {
                 ZStack(alignment: .bottomTrailing) {
                     if store.isSyncing {
-                        ProgressView()
-                            .scaleEffect(0.7)
-                            .frame(width: 31, height: 31)
-                            .background(Circle().fill(theme.cardSecondary))
+                        ProgressView().scaleEffect(0.7).frame(width: 31, height: 31).background(Circle().fill(theme.cardSecondary))
                     } else {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 13.5, weight: .semibold))

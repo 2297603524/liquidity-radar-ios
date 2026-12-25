@@ -3,8 +3,8 @@ import SwiftUI
 @main
 struct LiquidityRadarApp: App {
     @StateObject private var store = MarketStore()
-    @AppStorage("lr.native.theme") private var themeRaw: String = AppTheme.obsidian.rawValue
-    @AppStorage("lr.native.intlColors") private var intlColors: Bool = false
+    @AppStorage("lr.v5.theme") private var themeRaw: String = AppTheme.obsidian.rawValue
+    @AppStorage("lr.v5.intlColors") private var intlColors: Bool = false
 
     private var themeTokens: RadarThemeTokens {
         RadarThemeTokens(
@@ -21,7 +21,7 @@ struct LiquidityRadarApp: App {
                 .preferredColorScheme(themeTokens.colorScheme)
                 .tint(themeTokens.accent)
                 .task {
-                    await store.refreshAllIfNeeded()
+                    await store.maybeSilentRefreshOnLaunch()
                 }
         }
     }

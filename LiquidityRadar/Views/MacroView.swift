@@ -1,11 +1,17 @@
 import SwiftUI
+import UIKit
 
+/// Tab 5: 宏观利率全景 + 美联储 35 年周期 + 63 指数估值热力矩阵
 struct MacroView: View {
     @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
-    @State private var segment: Int = 0 // 0=利率国债, 1=美联储, 2=流动性货币
+    @State private var segment: Int = 0 // 0=63指数估值, 1=美债与中债, 2=美联储周期
+    @State private var evaViewMode: Int = 0 // 0=热力矩阵, 1=详细列表
+    @State private var evaZone: String = "all"
+    @State private var evaSort: Int = 0
+    @State private var query: String = ""
 
     var body: some View {
         NavigationStack {
@@ -13,35 +19,32 @@ struct MacroView: View {
                 if let d = store.data {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            Picker("宏观维度", selection: $segment) {
-                                Text("利率与国债").tag(0)
-                                Text("美联储周期").tag(1)
-                                Text("流动性货币").tag(2)
-                            }
-                            .pickerStyle(.segmented)
+                            FluidSegmentedBar(
+                                options: [(0, "63 指数估值"), (1, "美债与中债"), (2, "美联储周期")],
+                                selection: $segment
+                            )
 
                             if segment == 0 {
-                                ratesSection(d)
+                                valuationSection(d.eva)
                             } else if segment == 1 {
-                                fedSection(d.fed)
+                                ratesAndDebtSection(d.usMacro, d.cnMacro)
                             } else {
-                                liquiditySection(d)
+                                fedSection(d.fed)
                             }
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
-                        .padding(.bottom, 24)
+                        .padding(.bottom, 98)
                     }
-                    .refreshable {
-                        await store.refreshAll()
-                    }
+                    .refreshable { await store.refreshAll(silent: false) }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(theme.bg.ignoresSafeArea())
-            .navigationTitle("宏观周期")
+            .background(AmbientCanvasBackground())
+            .navigationTitle("宏观与估值")
             .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索 63 只估值指数名或代码")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     RadarToolbarControls(activeSheet: $activeSheet)
@@ -50,239 +53,225 @@ struct MacroView: View {
         }
     }
 
-    // MARK: - 1. 美债实际利率 + 中国国债
+    // MARK: - 1. 63 指数估值热力矩阵 & 详细列表
 
-    @ViewBuilder
-    private func ratesSection(_ d: BaselinePayload) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("美国 10 年期实际利率 (TIPS)")
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(theme.ink)
-                Text("全球风险资产定价之锚 · 剔除通胀后的真实资金成本")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.inkMuted)
-            }
-
-            InteractiveSeriesChart(
-                points: d.realYield.series,
-                accentColor: theme.rawRed,
-                unit: "%",
-                digits: 2,
-                defaultRange: .y5,
-                referenceLines: [
-                    ChartRefLine(value: 0.0, label: "0.0% 零利率分界", color: theme.inkMuted),
-                    ChartRefLine(value: 2.0, label: "2.0% 高压线", color: theme.accent)
-                ],
-                height: 235,
-                showIndicators: true,
-                showPeriodStats: true,
-                chartTitle: "美国 10Y 实际利率"
-            )
-
-            Text("为正说明持有美元现金的真实购买力增加，会压制黄金与高估值科技股；2020-2021 年的负实际利率正是当年全球资产大牛市的底层根源。")
-                .font(.system(size: 12.5))
-                .lineSpacing(3.5)
-                .foregroundStyle(theme.inkSecondary)
+    private func filteredEva(_ items: [EvaItem]) -> [EvaItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let base = items.filter { it in
+            (evaZone == "all" || it.zone == evaZone) &&
+            (q.isEmpty || it.name.lowercased().contains(q) || it.code.lowercased().contains(q))
         }
-        .radarCard()
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("中国 10 年期国债收益率")
-                .font(.system(size: 15.5, weight: .bold))
-                .foregroundStyle(theme.ink)
-            InteractiveSeriesChart(
-                points: d.bondCn10.series,
-                accentColor: theme.blue,
-                unit: "%",
-                digits: 2,
-                defaultRange: .y3,
-                height: 205,
-                showIndicators: true,
-                chartTitle: "中国 10Y 国债"
-            )
+        switch evaSort {
+        case 1: return base.sorted { $0.pbPct < $1.pbPct }
+        case 2: return base.sorted { $0.div > $1.div }
+        case 3: return base.sorted { $0.roe > $1.roe }
+        default: return base.sorted { $0.pePct < $1.pePct }
         }
-        .radarCard()
-
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("中国国债 10Y-2Y 期限利差")
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(theme.ink)
-                Text("曲线陡峭化反映宽货币向宽信用传导的复苏预期")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.inkMuted)
-            }
-            InteractiveSeriesChart(
-                points: d.bondSpread.series,
-                accentColor: theme.teal,
-                unit: "%",
-                digits: 2,
-                defaultRange: .y3,
-                referenceLines: [ChartRefLine(value: 0.0, label: "倒挂线 0%", color: theme.rawRed)],
-                height: 195
-            )
-        }
-        .radarCard()
     }
 
-    // MARK: - 2. 美联储利率周期与历史政策拐点
+    @ViewBuilder
+    private func valuationSection(_ eva: EvaPack) -> some View {
+        let list = filteredEva(eva.items)
+        let lowCnt = eva.items.filter { $0.zone == "low" }.count
+        let midCnt = eva.items.filter { $0.zone == "mid" }.count
+        let highCnt = eva.items.filter { $0.zone == "high" }.count
+
+        HStack(spacing: 8) {
+            FluidSegmentedBar(options: [(0, "热力矩阵"), (1, "详细列表")], selection: $evaViewMode)
+            Menu {
+                Button("PE分位（低→高）") { evaSort = 0 }
+                Button("PB分位（低→高）") { evaSort = 1 }
+                Button("股息率（高→低）") { evaSort = 2 }
+                Button("ROE（高→低）") { evaSort = 3 }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
+                    .frame(width: 42, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary))
+            }
+        }
+
+        HStack(spacing: 7) {
+            zoneChip("all", "全部 \(eva.items.count)", theme.accent)
+            zoneChip("low", "低估 \(lowCnt)", theme.rawGreen)
+            zoneChip("mid", "适中 \(midCnt)", theme.accent)
+            zoneChip("high", "高估 \(highCnt)", theme.rawRed)
+        }
+
+        Text("共 \(list.count) 只 · 日期 \(eva.date) · 含曲线图标表示支持 10 年 PE/PB 通道")
+            .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+
+        if evaViewMode == 0 {
+            let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+            LazyVGrid(columns: cols, spacing: 8) {
+                ForEach(list) { item in
+                    NavigationLink { ValuationDetailView(item: item) } label: {
+                        let zc = theme.zoneColor(item.zone)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 3) {
+                                Text(item.name).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                                Spacer(minLength: 0)
+                                if eva.peHist[item.code] != nil {
+                                    Image(systemName: "chart.xyaxis.line").font(.system(size: 8.5, weight: .bold)).foregroundStyle(zc)
+                                }
+                            }
+                            Text("\(Fmt.num(item.pePct, digits: 1))%").font(.system(size: 17, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(zc)
+                            HStack {
+                                Text("PE \(Fmt.num(item.pe, digits: 1))")
+                                Spacer()
+                                Text("息\(Fmt.num(item.div, digits: 1))%")
+                            }.font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                        }
+                        .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.heatmapFill(pePct: item.pePct))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(zc.opacity(0.32), lineWidth: 0.9)))
+                    }.buttonStyle(ScalePressStyle())
+                }
+            }
+        } else {
+            LazyVStack(spacing: 9) {
+                ForEach(list) { item in
+                    NavigationLink { ValuationDetailView(item: item) } label: {
+                        let zc = theme.zoneColor(item.zone)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                HStack(spacing: 5) {
+                                    Text(item.name).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                                    if eva.peHist[item.code] != nil { Image(systemName: "chart.xyaxis.line").font(.system(size: 10)).foregroundStyle(theme.accent) }
+                                }
+                                Spacer()
+                                Text(theme.zoneTitle(item.zone)).font(.system(size: 11, weight: .bold)).foregroundStyle(zc)
+                                    .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(zc.opacity(0.15)))
+                            }
+                            HStack(spacing: 0) {
+                                evaCol("PE", Fmt.num(item.pe, digits: 2))
+                                evaCol("PB", Fmt.num(item.pb, digits: 2))
+                                evaCol("ROE", "\(Fmt.num(item.roe, digits: 1))%")
+                                evaCol("股息", "\(Fmt.num(item.div, digits: 2))%")
+                            }
+                            HStack(spacing: 8) {
+                                Text("PE分位").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                                ProgressBarSlim(ratio: item.pePct / 100.0, color: zc).frame(height: 5.5)
+                                Text("\(Fmt.num(item.pePct, digits: 1))%").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(zc).frame(width: 46, alignment: .trailing)
+                            }
+                        }.radarCard(padding: 13)
+                    }.buttonStyle(ScalePressStyle())
+                }
+            }
+        }
+    }
+
+    private func zoneChip(_ key: String, _ title: String, _ col: Color) -> some View {
+        let active = evaZone == key
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { evaZone = key }
+        } label: {
+            Text(title).font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                .frame(maxWidth: .infinity).padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(active ? col : theme.cardSecondary))
+        }
+    }
+
+    private func evaCol(_ l: String, _ v: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(l).font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+            Text(v).font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - 2. 美债收益率全结构 + TIPS 5Y-30Y + 美国国债 + 中债
+
+    @ViewBuilder
+    private func ratesAndDebtSection(_ us: USMacroPack, _ cn: CNMacroPack) -> some View {
+        // TIPS 5Y-30Y 完整期限结构
+        if !us.tipsCurve.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                SectionHeaderRow(title: "美国 TIPS 实际收益率期限结构", trailing: "5Y → 30Y")
+                HStack(spacing: 7) {
+                    ForEach(us.tipsCurve) { node in
+                        VStack(spacing: 4) {
+                            Text(node.term).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            Text("\(Fmt.num(node.yield, digits: 2))%").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                        }.frame(maxWidth: .infinity).padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.cardSecondary.opacity(0.85)))
+                    }
+                }.radarCard(padding: 12)
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("美国 10Y 实际利率 (TIPS)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+            InteractiveSeriesChart(
+                points: us.realYield.series, accentColor: theme.rawRed, unit: "%", digits: 2, defaultRange: .y5,
+                referenceLines: [ChartRefLine(value: 0.0, label: "0% 零利率", color: theme.inkMuted), ChartRefLine(value: 2.0, label: "2.0% 高压线", color: theme.accent)],
+                height: 220, showIndicators: true, chartTitle: "美国 10Y TIPS"
+            )
+        }.radarCard()
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("美债 10Y vs 2Y 名义收益率曲线").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+            DualSeriesChart(nameA: "美债10Y", seriesA: us.us10.series, colorA: theme.rawRed, nameB: "美债2Y", seriesB: us.us2.series, colorB: theme.blue, unit: "%", digits: 2, defaultRange: .y3, height: 205)
+        }.radarCard()
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("美国 10Y 通胀预期 (Breakeven)").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+            InteractiveSeriesChart(points: us.breakeven.series, accentColor: theme.orange, unit: "%", digits: 2, defaultRange: .y3, referenceLines: [ChartRefLine(value: 2.0, label: "2.0% 目标", color: theme.inkMuted)], height: 185)
+        }.radarCard()
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("美国联邦总国债规模").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                Spacer()
+                Text("年化利息 $\(Fmt.num(us.interest.series.last?.value, digits: 0))B").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
+            }
+            InteractiveSeriesChart(points: us.debt.series, accentColor: theme.accent, unit: "T$", digits: 2, defaultRange: .y5, height: 195)
+        }.radarCard()
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("中国 10Y 国债收益率 & 10Y-2Y 利差").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+            DualSeriesChart(nameA: "中债10Y", seriesA: cn.bondCn10.series, colorA: theme.blue, nameB: "10Y-2Y利差", seriesB: cn.bondSpread.series, colorB: theme.teal, unit: "%", digits: 2, defaultRange: .y3, height: 195)
+        }.radarCard()
+    }
+
+    // MARK: - 3. 美联储利率周期与 35 年拐点档案
 
     @ViewBuilder
     private func fedSection(_ fed: FedPack) -> some View {
-        let curRate = fed.series.last?.value ?? 0
-
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("联邦基金目标利率上限")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.inkMuted)
-                    Text("\(Fmt.num(curRate, digits: 2))%")
-                        .font(.system(size: 32, weight: .bold, design: .monospaced))
-                        .foregroundStyle(theme.ink)
+                    Text("联邦基金目标利率上限").font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.inkMuted)
+                    Text("\(Fmt.num(fed.series.last?.value, digits: 2))%").font(.system(size: 32, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 5) {
-                    Label("上次 \(fed.lastMeeting)", systemImage: "calendar")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(theme.inkSecondary)
-                    Label("下次 \(fed.nextMeeting)", systemImage: "clock.badge.exclamationmark")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(theme.accent)
+                    Label("上次 \(fed.lastMeeting)", systemImage: "calendar").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                    Label("下次 \(fed.nextMeeting)", systemImage: "clock.badge.exclamationmark").font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.accent)
                 }
             }
+            InteractiveSeriesChart(points: fed.series, accentColor: theme.accent, unit: "%", digits: 2, defaultRange: .all, isStep: true, height: 220)
+        }.radarCard(highlight: true)
 
-            InteractiveSeriesChart(
-                points: fed.series,
-                accentColor: theme.accent,
-                unit: "%",
-                digits: 2,
-                defaultRange: .all,
-                isStep: true,
-                height: 220
-            )
-        }
-        .radarCard()
-
-        SectionHeaderRow(title: "历史政策拐点档案", trailing: "近 35 年关键转折")
+        SectionHeaderRow(title: "历史政策拐点档案", trailing: "近 35 年 14 次转折")
 
         VStack(spacing: 10) {
             ForEach(fed.turns.reversed()) { turn in
                 let isCut = turn.change < 0
                 HStack(alignment: .top, spacing: 12) {
-                    Circle()
-                        .fill(isCut ? theme.rawGreen : theme.rawRed)
-                        .frame(width: 10, height: 10)
-                        .padding(.top, 5)
+                    Circle().fill(isCut ? theme.rawGreen : theme.rawRed).frame(width: 10, height: 10).padding(.top, 5)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Text(turn.date)
-                                .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                .foregroundStyle(theme.ink)
-                            DeltaPill(
-                                text: "\(turn.change > 0 ? "加息 +" : "降息 ")\(Int(turn.change))bp",
-                                direction: isCut ? -1 : 1
-                            )
+                            Text(turn.date).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                            DeltaPill(text: "\(turn.change > 0 ? "加息 +" : "降息 ")\(Int(turn.change))bp", direction: isCut ? -1 : 1)
                             Spacer()
-                            Text("至 \(turn.level)%")
-                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(theme.inkSecondary)
+                            Text("至 \(turn.level)%").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
                         }
-                        Text(turn.reason)
-                            .font(.system(size: 13))
-                            .lineSpacing(3)
-                            .foregroundStyle(theme.inkSecondary)
+                        Text(turn.reason).font(.system(size: 13)).lineSpacing(3).foregroundStyle(theme.inkSecondary)
                     }
-                }
-                .radarCard(padding: 13)
+                }.radarCard(padding: 13)
             }
-        }
-    }
-
-    // MARK: - 3. M1 vs M2 双线同图叠加 + 剪刀差柱状图
-
-    private func computeScissor(_ m1: [TimePoint], _ m2: [TimePoint]) -> [TimePoint] {
-        var map2: [String: Double] = [:]
-        for p in m2 { map2[p.dateStr] = p.value }
-        return m1.compactMap { p1 in
-            guard let v2 = map2[p1.dateStr] else { return nil }
-            return TimePoint(dateStr: p1.dateStr, value: ((p1.value - v2) * 100).rounded() / 100)
-        }
-    }
-
-    @ViewBuilder
-    private func liquiditySection(_ d: BaselinePayload) -> some View {
-        let m1 = d.m1yoy.last?.value
-        let m2 = d.m2yoy.last?.value
-        let scissorVal: Double? = (m1 != nil && m2 != nil) ? (m1! - m2!) : nil
-        let scissorSeries = computeScissor(d.m1yoy, d.m2yoy)
-
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            StatTile(title: "中国 M1 同比", value: Fmt.num(m1, digits: 1), suffix: "%")
-            StatTile(title: "中国 M2 同比", value: Fmt.num(m2, digits: 1), suffix: "%")
-            StatTile(title: "M1-M2 剪刀差", value: Fmt.signed(scissorVal, digits: 1), suffix: "pct")
-            StatTile(title: "最新月份", value: d.m1yoy.last?.dateStr ?? "—", suffix: "")
-        }
-
-        // 双线同图叠加（M1 vs M2）
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("中国 M1 / M2 同比双线叠加")
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(theme.ink)
-                Text("M1 上穿 M2 往往对应企业活期资金活化与 A 股盈利周期启动")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.inkMuted)
-            }
-            DualSeriesChart(
-                nameA: "M1同比",
-                seriesA: d.m1yoy,
-                colorA: theme.rawRed,
-                nameB: "M2同比",
-                seriesB: d.m2yoy,
-                colorB: theme.blue,
-                unit: "%",
-                digits: 1,
-                defaultRange: .y5,
-                height: 220
-            )
-        }
-        .radarCard()
-
-        // M1 - M2 剪刀差红绿零轴柱状图
-        if scissorSeries.count >= 4 {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("M1 − M2 剪刀差柱状图（资金活化度）")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(theme.ink)
-                DivergingBarChart(
-                    points: scissorSeries,
-                    unit: "pct",
-                    digits: 1,
-                    defaultRange: .y3,
-                    height: 175
-                )
-            }
-            .radarCard()
-        }
-
-        if !d.rrr.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("央行大型机构法定存款准备金率 (RRR)")
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(theme.ink)
-                InteractiveSeriesChart(
-                    points: d.rrr,
-                    accentColor: theme.teal,
-                    unit: "%",
-                    digits: 2,
-                    defaultRange: .all,
-                    isStep: true,
-                    height: 185
-                )
-            }
-            .radarCard()
         }
     }
 }

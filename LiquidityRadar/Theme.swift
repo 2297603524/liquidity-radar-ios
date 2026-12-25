@@ -1,133 +1,171 @@
 import SwiftUI
+import UIKit
 
 enum AppTheme: String, CaseIterable, Identifiable {
     case obsidian
-    case paper
-    case arctic
+    case emerald
+    case ivory
+    case alpine
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .obsidian: return "墨曜终端"
-        case .paper:    return "金融时报"
-        case .arctic:   return "极昼冰川"
+        case .obsidian: return "曜石流金"
+        case .emerald:  return "华尔街翡翠"
+        case .ivory:    return "金融时报"
+        case .alpine:   return "瑞银极昼"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .obsidian: return "深曜石机构暗色"
-        case .paper:    return "暖白宣纸研究风"
-        case .arctic:   return "纯净日光冰川白"
+        case .obsidian: return "深曜石机构暗色 · 香槟金"
+        case .emerald:  return "翡翠暗夜 · 薄荷流光"
+        case .ivory:    return "暖白宣纸 · 编辑部猩红"
+        case .alpine:   return "瑞士冰川白 · 专业钴蓝"
         }
     }
 
     var colorScheme: ColorScheme {
-        self == .obsidian ? .dark : .light
+        (self == .obsidian || self == .emerald) ? .dark : .light
     }
+
+    var isDark: Bool { colorScheme == .dark }
 }
 
-/// 统一视觉令牌：支持 3 大机构主题 × 红涨绿跌/绿涨红跌（富途/彭博标配）无缝热切换
+/// 4 套奢华金融视觉系统 × 红涨绿跌/绿涨红跌自由热切换
 struct RadarThemeTokens: Equatable {
     let mode: AppTheme
-    let intlColors: Bool // false = A股/港股红涨绿跌, true = 国际/美股绿涨红跌
+    let intlColors: Bool
 
     var colorScheme: ColorScheme { mode.colorScheme }
+    var isDark: Bool { mode.isDark }
 
     var bg: Color {
         switch mode {
-        case .obsidian: return Color(red: 7/255, green: 9/255, blue: 15/255)
-        case .paper:    return Color(red: 245/255, green: 240/255, blue: 230/255)
-        case .arctic:   return Color(red: 242/255, green: 245/255, blue: 249/255)
+        case .obsidian: return Color(red: 5/255, green: 7/255, blue: 13/255)
+        case .emerald:  return Color(red: 4/255, green: 11/255, blue: 9/255)
+        case .ivory:    return Color(red: 246/255, green: 241/255, blue: 231/255)
+        case .alpine:   return Color(red: 241/255, green: 245/255, blue: 250/255)
+        }
+    }
+
+    var ambientPrimary: Color {
+        switch mode {
+        case .obsidian: return Color(red: 232/255, green: 184/255, blue: 75/255).opacity(0.16)
+        case .emerald:  return Color(red: 46/255, green: 229/255, blue: 157/255).opacity(0.15)
+        case .ivory:    return Color(red: 184/255, green: 50/255, blue: 39/255).opacity(0.08)
+        case .alpine:   return Color(red: 29/255, green: 78/255, blue: 216/255).opacity(0.08)
+        }
+    }
+
+    var ambientSecondary: Color {
+        switch mode {
+        case .obsidian: return Color(red: 72/255, green: 132/255, blue: 255/255).opacity(0.12)
+        case .emerald:  return Color(red: 245/255, green: 183/255, blue: 76/255).opacity(0.10)
+        case .ivory:    return Color(red: 190/255, green: 145/255, blue: 78/255).opacity(0.10)
+        case .alpine:   return Color(red: 14/255, green: 165/255, blue: 233/255).opacity(0.09)
         }
     }
 
     var card: Color {
         switch mode {
-        case .obsidian: return Color(red: 16/255, green: 21/255, blue: 33/255)
-        case .paper:    return Color(red: 255/255, green: 253/255, blue: 249/255)
-        case .arctic:   return Color.white
+        case .obsidian: return Color(red: 14/255, green: 19/255, blue: 31/255)
+        case .emerald:  return Color(red: 11/255, green: 24/255, blue: 20/255)
+        case .ivory:    return Color(red: 255/255, green: 253/255, blue: 248/255)
+        case .alpine:   return Color.white
         }
     }
 
     var cardSecondary: Color {
         switch mode {
-        case .obsidian: return Color(red: 23/255, green: 30/255, blue: 46/255)
-        case .paper:    return Color(red: 242/255, green: 235/255, blue: 223/255)
-        case .arctic:   return Color(red: 235/255, green: 240/255, blue: 247/255)
+        case .obsidian: return Color(red: 22/255, green: 30/255, blue: 48/255)
+        case .emerald:  return Color(red: 18/255, green: 37/255, blue: 31/255)
+        case .ivory:    return Color(red: 239/255, green: 231/255, blue: 216/255)
+        case .alpine:   return Color(red: 231/255, green: 238/255, blue: 247/255)
         }
     }
 
     var hairline: Color {
-        mode == .obsidian ? Color.white.opacity(0.085) : Color.black.opacity(0.075)
+        isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.075)
+    }
+
+    var specularTop: Color {
+        isDark ? Color.white.opacity(0.18) : Color.white.opacity(0.95)
     }
 
     var ink: Color {
         switch mode {
-        case .obsidian: return Color(red: 242/255, green: 245/255, blue: 252/255)
-        case .paper:    return Color(red: 23/255, green: 20/255, blue: 17/255)
-        case .arctic:   return Color(red: 11/255, green: 19/255, blue: 36/255)
+        case .obsidian: return Color(red: 243/255, green: 246/255, blue: 252/255)
+        case .emerald:  return Color(red: 237/255, green: 247/255, blue: 242/255)
+        case .ivory:    return Color(red: 23/255, green: 20/255, blue: 17/255)
+        case .alpine:   return Color(red: 11/255, green: 19/255, blue: 36/255)
         }
     }
 
     var inkSecondary: Color {
         switch mode {
-        case .obsidian: return Color(red: 168/255, green: 180/255, blue: 204/255)
-        case .paper:    return Color(red: 78/255, green: 70/255, blue: 62/255)
-        case .arctic:   return Color(red: 64/255, green: 78/255, blue: 102/255)
+        case .obsidian: return Color(red: 176/255, green: 188/255, blue: 212/255)
+        case .emerald:  return Color(red: 166/255, green: 197/255, blue: 184/255)
+        case .ivory:    return Color(red: 79/255, green: 70/255, blue: 61/255)
+        case .alpine:   return Color(red: 66/255, green: 82/255, blue: 110/255)
         }
     }
 
     var inkMuted: Color {
         switch mode {
-        case .obsidian: return Color(red: 114/255, green: 128/255, blue: 158/255)
-        case .paper:    return Color(red: 130/255, green: 119/255, blue: 108/255)
-        case .arctic:   return Color(red: 112/255, green: 126/255, blue: 148/255)
+        case .obsidian: return Color(red: 118/255, green: 133/255, blue: 163/255)
+        case .emerald:  return Color(red: 108/255, green: 143/255, blue: 129/255)
+        case .ivory:    return Color(red: 132/255, green: 119/255, blue: 106/255)
+        case .alpine:   return Color(red: 118/255, green: 134/255, blue: 160/255)
         }
     }
 
     var accent: Color {
         switch mode {
-        case .obsidian: return Color(red: 229/255, green: 169/255, blue: 60/255)
-        case .paper:    return Color(red: 191/255, green: 46/255, blue: 33/255)
-        case .arctic:   return Color(red: 33/255, green: 84/255, blue: 229/255)
+        case .obsidian: return Color(red: 232/255, green: 184/255, blue: 75/255)
+        case .emerald:  return Color(red: 46/255, green: 229/255, blue: 157/255)
+        case .ivory:    return Color(red: 184/255, green: 50/255, blue: 39/255)
+        case .alpine:   return Color(red: 29/255, green: 78/255, blue: 216/255)
         }
     }
 
-    /// 固定原色（用于不随涨跌习惯翻转的估值/警戒状态）
+    var onAccent: Color {
+        isDark ? Color(red: 8/255, green: 12/255, blue: 20/255) : Color.white
+    }
+
     var rawRed: Color {
-        mode == .obsidian ? Color(red: 242/255, green: 92/255, blue: 80/255)
-                          : Color(red: 204/255, green: 46/255, blue: 35/255)
+        isDark ? Color(red: 242/255, green: 92/255, blue: 84/255)
+               : Color(red: 196/255, green: 43/255, blue: 35/255)
     }
 
     var rawGreen: Color {
-        mode == .obsidian ? Color(red: 40/255, green: 207/255, blue: 146/255)
-                          : Color(red: 15/255, green: 132/255, blue: 88/255)
+        isDark ? Color(red: 40/255, green: 207/255, blue: 146/255)
+               : Color(red: 15/255, green: 130/255, blue: 84/255)
     }
 
-    /// 跟随用户涨跌色彩偏好（默认红涨绿跌；开启国际模式后自动切换绿涨红跌）
     var upRed: Color { intlColors ? rawGreen : rawRed }
     var downGreen: Color { intlColors ? rawRed : rawGreen }
 
     var blue: Color {
-        mode == .obsidian ? Color(red: 92/255, green: 148/255, blue: 255/255)
-                          : Color(red: 33/255, green: 84/255, blue: 229/255)
+        isDark ? Color(red: 92/255, green: 152/255, blue: 255/255)
+               : Color(red: 29/255, green: 78/255, blue: 216/255)
     }
 
     var purple: Color {
-        mode == .obsidian ? Color(red: 167/255, green: 139/255, blue: 250/255)
-                          : Color(red: 124/255, green: 58/255, blue: 237/255)
+        isDark ? Color(red: 167/255, green: 139/255, blue: 250/255)
+               : Color(red: 109/255, green: 72/255, blue: 199/255)
     }
 
     var teal: Color {
-        mode == .obsidian ? Color(red: 45/255, green: 212/255, blue: 191/255)
-                          : Color(red: 13/255, green: 148/255, blue: 136/255)
+        isDark ? Color(red: 45/255, green: 212/255, blue: 191/255)
+               : Color(red: 13/255, green: 148/255, blue: 136/255)
     }
 
     var orange: Color {
-        mode == .obsidian ? Color(red: 251/255, green: 146/255, blue: 60/255)
-                          : Color(red: 217/255, green: 119/255, blue: 6/255)
+        isDark ? Color(red: 251/255, green: 146/255, blue: 60/255)
+               : Color(red: 217/255, green: 119/255, blue: 6/255)
     }
 
     func semanticColor(_ key: String) -> Color {
@@ -139,11 +177,11 @@ struct RadarThemeTokens: Equatable {
         case "purple":             return purple
         case "teal":               return teal
         case "orange":             return orange
+        case "silver":             return isDark ? Color(red: 186/255, green: 198/255, blue: 218/255) : Color(red: 100/255, green: 116/255, blue: 139/255)
         default:                   return accent
         }
     }
 
-    /// 估值区间色：始终以绿色表示低估安全边际、红色表示高估拥挤
     func zoneColor(_ zone: String) -> Color {
         switch zone {
         case "low":  return rawGreen
@@ -160,18 +198,20 @@ struct RadarThemeTokens: Equatable {
         }
     }
 
-    /// 估值热力矩阵单元格背景色（彭博/富途风格按分位深浅着色）
     func heatmapFill(pePct: Double) -> Color {
-        if pePct < 15 {
-            return rawGreen.opacity(mode == .obsidian ? 0.36 : 0.25)
-        } else if pePct < 30 {
-            return rawGreen.opacity(mode == .obsidian ? 0.20 : 0.14)
-        } else if pePct < 70 {
-            return accent.opacity(mode == .obsidian ? 0.16 : 0.12)
-        } else if pePct < 85 {
-            return rawRed.opacity(mode == .obsidian ? 0.22 : 0.15)
+        if pePct < 15 { return rawGreen.opacity(isDark ? 0.36 : 0.24) }
+        if pePct < 30 { return rawGreen.opacity(isDark ? 0.20 : 0.14) }
+        if pePct < 70 { return accent.opacity(isDark ? 0.16 : 0.12) }
+        if pePct < 85 { return rawRed.opacity(isDark ? 0.22 : 0.15) }
+        return rawRed.opacity(isDark ? 0.38 : 0.25)
+    }
+
+    func corrFill(_ r: Double?) -> Color {
+        guard let r = r else { return cardSecondary }
+        if r >= 0 {
+            return rawRed.opacity(min(0.65, 0.12 + r * 0.52))
         } else {
-            return rawRed.opacity(mode == .obsidian ? 0.38 : 0.26)
+            return blue.opacity(min(0.65, 0.12 + abs(r) * 0.52))
         }
     }
 }
@@ -187,35 +227,155 @@ extension EnvironmentValues {
     }
 }
 
+// MARK: - 奢华流体环境光背景 & 高光玻璃卡片 & 弹簧按压动效
+
+struct AmbientCanvasBackground: View {
+    @Environment(\.radarTheme) private var theme
+
+    var body: some View {
+        ZStack {
+            theme.bg.ignoresSafeArea()
+            RadialGradient(
+                colors: [theme.ambientPrimary, Color.clear],
+                center: .topLeading,
+                startRadius: 10,
+                endRadius: 340
+            )
+            .ignoresSafeArea()
+            RadialGradient(
+                colors: [theme.ambientSecondary, Color.clear],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 300
+            )
+            .ignoresSafeArea()
+        }
+    }
+}
+
 struct RadarCardModifier: ViewModifier {
     @Environment(\.radarTheme) private var theme
     var padding: CGFloat = 15
+    var highlight: Bool = false
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(theme.card)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(theme.hairline, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(
+                        highlight
+                        ? LinearGradient(
+                            colors: [theme.card, theme.accent.opacity(theme.isDark ? 0.11 : 0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        : LinearGradient(
+                            colors: [theme.card, theme.card],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                    .shadow(color: Color.black.opacity(theme.mode == .obsidian ? 0.28 : 0.05), radius: 10, x: 0, y: 4)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [highlight ? theme.accent.opacity(0.45) : theme.specularTop, theme.hairline],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(theme.isDark ? 0.34 : 0.06), radius: 14, x: 0, y: 6)
             )
     }
 }
 
+struct ScalePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.972 : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+struct StaggeredAppear: ViewModifier {
+    let delay: Double
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 12)
+            .onAppear {
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.84).delay(delay)) {
+                    shown = true
+                }
+            }
+    }
+}
+
 extension View {
-    func radarCard(padding: CGFloat = 15) -> some View {
-        modifier(RadarCardModifier(padding: padding))
+    func radarCard(padding: CGFloat = 15, highlight: Bool = false) -> some View {
+        modifier(RadarCardModifier(padding: padding, highlight: highlight))
+    }
+
+    func staggeredAppear(_ delay: Double = 0.0) -> some View {
+        modifier(StaggeredAppear(delay: delay))
+    }
+}
+
+/// 流体弹簧分段切换条（取代呆板系统灰框 Picker）
+struct FluidSegmentedBar<T: Hashable>: View {
+    @Environment(\.radarTheme) private var theme
+    let options: [(value: T, label: String)]
+    @Binding var selection: T
+    @Namespace private var pillNS
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
+                let active = selection == opt.value
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                        selection = opt.value
+                    }
+                } label: {
+                    Text(opt.label)
+                        .font(.system(size: 12.5, weight: active ? .bold : .semibold))
+                        .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background {
+                            if active {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(theme.accent)
+                                    .matchedGeometryEffect(id: "fluidPill", in: pillNS)
+                                    .shadow(color: theme.accent.opacity(0.32), radius: 6, x: 0, y: 2)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(theme.cardSecondary.opacity(0.9))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8))
+        )
     }
 }
 
 struct DeltaPill: View {
     @Environment(\.radarTheme) private var theme
     let text: String
-    let direction: Int // >0 涨, <0 跌, 0 平
+    let direction: Int
 
     private var fg: Color {
         direction > 0 ? theme.upRed : (direction < 0 ? theme.downGreen : theme.inkMuted)
@@ -228,9 +388,7 @@ struct DeltaPill: View {
             .foregroundStyle(fg)
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
-            .background(
-                Capsule().fill(fg.opacity(0.14))
-            )
+            .background(Capsule().fill(fg.opacity(0.14)))
     }
 }
 

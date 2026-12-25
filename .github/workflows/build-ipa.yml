@@ -57,23 +57,23 @@ jobs:
           test -d "$APP_PATH"
           file "$APP_PATH/LiquidityRadar"
           ls -lh "$APP_PATH/baseline.json"
-          rm -rf Payload LiquidityRadar-v4.0.0.ipa
+          rm -rf Payload LiquidityRadar-v5.0.0.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry LiquidityRadar-v4.0.0.ipa Payload
-          ls -lh LiquidityRadar-v4.0.0.ipa
+          zip -qry LiquidityRadar-v5.0.0.ipa Payload
+          ls -lh LiquidityRadar-v5.0.0.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LiquidityRadar-IPA
-          path: LiquidityRadar-v4.0.0.ipa
+          path: LiquidityRadar-v5.0.0.ipa
           retention-days: 90
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.0.${{ github.run_number }}
-          name: "流动性雷达 旗舰纯原生 iOS App (v4.0.${{ github.run_number }})"
-          body: "v4.0 旗舰版（Apple Stocks × 彭博 × 富途牛牛标准）：MA20/MA60/布林带技术指标叠加、十字准星浮窗、全屏横屏看盘、红绿柱状图、彭博双资产归一化叠加对比+实时皮尔逊相关系数、62指数估值热力矩阵、自选观察列表、智能阈值预警、全球交易时段时钟、全库秒搜与每日机构晨报分享。未签名 ARM64 .ipa。"
-          files: LiquidityRadar-v4.0.0.ipa
+          tag_name: v5.0.${{ github.run_number }}
+          name: "流动性雷达 v5.0 Apex 纯原生旗舰版 (v5.0.${{ github.run_number }})"
+          body: "v5.0 Apex 彻底推倒重构版：v2-Institutional 四维流动性引擎（GLI 13因子 + CLI 8因子 + 华尔街美元净流动性 Fed-TGA-RRP）、4套高级金融主题（曜石流金/华尔街翡翠/金融时报/瑞银极昼）、悬浮毛玻璃 Dock 与流体弹簧动画、0ms冷启动秒开不反复刷新+多源0.5秒闪电直连、全套大宗/外汇/行业主力/南向60日/5588股筹码/美债期限曲线与8x8相关性热力矩阵。未签名 ARM64 .ipa。"
+          files: LiquidityRadar-v5.0.0.ipa
