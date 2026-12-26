@@ -384,7 +384,7 @@ struct MacroView: View {
                             refLines: [ChartRefLine(value: 5.0, label: "5% 温和扩张", color: theme.rawGreen)],
                             formula: "国家统计局月度社零同比增速",
                             insight: "社零回升直接映射居民消费意愿修复，决定白酒、家电、零售与港股互联网盈利弹性。",
-                            linkedAssetId: "hsi"
+                            linkedAssetId: "hkHSI"
                         ))))
                     } label: { StatTile(title: "社零消费同比", value: Fmt.signed(ret.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
                 }
@@ -583,111 +583,125 @@ struct MacroView: View {
 
         SectionHeaderRow(title: "美联储历史政策拐点档案", trailing: "点任意拐点看历史档案")
 
-        VStack(spacing: 9) {
-            ForEach(fed.turns.reversed()) { turn in
+        let reversedTurns = Array(fed.turns.reversed())
+        VStack(spacing: 0) {
+            ForEach(Array(reversedTurns.enumerated()), id: \.element.id) { idx, turn in
                 let isCut = turn.change < 0
                 Button {
                     router.presentSheet(.drillDown(.fedTurn(turn: turn, allTurns: fed.turns)))
                 } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        Circle().fill(isCut ? theme.rawGreen : theme.rawRed).frame(width: 10, height: 10).padding(.top, 5)
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
+                    HStack(alignment: .top, spacing: 11) {
+                        Circle().fill(isCut ? theme.rawGreen : theme.rawRed).frame(width: 8.5, height: 8.5).padding(.top, 5)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
                                 Text(turn.date).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
                                 DeltaPill(text: "\(turn.change > 0 ? "加息 +" : "降息 ")\(Int(turn.change))bp", direction: isCut ? -1 : 1)
                                 Spacer()
-                                Text("至 \(turn.level)%").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                                Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.6))
+                                Text("至 \(turn.level)%").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.5))
                             }
-                            Text(turn.reason).font(.system(size: 13)).lineSpacing(3).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
+                            Text(turn.reason).font(.system(size: 12.5)).lineSpacing(2.5).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
                         }
-                    }.radarCard(padding: 13)
-                }.buttonStyle(ScalePressStyle())
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if idx < reversedTurns.count - 1 {
+                    Divider().overlay(theme.hairline).padding(.leading, 34)
+                }
             }
-        }
+        }.radarCard(padding: 0)
     }
 
-    // MARK: - 4. 量化投研工坊总控台（14 大顶级金融工作台，全量 Router 路由直达）
+    // MARK: - 4. 量化投研工坊总控台（iOS 分组玻璃列表 · 全量 Router 路由直达）
 
     @ViewBuilder
     private func quantHubSection(_ q: QuantPack?) -> some View {
         if let rs = q?.regimeStats {
             Button { router.push(.macroClock(initialRegime: "")) } label: {
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("当前宏观象限：\(rs.currentRegime)").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.accent)
+                        Text("当前宏观象限 · \(rs.currentRegime)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.accent)
                         Spacer()
-                        Label("看60日胜率表", systemImage: "chevron.right").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                        Label("60日胜率", systemImage: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
                     }
-                    Text(rs.advice).font(.system(size: 13)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
-                }.radarCard(highlight: true)
+                    Text(rs.advice).font(.system(size: 12.5)).lineSpacing(3).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
+                }.radarCard(highlight: true, padding: 14)
             }.buttonStyle(ScalePressStyle())
         }
 
         SectionHeaderRow(title: "全市场数据终端", trailing: "341MB 真库 · 实时直连")
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            hubTile("flame.circle.fill", "A 股全市场全景", "涨停 · 两融 · 预告 · 筹码", theme.upRed) { router.push(.aSharePanorama(initialTab: 0)) }
-            hubTile("binoculars.circle.fill", "A 股机构深水区", "转债 · 调研 · 预期 · 排雷", theme.purple) { router.push(.aShareDeepHub(initialTab: 0)) }
-            hubTile("building.columns.circle.fill", "全球央行与债市", "12 大央行 · 10Y 主权债", theme.accent) { router.push(.globalDataHub(initialTab: 0)) }
-            hubTile("flame.fill", "境内外 46 期货", "中债 · 股指 · 商品 · 外汇", theme.orange) { router.push(.globalDataHub(initialTab: 1)) }
-            hubTile("bitcoinsign.circle.fill", "Top 16 加密货币", "7×24 实时 K 线全景", theme.purple) { router.push(.globalDataHub(initialTab: 2)) }
-            hubTile("bolt.shield.fill", "龙虎榜 & 大宗交易", "机构席位与折溢价实时榜", theme.upRed) { router.push(.globalDataHub(initialTab: 3)) }
-            hubTile("line.3.horizontal.decrease.circle.fill", "5,504 A股选股器", "含 2,041 基金 · 10大策略", theme.upRed) { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) }
-            hubTile("globe.asia.australia.fill", "527 全球旗舰池", "美169 · 港80 · A157", theme.blue) { router.push(.globalFlagships(initialMarket: "ALL")) }
-        }
+        VStack(spacing: 0) {
+            groupedHubRow("flame.circle.fill", "A 股全市场全景", "涨停梯队 · 融资融券 · 业绩预告 · 筹码分布", theme.upRed) { router.push(.aSharePanorama(initialTab: 0)) }
+            hubDivider
+            groupedHubRow("binoculars.circle.fill", "A 股机构深水区", "304 可转债 · 机构调研 · 券商预期 · 排雷雷达", theme.purple) { router.push(.aShareDeepHub(initialTab: 0)) }
+            hubDivider
+            groupedHubRow("building.columns.circle.fill", "全球央行与主权债", "12 大央行利率政策 · 全球 10Y 国债收益率", theme.accent) { router.push(.globalDataHub(initialTab: 0)) }
+            hubDivider
+            groupedHubRow("flame.fill", "境内外 46 期货 & Top 16 加密", "中债 · 股指 · 商品 · 外汇 · 7×24 加密实时 K 线", theme.orange) { router.push(.globalDataHub(initialTab: 1)) }
+            hubDivider
+            groupedHubRow("bolt.shield.fill", "龙虎榜 & 大宗交易", "机构席位净买与大宗折溢价实时榜", theme.upRed) { router.push(.globalDataHub(initialTab: 3)) }
+            hubDivider
+            groupedHubRow("line.3.horizontal.decrease.circle.fill", "5,504 A股 & 2,041 基金选股器", "10 大量化策略 · PE/PB/市值/换手多维筛选", theme.upRed) { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) }
+            hubDivider
+            groupedHubRow("globe.asia.australia.fill", "527 全球旗舰标的池", "美股 169 · 港股 80 · A 股核心 157 · 期货加密", theme.blue) { router.push(.globalFlagships(initialMarket: "ALL")) }
+        }.radarCard(padding: 0)
 
         SectionHeaderRow(title: "量化工具与组合实验室", trailing: "专业模型引擎")
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            hubTile("waveform.path.ecg", "策略回测工坊", "双均线 / RSI / MACD / 海龟", theme.accent) { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) }
-            hubTile("briefcase.fill", "实盘持仓账本", "中美港多币种净值折算", theme.rawGreen) { router.push(.portfolioLedger) }
-            hubTile("chart.pie.fill", "全天候组合压测", "水下回撤与 5 情景冲击", theme.teal) { router.push(.portfolioLab) }
-            hubTile("function", "华尔街 6 合 1", "DCF / Greeks / 凯利 / 久期", theme.purple) { router.push(.wallStreetCalculators(initialTab: 0)) }
-            hubTile("dot.radiowaves.left.and.right", "39 资产信号雷达", "多头突破 / RSI 超卖扫描", theme.orange) { router.push(.signalScanner(initialTag: "全部")) }
-            hubTile("calendar.badge.clock", "10 年智能定投", "历史 PE 分位低估倍投", theme.rawGreen) { router.push(.dcaSimulator(initialCode: "SH000300")) }
-        }
+        VStack(spacing: 0) {
+            groupedHubRow("waveform.path.ecg", "策略回测工坊", "双均线 / RSI / MACD / 海龟通道多周期验证", theme.accent) { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) }
+            hubDivider
+            groupedHubRow("briefcase.fill", "实盘持仓账本", "中美港多币种净值折算与盈亏归因", theme.rawGreen) { router.push(.portfolioLedger) }
+            hubDivider
+            groupedHubRow("chart.pie.fill", "全天候组合压测", "历史水下回撤曲线与 5 大极端情景冲击测试", theme.teal) { router.push(.portfolioLab) }
+            hubDivider
+            groupedHubRow("function", "华尔街 6 合 1 计算器", "DCF 估值 / 期权 Greeks / 凯利仓位 / 债券久期", theme.purple) { router.push(.wallStreetCalculators(initialTab: 0)) }
+            hubDivider
+            groupedHubRow("dot.radiowaves.left.and.right", "39 核心资产信号雷达", "多头突破 / RSI 超卖 / 趋势拐点自动扫描", theme.orange) { router.push(.signalScanner(initialTag: "全部")) }
+            hubDivider
+            groupedHubRow("calendar.badge.clock", "10 年估值智能定投", "历史 PE 分位低估加倍 · 高估止盈实证回测", theme.rawGreen) { router.push(.dcaSimulator(initialCode: "SH000300")) }
+        }.radarCard(padding: 0)
 
-        SectionHeaderRow(title: "机构投研百科与诊断", trailing: "离线书库 · 实时快讯")
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            hubTile("newspaper.fill", "7×24 财经电报", "宏观与全球突发快讯流", theme.rawRed) { router.push(.newsWire(initialCat: "全部")) }
-            hubTile("dial.high.fill", "GLI×CLI 四象限", "同象限 60 日胜率统计", theme.blue) { router.push(.macroClock(initialRegime: "")) }
-            hubTile("building.columns.fill", "百年 30 大危机", "1929–2026 深度复盘馆", theme.rawRed) { router.push(.crisisMuseum(initialRegion: "全部")) }
-            hubTile("calendar.day.timeline.left", "全球央行日历", "28 项核心宏观催化剂", theme.teal) { router.push(.macroCalendar(initialRegion: "全部")) }
-            hubTile("book.closed.fill", "60 章投研百科", "宏观/估值/量化全量书库", theme.purple) { router.push(.playbook(initialCat: "全部")) }
-            hubTile("checkmark.shield.fill", "数据鲜度诊断", "22 路并发通道实时审计", theme.teal) { router.push(.dataHealthCenter) }
-        }
+        SectionHeaderRow(title: "机构投研百科与系统诊断", trailing: "离线书库 · 实时快讯")
+        VStack(spacing: 0) {
+            groupedHubRow("newspaper.fill", "7×24 财经电报", "宏观政策与全球金融市场突发快讯流", theme.rawRed) { router.push(.newsWire(initialCat: "全部")) }
+            hubDivider
+            groupedHubRow("dial.high.fill", "GLI × CLI 宏观四象限", "历史同象限下大类资产 60 日胜率统计", theme.blue) { router.push(.macroClock(initialRegime: "")) }
+            hubDivider
+            groupedHubRow("building.columns.fill", "百年 30 大金融危机馆", "1929–2026 危机演化脉络与资产复盘", theme.rawRed) { router.push(.crisisMuseum(initialRegion: "全部")) }
+            hubDivider
+            groupedHubRow("calendar.day.timeline.left", "全球央行议息日历", "28 项关键宏观催化剂与议息节点追踪", theme.teal) { router.push(.macroCalendar(initialRegion: "全部")) }
+            hubDivider
+            groupedHubRow("book.closed.fill", "60 章机构投研百科", "宏观流动性 / 估值框架 / 量化实战离线书库", theme.purple) { router.push(.playbook(initialCat: "全部")) }
+            hubDivider
+            groupedHubRow("checkmark.shield.fill", "数据鲜度与通道诊断", "22 路并发实时数据源健康审计与一键刷新", theme.teal) { router.push(.dataHealthCenter) }
+        }.radarCard(padding: 0)
     }
 
-    private func hubTile(_ icon: String, _ title: String, _ sub: String, _ color: Color, action: @escaping () -> Void) -> some View {
+    private var hubDivider: some View {
+        Divider().overlay(theme.hairline).padding(.leading, 56)
+    }
+
+    private func groupedHubRow(_ icon: String, _ title: String, _ sub: String, _ color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: icon).font(.system(size: 16, weight: .bold)).foregroundStyle(color)
-                        .frame(width: 30, height: 30)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color.opacity(0.14)))
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.55))
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 32, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 8.5, style: .continuous).fill(color.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                    Text(sub).font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
                 }
-                Text(title).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                Text(sub).font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.5))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .radarCard(padding: 12)
-        }.buttonStyle(ScalePressStyle())
-    }
-
-    private func hubRow(icon: String, title: String, desc: String, color: Color) -> some View {
-        HStack(spacing: 13) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 13, style: .continuous).fill(color.opacity(0.16)).frame(width: 46, height: 46)
-                Image(systemName: icon).font(.system(size: 19, weight: .bold)).foregroundStyle(color)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                Text(desc).font(.system(size: 11.5)).lineSpacing(2.5).foregroundStyle(theme.inkMuted).multilineTextAlignment(.leading)
-            }
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkMuted)
-        }.radarCard(padding: 14)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private func legendDot(_ label: String, _ col: Color) -> some View {

@@ -174,7 +174,7 @@ struct SectorDetailView: View {
         allPeers.first { $0.code == sectorCode || $0.name == sectorName }
     }
 
-    /// 自动从 5,584 只 A 股 SQLite 数据库 + 426 全球旗舰库检索该板块领涨龙头与核心关联股
+    /// 自动从 5,504 只 A 股 SQLite 数据库 + 527 全球旗舰库检索该板块领涨龙头与核心关联股
     private var relatedStocks: [CNStockItem] {
         var found: [CNStockItem] = []
         var seen = Set<String>()

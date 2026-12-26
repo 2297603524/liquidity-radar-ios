@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 观潮 v8.0 APEX 全局多级信息架构与强类型路由系统
+// MARK: - 观潮 v10.0 全局多级信息架构与强类型路由系统
 // 页面容器形态严格分层：
 //   1. Push 全屏右滑入栈 (NavigationStack + AppRoute)：L2 列表/工作台 → L3 个股/危机/板块/章节深度页 → L4 策略回测/对比
 //   2. Bottom Sheet 底部抽屉 (.sheet + presentationDetents)：筛选面板、单因子/指标剖析、快速记账、自选管理、快讯速览
@@ -37,7 +37,7 @@ enum RootTab: Int, CaseIterable, Identifiable {
     }
 }
 
-/// 全部 27 条 L2 / L3 / L4 全屏 Push 强类型路由（0 死链 · 0 TODO · 全链路互跳）
+/// 全部 27 条 L2 / L3 / L4 全屏 Push 强类型路由（0 死链 · 全链路互跳）
 enum AppRoute: Hashable {
     case assetDetail(id: String, defaultRangeRaw: String = "1Y", isStep: Bool = false)
     case universeStockDetail(symbol: String, title: String, subtitle: String, market: String, currency: String, price: Double, pct: Double)
@@ -230,7 +230,7 @@ final class AppRouter: ObservableObject {
     }
 }
 
-// MARK: - 全局 Push 路由目标解析器（100% 实页渲染，0 死链、0 TODO 占位）
+// MARK: - 全局 Push 路由目标解析器（100% 实页渲染，0 死链）
 
 struct AppRouteDestinationView: View {
     @EnvironmentObject private var store: MarketStore

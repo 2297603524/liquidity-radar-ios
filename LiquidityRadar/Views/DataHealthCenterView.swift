@@ -96,7 +96,7 @@ struct DataHealthCenterView: View {
                         Divider().overlay(theme.hairline)
                         auditRow("BTC / 全球跨资产盘口", d.markets.btc.updated, "Bitstamp/腾讯") { router.push(.assetDetail(id: "btc")) }
                         Divider().overlay(theme.hairline)
-                        auditRow("SQLite 5,584股 & 426旗舰", dbStats.generatedAt + " + 实时叠加", "\(store.liveQuoteMap.count)只已叠实时价") { router.push(.globalFlagships(initialMarket: "ALL")) }
+                        auditRow("SQLite 5,504股 & 527旗舰", dbStats.generatedAt + " + 实时叠加", "\(store.liveQuoteMap.count)只已叠实时价") { router.push(.globalFlagships(initialMarket: "ALL")) }
                     }.radarCard()
                 }
 

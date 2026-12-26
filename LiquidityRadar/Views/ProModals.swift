@@ -56,8 +56,15 @@ struct GlobalSearchSheet: View {
         }.prefix(6))
     }
 
+    private var matchedCBonds: [AShareCBondItem] {
+        guard !q.isEmpty else { return [] }
+        return Array(UniverseDB.shared.fetchAShareCBonds(sortBy: "doubleLow").filter {
+            $0.name.lowercased().contains(q) || $0.code.contains(q) || $0.stockName.lowercased().contains(q)
+        }.prefix(8))
+    }
+
     private var totalHits: Int {
-        matchedAssets.count + matchedFlagships.count + matchedCNStocks.count + matchedCNFunds.count + matchedEva.count + matchedChapters.count + matchedCrises.count
+        matchedAssets.count + matchedFlagships.count + matchedCNStocks.count + matchedCNFunds.count + matchedCBonds.count + matchedEva.count + matchedChapters.count + matchedCrises.count
     }
 
     var body: some View {
@@ -84,7 +91,7 @@ struct GlobalSearchSheet: View {
                         RadarEmptyStateView(
                             icon: "magnifyingglass",
                             title: "全库未找到「\(query)」",
-                            message: "已检索 45 宏观资产、5,584 只 A股、2,121 只基金、426 只全球旗舰、63 只估值指数、60 章书库及 30 场危机。",
+                            message: "已检索 45 宏观资产、5,504 只 A股、2,041 只基金、527 只全球旗舰、304 只可转债、63 只估值指数、60 章书库及 30 场危机。",
                             primaryTitle: "清空搜索词",
                             primaryAction: { query = "" }
                         )
@@ -117,9 +124,16 @@ struct GlobalSearchSheet: View {
                 }
 
                 if !matchedFlagships.isEmpty {
-                    Section("全球 426 旗舰池 (\(matchedFlagships.count))") {
+                    Section("全球 527 旗舰池 (\(matchedFlagships.count))") {
                         ForEach(matchedFlagships) { u in
-                            let cur = u.market == "US" ? "$" : (u.market == "HK" ? "HK$" : (u.market == "FUT" ? "" : "¥"))
+                            let cur: String = {
+                                switch u.market {
+                                case "US", "CRYPTO": return "$"
+                                case "HK": return "HK$"
+                                case "FUT": return u.symbol.hasSuffix("0") ? "¥" : ""
+                                default: return "¥"
+                                }
+                            }()
                             Button {
                                 router.dismissOverlaysAndPush(.universeStockDetail(symbol: u.symbol, title: u.name, subtitle: "\(u.market) · \(u.sector) · \(u.barsCount)日K", market: u.market, currency: cur, price: u.price, pct: u.pct1d))
                             } label: {
@@ -139,7 +153,7 @@ struct GlobalSearchSheet: View {
                 }
 
                 if !matchedCNStocks.isEmpty {
-                    Section("A 股全市场 5,584 股 (\(matchedCNStocks.count))") {
+                    Section("A 股全市场 5,504 股 (\(matchedCNStocks.count))") {
                         ForEach(matchedCNStocks) { st in
                             Button {
                                 router.dismissOverlaysAndPush(.universeStockDetail(symbol: st.symbol, title: st.name, subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿", market: "CN", currency: "¥", price: st.price, pct: st.pct))
@@ -152,6 +166,29 @@ struct GlobalSearchSheet: View {
                                     Spacer()
                                     Text("¥\(Fmt.num(st.price, digits: 2))").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
                                     Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                                }
+                            }
+                        }
+                    }
+                    .listRowBackground(theme.glassListRow)
+                }
+
+                if !matchedCBonds.isEmpty {
+                    Section("可转债双低 (\(matchedCBonds.count))") {
+                        ForEach(matchedCBonds) { cb in
+                            Button {
+                                let targetSym = cb.stockSymbol.isEmpty ? cb.symbol : cb.stockSymbol
+                                let targetTitle = cb.stockName.isEmpty ? cb.name : cb.stockName
+                                router.dismissOverlaysAndPush(.universeStockDetail(symbol: targetSym, title: targetTitle, subtitle: "可转债 \(cb.name) (\(cb.code)) · 双低 \(Fmt.num(cb.doubleLow, digits: 1))", market: "CN", currency: "¥", price: cb.price, pct: cb.chgPct))
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(cb.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                                        Text("\(cb.code) · 双低 \(Fmt.num(cb.doubleLow, digits: 1)) · 溢价 \(Fmt.signed(cb.premiumPct, digits: 1, suffix: "%"))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                    }
+                                    Spacer()
+                                    Text("¥\(Fmt.num(cb.price, digits: 2))").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                                    DeltaPill(text: Fmt.signed(cb.chgPct, digits: 2, suffix: "%"), direction: cb.chgPct >= 0 ? 1 : -1)
                                 }
                             }
                         }
@@ -236,7 +273,7 @@ struct GlobalSearchSheet: View {
             .background(AmbientCanvasBackground())
             .navigationTitle("全库 Omni-Search 秒搜")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜 5,584 A股 / 2,121 基金 / 426 全球旗舰 / 宏观 / 书库 / 危机")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜 5,504 A股 / 2,041 基金 / 527 全球旗舰 / 宏观 / 书库 / 危机")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() }.fontWeight(.semibold) } }
         }
     }
@@ -875,7 +912,7 @@ struct ProSettingsSheet: View {
 
                 Section("维护") {
                     Button(role: .destructive) { store.resetCacheToBundled() } label: {
-                        Label("恢复内置 v8.0 APEX 基线快照", systemImage: "arrow.counterclockwise")
+                        Label("恢复内置 v10.0 TITAN 基线快照", systemImage: "arrow.counterclockwise")
                     }
                     HStack {
                         Text("版本")

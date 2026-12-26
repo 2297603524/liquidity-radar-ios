@@ -269,7 +269,8 @@ enum DynamicAnalysisEngine {
             else { flowScore -= 7 }
             let flowStr = abs(sum5) >= 10000 ? Fmt.signed(sumYi, digits: 2, suffix: "亿") : Fmt.signed(sum5, digits: 0, suffix: "万")
             flowSummary = "近5日主力净流 \(flowStr)"
-            highlights.append("资金面：近 5 个交易日主力大单累计净\(sum5 >= 0 ? "流入" : "流出") \(flowStr)\(profile?.marginBalYi ?? 0 > 0 ? "，融资余额 \(Fmt.num(profile!.marginBalYi, digits: 2)) 亿" : "")。")
+            let marginNote = (profile?.marginBalYi ?? 0) > 0 ? "，融资余额 \(Fmt.num(profile?.marginBalYi, digits: 2)) 亿" : ""
+            highlights.append("资金面：近 5 个交易日主力大单累计净\(sum5 >= 0 ? "流入" : "流出") \(flowStr)\(marginNote)。")
         } else if let nb = risk?.northboundMvYi, nb > 0 {
             flowScore += 12
             flowSummary = "北向重仓 \(Fmt.num(nb, digits: 1)) 亿"

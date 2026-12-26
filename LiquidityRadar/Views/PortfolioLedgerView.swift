@@ -346,7 +346,7 @@ struct AddPositionSheet: View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 13) {
-                    TextField("搜索 5,584 A股 / 2,121 基金 / 426 全球旗舰（NVDA、茅台、腾讯）", text: $search)
+                    TextField("搜索 5,504 A股 / 2,041 基金 / 527 全球旗舰（NVDA、茅台、腾讯）", text: $search)
                         .padding(11).background(RoundedRectangle(cornerRadius: 11).fill(theme.cardSecondary)).foregroundStyle(theme.ink)
 
                     ScrollView(.horizontal, showsIndicators: false) {

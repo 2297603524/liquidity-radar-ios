@@ -89,7 +89,11 @@ struct PortfolioLabView: View {
             let mp = Dictionary(uniqueKeysWithValues: pts.map { ($0.dateStr, $0.value) })
             maps[id] = mp
             let keys = Set(mp.keys)
-            commonDates = commonDates == nil ? keys : commonDates!.intersection(keys)
+            if let existing = commonDates {
+                commonDates = existing.intersection(keys)
+            } else {
+                commonDates = keys
+            }
         }
         guard let dateSet = commonDates, dateSet.count >= 20 else { return nil }
         let sortedDates = dateSet.sorted()
@@ -109,8 +113,7 @@ struct PortfolioLabView: View {
             let d0 = sortedDates[i - 1], d1 = sortedDates[i]
             var portRet = 0.0
             for id in usedIds {
-                let p0 = maps[id]![d0]!, p1 = maps[id]![d1]!
-                if p0 > 0 {
+                if let p0 = maps[id]?[d0], let p1 = maps[id]?[d1], p0 > 0 {
                     portRet += (normalizedWeight(id) / wSum) * (p1 / p0 - 1.0)
                 }
             }
@@ -130,12 +133,15 @@ struct PortfolioLabView: View {
         for d in sortedDates {
             if let v = hsMap[d], v > 0 {
                 if benchBase == nil { benchBase = v }
-                benchPts.append(TimePoint(dateStr: d, value: ((v / benchBase!) * 10000).rounded() / 100))
+                if let base = benchBase, base > 0 {
+                    benchPts.append(TimePoint(dateStr: d, value: ((v / base) * 10000).rounded() / 100))
+                }
             }
         }
 
         let totalRet = navVal - 100.0
-        let years = max(0.25, (navPts.last!.date.timeIntervalSince(navPts.first!.date)) / (365.25 * 86400.0))
+        let spanSec = (navPts.last?.date.timeIntervalSince(navPts.first?.date ?? Date())) ?? 0
+        let years = max(0.25, spanSec / (365.25 * 86400.0))
         let cagr = (pow(max(navVal / 100.0, 0.01), 1.0 / years) - 1.0) * 100.0
         let meanR = dailyRets.reduce(0, +) / Double(max(dailyRets.count, 1))
         let varR = dailyRets.reduce(0) { $0 + ($1 - meanR) * ($1 - meanR) } / Double(max(dailyRets.count - 1, 1))

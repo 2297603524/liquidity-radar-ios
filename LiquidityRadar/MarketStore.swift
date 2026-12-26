@@ -13,7 +13,7 @@ final class MarketStore: ObservableObject {
     @Published var alerts: [PriceAlert] = []
     @Published var notificationsAuthorized: Bool = false
 
-    // v8.0 APEX: 7×24 实时财经电报流 + 全市场实时盘口叠加层
+    // v10.0 TITAN: 7×24 实时财经电报流 + 全市场实时盘口叠加层
     @Published var newsItems: [NewsWireItem] = []
     @Published var isLoadingNews: Bool = false
     @Published var newsError: String? = nil
@@ -122,7 +122,7 @@ final class MarketStore: ObservableObject {
         if let url = cacheURL { try? FileManager.default.removeItem(at: url) }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
         loadInitial()
-        showToast("已恢复 v8.0.0 APEX 内置完整基线快照")
+        showToast("已恢复 v10.0.0 APEX 内置完整基线快照")
     }
 
     private func persistCache() {
@@ -845,7 +845,7 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    /// 精确实时 A 股宽度（腾讯大盘成交 + 新浪 5,584 股二分法精确涨跌家数与涨跌停数）
+    /// 精确实时 A 股宽度（腾讯大盘成交 + 新浪 5,504 股二分法精确涨跌家数与涨跌停数）
     private nonisolated func fetchAShareBreadth() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
         do {
@@ -872,7 +872,7 @@ final class MarketStore: ObservableObject {
                 }
             }
 
-            // 二分法精确统计全市场 5,584 只 A 股实时上涨/下跌/平盘家数
+            // 二分法精确统计全市场 5,504 只 A 股实时上涨/下跌/平盘家数
             var exactUp: Int? = nil, exactDown: Int? = nil, exactFlat: Int? = nil, exactRatio: Double? = nil
             if let cntURL = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeStockCount?node=hs_a"),
                let (cntBytes, _) = try? await fastSession.data(from: cntURL),
@@ -908,7 +908,7 @@ final class MarketStore: ObservableObject {
             guard turnover > 100 || !idxRows.isEmpty else { throw URLError(.cannotParseResponse) }
             let df = DateFormatter(); df.dateFormat = "HH:mm"
             let nowStr = df.string(from: Date())
-            return (ChannelStatus(id: "13_breadth", name: "A 股实时涨跌宽度", ok: true, updated: nowStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "腾讯成交 + 新浪5584股二分"), { s in
+            return (ChannelStatus(id: "13_breadth", name: "A 股实时涨跌宽度", ok: true, updated: nowStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "腾讯成交 + 新浪5504股二分"), { s in
                 if turnover > 100 { s.capital.breadth.turnoverYi = (turnover * 10).rounded() / 10 }
                 if !idxRows.isEmpty { s.capital.breadth.indices = idxRows }
                 if let u = exactUp, let d = exactDown, let f = exactFlat, let r = exactRatio {
@@ -1437,7 +1437,7 @@ final class MarketStore: ObservableObject {
             "大宗与外汇：黄金 $\(Fmt.num(d.markets.gold.series.last?.value, digits: 1))，白银 $\(Fmt.num(d.markets.silver.series.last?.value, digits: 2))（金银比 \(Fmt.num(d.markets.goldSilverRatio.series.last?.value, digits: 1))），WTI $\(Fmt.num(d.markets.oil.series.last?.value, digits: 2))，DXY \(Fmt.num(d.markets.dxy.series.last?.value, digits: 2))，CNH \(Fmt.num(d.markets.usdcnh.series.last?.value, digits: 4))。",
             "估值洼地前三席：\(lows)。"
         ]
-        let share = "【观潮 v8.0 APEX · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        let share = "【观潮 v10.0 TITAN · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
         return DailyBriefModel(generatedDate: d.generatedAt, regimeTag: tag, headline: headline, executiveSummary: "基于 v2-Institutional 四维模型与 20+ 路实时金融通道合成。", bullets: bullets, shareText: share)
     }
 }

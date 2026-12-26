@@ -309,6 +309,28 @@ final class UniverseDB {
 
     var isAvailable: Bool { db != nil }
 
+    /// 0ms 单股实时价格与涨跌快照兜底（确保任意榜单跳转个股页首帧绝不闪 ¥0.00）
+    func fetchCNStockPriceSnapshot(symbolOrCode: String) -> (price: Double, pct: Double)? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return nil }
+        let code = symbolOrCode.lowercased()
+            .replacingOccurrences(of: "sh", with: "")
+            .replacingOccurrences(of: "sz", with: "")
+            .replacingOccurrences(of: "bj", with: "")
+        var stmt: OpaquePointer?
+        var res: (Double, Double)? = nil
+        if sqlite3_prepare_v2(db, "SELECT price, pct FROM stocks_cn WHERE code = ? OR symbol = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, code, -1, transient)
+            sqlite3_bind_text(stmt, 2, symbolOrCode, -1, transient)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                let p = sqlite3_column_double(stmt, 0)
+                if p > 0 { res = (p, sqlite3_column_double(stmt, 1)) }
+            }
+            sqlite3_finalize(stmt)
+        }
+        return res
+    }
+
     func colText(_ stmt: OpaquePointer?, _ idx: Int32) -> String {
         guard let c = sqlite3_column_text(stmt, idx) else { return "" }
         return String(cString: c)

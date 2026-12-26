@@ -321,7 +321,7 @@ struct AppUpdateCenterSheet: View {
                                 .font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                         }
 
-                        Text("行情、快讯与宏观数据已自动实时更新；如果扩充了全市场 5,584 股、426 全球旗舰历史 K 线、危机案例或 60 章书库，可在此直接热更新离线数据库，无需在全能签重新签名！")
+                        Text("行情、快讯与宏观数据已自动实时更新；如果扩充了全市场 5,504 股、527 全球旗舰历史 K 线、危机案例或 60 章书库，可在此直接热更新离线数据库，无需在全能签重新签名！")
                             .font(.system(size: 12.5)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary)
 
                         HStack(spacing: 8) {

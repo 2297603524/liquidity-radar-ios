@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 通用空状态 / 骨架加载 / 异常重试 / 筛选面板标签系统（v8.0 APEX）
+// MARK: - 通用空状态 / 骨架加载 / 异常重试 / 筛选面板标签系统（v10.0 TITAN）
 
 /// 顶级金融 App 质感空状态视图（含图标光环 + 明确原因 + 可执行主/次操作按钮，绝无死路）
 struct RadarEmptyStateView: View {

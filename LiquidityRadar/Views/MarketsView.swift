@@ -27,9 +27,8 @@ struct MarketsView: View {
 
                         if segment == 0 {
                             myWatchlistSection
-                            proLabBanners
-                            watchlistGroup(title: "A 股七大核心宽基（全量日K线）", ids: ["sh000001", "hs300", "sz399006", "sh000688", "sh000905", "sh000852", "sh000922"])
-                            watchlistGroup(title: "港股与美股五大旗舰（全量日K线）", ids: ["hkHSI", "hkHSTECH", "nasdaq", "usINX", "usDJI"])
+                            watchlistGroup(title: "A 股核心宽基（全量日K）", ids: ["sh000001", "hs300", "sz399006", "sh000688", "sh000905", "sh000852", "sh000922"])
+                            watchlistGroup(title: "港股与美股旗舰（全量日K）", ids: ["hkHSI", "hkHSTECH", "nasdaq", "usINX", "usDJI"])
                         } else if segment == 1 {
                             goldReserveBanner(d.markets.goldReserve)
                             watchlistGroup(title: "贵金属与全球能源大宗", ids: ["gold", "silver", "goldSilverRatio", "oil", "brent", "natgas"])

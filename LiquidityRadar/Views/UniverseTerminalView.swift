@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 1. L2 全屏 Push：全市场 5,584 A股 & 2,121 场内基金多因子选股终端 + 高级筛选抽屉 + 空状态 + 实时盘口叠加
+// MARK: - 1. L2 全屏 Push：全市场 5,504 A股 & 2,041 场内基金多因子选股终端 + 高级筛选抽屉 + 空状态 + 实时盘口叠加
 
 struct StockScreenerView: View {
     @EnvironmentObject private var store: MarketStore
@@ -79,7 +79,7 @@ struct StockScreenerView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                        TextField(mode == 0 ? "搜 5,584 A股（茅台、600519）" : "搜 2,121 基金（沪深300、黄金）", text: $query)
+                        TextField(mode == 0 ? "搜 5,504 A股（茅台、600519）" : "搜 2,041 基金（沪深300、黄金）", text: $query)
                             .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
                         if !query.isEmpty {
                             Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
@@ -213,7 +213,7 @@ struct StockScreenerView: View {
             await store.refreshLiveBatchQuotes(symbols: syms)
         }
         .background(AmbientCanvasBackground())
-        .navigationTitle("全市场 5,584 选股器")
+        .navigationTitle("全市场 5,504 选股器")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear {
@@ -312,7 +312,8 @@ struct StockScreenerView: View {
                             Circle().fill(theme.rawGreen).frame(width: 5.5, height: 5.5)
                         }
                     }
-                    Text("市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏") · PB \(Fmt.num(st.pb, digits: 2))\(prof != nil && prof!.roe != 0 ? " · ROE \(Fmt.num(prof!.roe, digits: 1))%" : "")")
+                    let roeTag = prof.flatMap { $0.roe != 0 ? " · ROE \(Fmt.num($0.roe, digits: 1))%" : nil } ?? ""
+                    Text("市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏") · PB \(Fmt.num(st.pb, digits: 2))\(roeTag)")
                         .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
                 }
                 Spacer()
@@ -616,8 +617,16 @@ struct UniverseStockDetailView: View {
         return isPrefix && market != "ETF" && market != "FUT"
     }
 
-    private var livePrice: Double { f10Bundle.orderBook?.price ?? store.liveQuote(for: symbol)?.price ?? bars.last?.close ?? price }
-    private var livePct: Double { f10Bundle.orderBook?.pct ?? store.liveQuote(for: symbol)?.pct ?? pct }
+    private var offlineSnap: (price: Double, pct: Double)? {
+        price <= 0 && isCNStock ? UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: symbol) : nil
+    }
+
+    private var livePrice: Double {
+        f10Bundle.orderBook?.price ?? store.liveQuote(for: symbol)?.price ?? bars.last?.close ?? (price > 0 ? price : (offlineSnap?.price ?? 0))
+    }
+    private var livePct: Double {
+        f10Bundle.orderBook?.pct ?? store.liveQuote(for: symbol)?.pct ?? (price > 0 ? pct : (offlineSnap?.pct ?? pct))
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {

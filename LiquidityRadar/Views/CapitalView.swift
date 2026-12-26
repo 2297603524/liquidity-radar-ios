@@ -340,7 +340,7 @@ struct CapitalView: View {
                     Text("6 大板块 ETF 近 20 日净流入").font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
                     Spacer()
                     Button { router.push(.stockScreener(initialMode: 1, initialPreset: "成交活跃")) } label: {
-                        Text("2,121 基金库 ›").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+                        Text("2,041 基金库 ›").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
                     }
                 }.padding(.horizontal, 2)
 

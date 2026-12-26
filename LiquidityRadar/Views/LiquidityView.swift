@@ -122,10 +122,10 @@ struct LiquidityView: View {
         }
         .radarCard(highlight: true)
 
-        SectionHeaderRow(title: "透明因子权重拆解（\(pack.factorCount)/\(pack.totalFactors) · 覆盖 \(Fmt.num(pack.coverage, digits: 0))%）", trailing: "全因子可点入详情")
+        SectionHeaderRow(title: "因子权重拆解（\(pack.factorCount)/\(pack.totalFactors)）", trailing: "点任意行看详情 ›")
 
-        VStack(spacing: 9) {
-            ForEach(pack.factors) { f in
+        VStack(spacing: 0) {
+            ForEach(Array(pack.factors.enumerated()), id: \.element.id) { idx, f in
                 Button {
                     if let aid = assetIdForFactor(f.key) {
                         router.push(.assetDetail(id: aid))
@@ -133,10 +133,14 @@ struct LiquidityView: View {
                         router.presentSheet(.drillDown(.factor(factor: f, indexName: title)))
                     }
                 } label: {
-                    factorCardBody(f, linked: true)
-                }.buttonStyle(ScalePressStyle())
+                    factorRowContent(f)
+                }.buttonStyle(.plain)
+                if idx < pack.factors.count - 1 {
+                    Divider().overlay(theme.hairline).padding(.leading, 15)
+                }
             }
         }
+        .radarCard(padding: 0)
     }
 
     private func assetIdForFactor(_ key: String) -> String? {
@@ -160,36 +164,28 @@ struct LiquidityView: View {
         }
     }
 
-    private func factorCardBody(_ f: LiquidityFactorItem, linked: Bool) -> some View {
+    private func factorRowContent(_ f: LiquidityFactorItem) -> some View {
         let ease = f.ease ?? 50
         let barCol = ease >= 60 ? theme.rawGreen : (ease <= 35 ? theme.rawRed : theme.accent)
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(f.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                Text(f.pillar).font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkSecondary)
-                    .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.cardSecondary))
-                Text(f.direction > 0 ? "正向" : "反向").font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(f.direction > 0 ? theme.rawGreen : theme.rawRed)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill((f.direction > 0 ? theme.rawGreen : theme.rawRed).opacity(0.14)))
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(f.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.ink)
+                Text(f.pillar).font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
                 Spacer()
-                Text("权重 \(Fmt.num(f.weight, digits: 0))%").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
-                if linked {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
-                }
+                Text("权重 \(Fmt.num(f.weight, digits: 0))%").font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                Text("\(Fmt.num(ease, digits: 1))分")
+                    .font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(barCol)
+                    .frame(width: 46, alignment: .trailing)
+                Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted.opacity(0.5))
             }
-
             HStack(spacing: 8) {
-                Text("现值 \(f.value.map { Fmt.num($0, digits: 2) + f.unit } ?? "—")")
-                    .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                ProgressBarSlim(ratio: ease / 100.0, color: barCol).frame(height: 6)
-                Text("\(Fmt.num(ease, digits: 1))分 · +\(Fmt.num(f.contribution, digits: 1))")
-                    .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(barCol)
+                Text(f.value.map { Fmt.num($0, digits: 2) + f.unit } ?? "—")
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).frame(width: 66, alignment: .leading)
+                ProgressBarSlim(ratio: ease / 100.0, color: barCol).frame(height: 4)
             }
-
-            Text(f.why).font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineSpacing(2.5)
         }
-        .radarCard(padding: 13)
+        .padding(.horizontal, 15).padding(.vertical, 11)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder

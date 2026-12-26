@@ -204,10 +204,8 @@ struct InteractiveSeriesChart: View {
                         crosshairHudPill(for: sel)
                             .padding(.top, 4)
                             .padding(.leading, 4)
-                            .transition(.opacity.combined(with: .scale(scale: 0.90, anchor: .topLeading)))
                     }
                 }
-                .animation(RadarMotion.snappy, value: scrubbed != nil)
             } else {
                 Text("暂无足够历史序列")
                     .font(.footnote)
@@ -258,9 +256,7 @@ struct InteractiveSeriesChart: View {
             Text(Fmt.num(pt.value, digits: digits) + unit)
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .monospacedDigit()
-                .contentTransition(.numericText())
                 .foregroundStyle(theme.ink)
-                .animation(RadarMotion.snappy, value: pt.value)
             if let dc = dayChg {
                 let dir = dc.delta > 0 ? 1 : (dc.delta < 0 ? -1 : 0)
                 let col = dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.inkMuted)
@@ -283,9 +279,7 @@ struct InteractiveSeriesChart: View {
                     Text(Fmt.num(activePoint?.value, digits: digits))
                         .font(.system(size: 27, weight: .bold, design: .monospaced))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
                         .foregroundStyle(theme.ink)
-                        .animation(RadarMotion.snappy, value: activePoint?.value)
                     if !unit.isEmpty {
                         Text(unit)
                             .font(.system(size: 13, weight: .medium))
@@ -293,7 +287,7 @@ struct InteractiveSeriesChart: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    Text(scrubbed != nil ? "● 锁定 \(scrubbed!.dateStr)" : "最新 \(sliced.last?.dateStr ?? "—") · 长按查值")
+                    Text(scrubbed.map { "● 锁定 \($0.dateStr)" } ?? "最新 \(sliced.last?.dateStr ?? "—") · 长按查值")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(scrubbed != nil ? accentColor : theme.inkMuted)
                         .lineLimit(1)
@@ -482,7 +476,7 @@ struct InteractiveSeriesChart: View {
     private static let fmtMonth: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "yy/MM"; return f
     }()
-    private static func formatAxisDate(_ date: Date, range: TimeRange) -> String {
+    fileprivate static func formatAxisDate(_ date: Date, range: TimeRange) -> String {
         switch range {
         case .m1, .m3: return fmtShort.string(from: date)
         default:       return fmtMonth.string(from: date)
@@ -557,12 +551,10 @@ struct DivergingBarChart: View {
                 let dir = (v ?? 0) > 0 ? 1 : ((v ?? 0) < 0 ? -1 : 0)
                 Text(Fmt.signed(v, digits: digits))
                     .font(.system(size: 22, weight: .bold, design: .monospaced)).monospacedDigit()
-                    .contentTransition(.numericText())
                     .foregroundStyle(dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.ink))
-                    .animation(RadarMotion.snappy, value: v)
                 Text(unit).font(.system(size: 12)).foregroundStyle(theme.inkMuted)
                 Spacer()
-                Text(scrubbed != nil ? "● \(scrubbed!.dateStr)" : (sliced.last?.dateStr ?? "—") + " · 长按")
+                Text(scrubbed.map { "● \($0.dateStr)" } ?? ((sliced.last?.dateStr ?? "—") + " · 长按"))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(scrubbed != nil ? theme.accent : theme.inkMuted)
             }
@@ -579,7 +571,17 @@ struct DivergingBarChart: View {
                         RuleMark(x: .value("选中", sel.date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2])).foregroundStyle(theme.accent)
                     }
                 }
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                        AxisValueLabel {
+                            if let dt = value.as(Date.self) {
+                                Text(InteractiveSeriesChart.formatAxisDate(dt, range: selectedRange))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(theme.inkMuted)
+                            }
+                        }
+                    }
+                }
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
                 .chartOverlay { proxy in
                     GeometryReader { geo in
@@ -653,7 +655,17 @@ struct DualSeriesChart: View {
                         RuleMark(x: .value("选中", ptA.date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(theme.accent)
                     }
                 }
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                        AxisValueLabel {
+                            if let dt = value.as(Date.self) {
+                                Text(InteractiveSeriesChart.formatAxisDate(dt, range: range))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(theme.inkMuted)
+                            }
+                        }
+                    }
+                }
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
                 .chartOverlay { proxy in
                     GeometryReader { geo in
@@ -690,9 +702,7 @@ struct DualSeriesChart: View {
             Text(Fmt.num(val, digits: digits) + unit)
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .monospacedDigit()
-                .contentTransition(.numericText())
                 .foregroundStyle(theme.ink)
-                .animation(RadarMotion.snappy, value: val)
         }
     }
 }
@@ -743,12 +753,12 @@ struct ComparisonOverlayChart: View {
                     HStack(spacing: 6) {
                         Circle().fill(lhsColor).frame(width: 8, height: 8)
                         Text(lhsTitle).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.ink)
-                        if let v = aCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).contentTransition(.numericText()).foregroundStyle(lhsColor).animation(RadarMotion.snappy, value: v) }
+                        if let v = aCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(lhsColor) }
                     }
                     HStack(spacing: 6) {
                         Circle().fill(rhsColor).frame(width: 8, height: 8)
                         Text(rhsTitle).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.ink)
-                        if let v = bCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).contentTransition(.numericText()).foregroundStyle(rhsColor).animation(RadarMotion.snappy, value: v) }
+                        if let v = bCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(rhsColor) }
                     }
                     if let d = aCur?.dateStr, scrubbedIdx != nil {
                         Text("● 追踪日期 \(d)").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.accent)
@@ -758,7 +768,7 @@ struct ComparisonOverlayChart: View {
                 if let r = pack.correlation {
                     let meta = corrTag(r)
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text("r = \(Fmt.signed(r, digits: 2))").font(.system(size: 15, weight: .bold, design: .monospaced)).contentTransition(.numericText()).foregroundStyle(meta.color).animation(RadarMotion.snappy, value: r)
+                        Text("r = \(Fmt.signed(r, digits: 2))").font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(meta.color)
                         Text(meta.text).font(.system(size: 10.5, weight: .bold)).foregroundStyle(meta.color)
                             .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(meta.color.opacity(0.14)))
                     }
@@ -774,7 +784,17 @@ struct ComparisonOverlayChart: View {
                         RuleMark(x: .value("T", pack.lhs[idx].date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(theme.accent)
                     }
                 }
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                        AxisValueLabel {
+                            if let dt = value.as(Date.self) {
+                                Text(InteractiveSeriesChart.formatAxisDate(dt, range: range))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(theme.inkMuted)
+                            }
+                        }
+                    }
+                }
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
                 .chartOverlay { proxy in
                     GeometryReader { geo in

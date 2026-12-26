@@ -223,7 +223,8 @@ extension Array where Element == TimePoint {
         guard rets.count >= 5 else { return nil }
         let mean = rets.reduce(0, +) / Double(rets.count)
         let variance = rets.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(rets.count - 1)
-        let spanDays = Swift.max(1.0, (last!.date.timeIntervalSince(first!.date)) / 86400.0)
+        guard let firstPt = first, let lastPt = last else { return nil }
+        let spanDays = Swift.max(1.0, (lastPt.date.timeIntervalSince(firstPt.date)) / 86400.0)
         let ppy = Swift.min(365.0, Swift.max(12.0, Double(rets.count) / (spanDays / 365.0)))
         return sqrt(variance) * sqrt(ppy) * 100.0
     }

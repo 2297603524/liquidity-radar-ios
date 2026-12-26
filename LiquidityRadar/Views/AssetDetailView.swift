@@ -44,7 +44,7 @@ struct AssetDetailView: View {
     }
 
     private var shareSummary: String {
-        "【观潮 v8.0 APEX】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
+        "【观潮 v10.0 TITAN】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
     }
 
     var body: some View {
