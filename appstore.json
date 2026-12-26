@@ -15,36 +15,36 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "9.0.25",
-      "versionDate": "2026-12-26T16:25:32+08:00",
-      "versionDescription": "观潮 v9.0.25 TITAN 巨量数据库旗舰更新：\n1. 100% 液态玻璃美学 + 120Hz ProMotion 丝滑动画 + 全新 3D 图标；\n2. 内置超 200MB+ 离线全市场 SQLite 数据库（全 A 股 5,504 股与 2,041 基金全量离线 K 线 + 8 季财报/股东/5年分红）；\n3. 新增 A 股全景中心（涨停连板/两融/预告/筹码/分红/解禁/IPO）+ 全球数据中心（12央行/46期货/16加密/龙虎大宗）；\n4. 任意 A 股点开即看 5 维 F10（分时+五档盘口+主力资金流+10期财报+十大股东+题材+公告研报）。",
+      "version": "9.0.27",
+      "versionDate": "2026-12-26T17:47:42+08:00",
+      "versionDescription": "观潮 v9.0.27 TITAN 巨量数据库旗舰更新：\n1. 100% 液态玻璃美学 + 120Hz ProMotion 丝滑动画 + 全新 3D 图标；\n2. 内置超 200MB+ 离线全市场 SQLite 数据库（全 A 股 5,504 股与 2,041 基金全量离线 K 线 + 8 季财报/股东/5年分红）；\n3. 新增 A 股全景中心（涨停连板/两融/预告/筹码/分红/解禁/IPO）+ 全球数据中心（12央行/46期货/16加密/龙虎大宗）；\n4. 任意 A 股点开即看 5 维 F10（分时+五档盘口+主力资金流+10期财报+十大股东+题材+公告研报）。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,584 A股多因子选股器、426 全球旗舰 10-16 年蜡烛 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v9.0.25/LiquidityRadar-v8.0.0.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v9.0.27/LiquidityRadar-v8.0.0.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 114660996,
+      "size": 116994404,
       "minOSVersion": "16.0",
       "izability": 0,
       "versions": [
         {
-          "version": "9.0.25",
-          "date": "2026-12-26T16:25:32+08:00",
-          "localizedDescription": "观潮 v9.0.25 TITAN 巨量数据库旗舰更新：\n1. 100% 液态玻璃美学 + 120Hz ProMotion 丝滑动画 + 全新 3D 图标；\n2. 内置超 200MB+ 离线全市场 SQLite 数据库（全 A 股 5,504 股与 2,041 基金全量离线 K 线 + 8 季财报/股东/5年分红）；\n3. 新增 A 股全景中心（涨停连板/两融/预告/筹码/分红/解禁/IPO）+ 全球数据中心（12央行/46期货/16加密/龙虎大宗）；\n4. 任意 A 股点开即看 5 维 F10（分时+五档盘口+主力资金流+10期财报+十大股东+题材+公告研报）。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v9.0.25/LiquidityRadar-v8.0.0.ipa",
-          "size": 114660996
+          "version": "9.0.27",
+          "date": "2026-12-26T17:47:42+08:00",
+          "localizedDescription": "观潮 v9.0.27 TITAN 巨量数据库旗舰更新：\n1. 100% 液态玻璃美学 + 120Hz ProMotion 丝滑动画 + 全新 3D 图标；\n2. 内置超 200MB+ 离线全市场 SQLite 数据库（全 A 股 5,504 股与 2,041 基金全量离线 K 线 + 8 季财报/股东/5年分红）；\n3. 新增 A 股全景中心（涨停连板/两融/预告/筹码/分红/解禁/IPO）+ 全球数据中心（12央行/46期货/16加密/龙虎大宗）；\n4. 任意 A 股点开即看 5 维 F10（分时+五档盘口+主力资金流+10期财报+十大股东+题材+公告研报）。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v9.0.27/LiquidityRadar-v8.0.0.ipa",
+          "size": 116994404
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v9.0.25 APEX 已发布",
-      "identifier": "news_9.0.25",
-      "date": "2026-12-26T16:25:32+08:00",
+      "title": "观潮 v9.0.27 APEX 已发布",
+      "identifier": "news_9.0.27",
+      "date": "2026-12-26T17:47:42+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v9.0.25 TITAN 巨量数据库旗舰更新：\n1. 100% 液态玻璃美学 + 120Hz ProMotion 丝滑动画 + 全新 3D 图标；\n2. 内置超 200MB+ 离线全市场 SQLite 数据库（全 A 股 5,504 股与 2,041 基金全量离线 K 线 + 8 季财报/股东/5年分红）；\n3. 新增 A 股全景中心（涨停连板/两融/预告/筹码/分红/解禁/IPO）+ 全球数据中心（12央行/46期货/16加密/龙虎大宗）；\n4. 任意 A 股点开即看 5 维 F10（分时+五档盘口+主力资金流+10期财报+十大股东+题材+公告研报）。",
+      "body": "观潮 v9.0.27 TITAN 巨量数据库旗舰更新：\n1. 100% 液态玻璃美学 + 120Hz ProMotion 丝滑动画 + 全新 3D 图标；\n2. 内置超 200MB+ 离线全市场 SQLite 数据库（全 A 股 5,504 股与 2,041 基金全量离线 K 线 + 8 季财报/股东/5年分红）；\n3. 新增 A 股全景中心（涨停连板/两融/预告/筹码/分红/解禁/IPO）+ 全球数据中心（12央行/46期货/16加密/龙虎大宗）；\n4. 任意 A 股点开即看 5 维 F10（分时+五档盘口+主力资金流+10期财报+十大股东+题材+公告研报）。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v9.0.25"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v9.0.27"
     }
   ]
 }
