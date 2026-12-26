@@ -325,7 +325,7 @@ struct InteractiveSeriesChart: View {
 
     private func indPill(_ label: String, active: Bool, color: Color, action: @escaping () -> Void) -> some View {
         Button {
-            haptics.selectionChanged()
+            RadarHaptics.selection()
             withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { action() }
         } label: {
             HStack(spacing: 4) {
