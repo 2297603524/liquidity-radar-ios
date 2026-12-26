@@ -28,8 +28,8 @@ struct CrisisDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 if let c = crisis {
                     let idx = allCrises.firstIndex(where: { $0.id == c.id }) ?? 0
                     let linked = linkedAssetIds(for: c)
@@ -170,8 +170,8 @@ struct PlaybookDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 if let ch = chapter {
                     let idx = allChapters.firstIndex(where: { $0.id == ch.id }) ?? 0
 
@@ -292,8 +292,8 @@ struct FullscreenChartModal: View {
         let series = store.series(for: assetId)
 
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if let d = dest {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {

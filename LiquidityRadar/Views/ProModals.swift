@@ -263,25 +263,34 @@ struct WatchlistManagerSheet: View {
         NavigationStack {
             List {
                 Section("点击星标添加或移出首页自选条（已选 \(store.watchlistIds.count) 项）") {
-                    ForEach(filtered) { asset in
-                        let starred = store.isWatched(asset.id)
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            store.toggleWatchlist(asset.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: starred ? "star.fill" : "star")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(starred ? theme.accent : theme.inkMuted)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(asset.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                                    Text(asset.subtitle).font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                    if filtered.isEmpty {
+                        RadarEmptyStateView(
+                            icon: "magnifyingglass",
+                            title: "未找到「\(query)」",
+                            message: "没有匹配的跨资产或宏观指标，点击下方恢复查看全部 45 项目录。",
+                            primaryTitle: "清空搜索"
+                        ) { query = "" }
+                    } else {
+                        ForEach(filtered) { asset in
+                            let starred = store.isWatched(asset.id)
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                store.toggleWatchlist(asset.id)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: starred ? "star.fill" : "star")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(starred ? theme.accent : theme.inkMuted)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(asset.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                                        Text(asset.subtitle).font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    let s = store.series(for: asset.id)
+                                    Text(Fmt.num(s.last?.value, digits: asset.digits) + asset.unit)
+                                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(theme.inkSecondary)
                                 }
-                                Spacer()
-                                let s = store.series(for: asset.id)
-                                Text(Fmt.num(s.last?.value, digits: asset.digits) + asset.unit)
-                                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(theme.inkSecondary)
                             }
                         }
                     }
@@ -289,11 +298,18 @@ struct WatchlistManagerSheet: View {
                 .listRowBackground(theme.card)
             }
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .background(AmbientCanvasBackground())
             .navigationTitle("管理自选观察")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "筛选 45 项跨资产与宏观指标")
-            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() }.fontWeight(.bold) } }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("恢复推荐") { store.restoreDefaultWatchlist() }
+                        .font(.system(size: 13.5, weight: .medium))
+                }
+                ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() }.fontWeight(.bold) }
+            }
         }
     }
 }
@@ -302,9 +318,11 @@ struct WatchlistManagerSheet: View {
 
 struct AlertCenterSheet: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var showCreate: Bool = false
+    @State private var showClearConfirm: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -314,15 +332,34 @@ struct AlertCenterSheet: View {
                     Section("已触发预警 (\(hits.count))") {
                         ForEach(hits) { alert in
                             let cur = store.series(for: alert.assetId).last?.value
-                            HStack(spacing: 12) {
-                                Image(systemName: "bell.badge.fill").font(.system(size: 18)).foregroundStyle(theme.rawRed)
+                            HStack(spacing: 10) {
+                                Image(systemName: "bell.badge.fill").font(.system(size: 17)).foregroundStyle(theme.rawRed)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("\(alert.assetTitle) \(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(alert.unit)")
-                                        .font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                                        .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
                                     Text("现值：\(Fmt.num(cur, digits: 2))\(alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
-                                        .font(.system(size: 12)).foregroundStyle(theme.rawRed)
+                                        .font(.system(size: 11.5)).foregroundStyle(theme.rawRed).lineLimit(1)
                                 }
-                            }.padding(.vertical, 3)
+                                Spacer(minLength: 6)
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        store.deleteAlert(id: alert.id)
+                                    }
+                                } label: {
+                                    Image(systemName: "trash.circle.fill")
+                                        .font(.system(size: 21))
+                                        .foregroundStyle(theme.rawRed.opacity(0.85))
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("删除预警")
+                            }
+                            .padding(.vertical, 3)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    withAnimation { store.deleteAlert(id: alert.id) }
+                                } label: { Label("删除", systemImage: "trash") }
+                            }
                         }
                     }
                     .listRowBackground(theme.card)
@@ -337,40 +374,88 @@ struct AlertCenterSheet: View {
                         Spacer()
                         Button(store.notificationsAuthorized ? "已开启" : "开启通知") { store.requestNotificationPermission() }
                             .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(store.notificationsAuthorized ? theme.rawGreen : theme.accent)
+                            .buttonStyle(.borderless)
                     }
                 }
                 .listRowBackground(theme.card)
 
-                Section("全部预警规则 (\(store.alerts.count))") {
+                Section {
                     if store.alerts.isEmpty {
                         RadarEmptyStateView(
                             icon: "bell.slash",
                             title: "尚未设置价格与宏观预警",
                             message: "点击左上角「新建」为黄金、VIX、实际利率或沪深300 ERP 添加阈值提醒。",
                             primaryTitle: "新建第一条预警",
-                            primaryAction: { showCreate = true }
+                            primaryAction: { showCreate = true },
+                            secondaryTitle: "恢复推荐预警",
+                            secondaryAction: { store.restoreDefaultAlerts() }
                         )
-                    }
-                    ForEach(store.alerts) { alert in
-                        let cur = store.series(for: alert.assetId).last?.value
-                        let hit = alert.isTriggered(currentValue: cur)
-                        HStack(spacing: 10) {
-                            Circle().fill(hit ? theme.rawRed : (alert.enabled ? theme.rawGreen : theme.inkMuted.opacity(0.4))).frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(alert.assetTitle).font(.system(size: 14.5, weight: .bold))
-                                    Text("\(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(alert.unit)")
-                                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(hit ? theme.rawRed : theme.accent)
+                    } else {
+                        ForEach(store.alerts) { alert in
+                            let cur = store.series(for: alert.assetId).last?.value
+                            let hit = alert.isTriggered(currentValue: cur)
+                            HStack(spacing: 10) {
+                                Circle().fill(hit ? theme.rawRed : (alert.enabled ? theme.rawGreen : theme.inkMuted.opacity(0.4))).frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(alert.assetTitle).font(.system(size: 14.5, weight: .bold)).lineLimit(1)
+                                        Text("\(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(alert.unit)")
+                                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(hit ? theme.rawRed : theme.accent)
+                                    }
+                                    Text("现值 \(Fmt.num(cur, digits: 2))\(alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
+                                        .font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
                                 }
-                                Text("现值 \(Fmt.num(cur, digits: 2))\(alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
-                                    .font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                Spacer(minLength: 4)
+                                Toggle("", isOn: Binding(get: { alert.enabled }, set: { _ in UIImpactFeedbackGenerator(style: .light).impactOccurred(); store.toggleAlert(id: alert.id) }))
+                                    .labelsHidden()
+                                    .scaleEffect(0.86)
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        store.deleteAlert(id: alert.id)
+                                    }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(theme.rawRed)
+                                        .frame(width: 30, height: 30)
+                                        .background(Circle().fill(theme.rawRed.opacity(0.12)))
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("删除预警")
                             }
-                            Spacer()
-                            Toggle("", isOn: Binding(get: { alert.enabled }, set: { _ in UIImpactFeedbackGenerator(style: .light).impactOccurred(); store.toggleAlert(id: alert.id) })).labelsHidden()
+                            .padding(.vertical, 2)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    withAnimation { store.deleteAlert(id: alert.id) }
+                                } label: { Label("删除", systemImage: "trash") }
+                            }
                         }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { store.deleteAlert(id: alert.id) } label: { Label("删除", systemImage: "trash") }
+                        .onDelete { offsets in
+                            let ids = offsets.compactMap { store.alerts.indices.contains($0) ? store.alerts[$0].id : nil }
+                            withAnimation {
+                                for id in ids { store.deleteAlert(id: id) }
+                            }
                         }
+                    }
+                } header: {
+                    HStack {
+                        Text("全部预警规则 (\(store.alerts.count))")
+                        Spacer()
+                        if !store.alerts.isEmpty {
+                            Button("清空全部") {
+                                showClearConfirm = true
+                            }
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.rawRed)
+                            .textCase(nil)
+                        }
+                    }
+                } footer: {
+                    if !store.alerts.isEmpty {
+                        Text("提示：点击每条预警右侧红色垃圾桶图标、向左滑动，或点击右上角「编辑」均可删除。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.inkMuted)
                     }
                 }
                 .listRowBackground(theme.card)
@@ -380,8 +465,27 @@ struct AlertCenterSheet: View {
             .navigationTitle("智能预警中心")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) { Button { showCreate = true } label: { Label("新建", systemImage: "plus.circle.fill") } }
-                ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() }.fontWeight(.semibold) }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button { showCreate = true } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.circle.fill")
+                            Text("新建")
+                        }.font(.system(size: 14, weight: .semibold))
+                    }
+                }
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    if !store.alerts.isEmpty {
+                        EditButton()
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    Button("完成") { dismiss() }.fontWeight(.semibold)
+                }
+            }
+            .confirmationDialog("确认清空全部 \(store.alerts.count) 条预警规则？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+                Button("清空全部预警", role: .destructive) {
+                    withAnimation { store.clearAllAlerts() }
+                }
+                Button("取消", role: .cancel) {}
             }
             .sheet(isPresented: $showCreate) {
                 CreateAlertSheet(initialAssetId: "gold").environmentObject(store).environment(\.radarTheme, theme).preferredColorScheme(theme.colorScheme)
@@ -491,8 +595,8 @@ struct CompareLabSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(presets, id: \.title) { p in
@@ -553,8 +657,8 @@ struct DailyBriefSheet: View {
         NavigationStack {
             Group {
                 if let brief = store.buildDailyBrief() {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LazyVStack(alignment: .leading, spacing: 14) {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text("APEX INSTITUTIONAL BRIEF").font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
@@ -605,12 +709,14 @@ struct DailyBriefSheet: View {
 struct ProSettingsSheet: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var updater: AppUpdateManager
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     @Binding var themeRaw: String
     @Binding var intlColors: Bool
     @AppStorage("lr.v5.syncPolicy") private var syncPolicyRaw: String = SyncPolicy.smart15m.rawValue
+    @State private var showUpdateCenter: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -689,7 +795,9 @@ struct ProSettingsSheet: View {
                                 Text("全量刷新").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.onAccent)
                                     .padding(.horizontal, 11).padding(.vertical, 6).background(Capsule().fill(theme.accent))
                             }
-                        }.disabled(store.isSyncing)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(store.isSyncing)
                     }
 
                     Button {
@@ -723,6 +831,44 @@ struct ProSettingsSheet: View {
                 }
                 .listRowBackground(theme.card)
 
+                Section("应用更新 · 全能签软件源 & 离线库热更新") {
+                    Button {
+                        showUpdateCenter = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.down.app.fill")
+                                .font(.system(size: 18))
+                                .foregroundStyle(theme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text("检查新版 / 全能签软件源 / 离线库热更新")
+                                        .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                                    if updater.hasNewerAppVersion {
+                                        Text("NEW").font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Capsule().fill(theme.rawRed))
+                                    }
+                                }
+                                Text(updater.lastCheckMessage)
+                                    .font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                        }
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = AppUpdateManager.cdnSourceURL
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        store.showToast("已复制全能签软件源链接，去全能签→软件源粘贴")
+                    } label: {
+                        Label("一键复制全能签专属软件源链接", systemImage: "doc.on.doc.fill")
+                            .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.accent)
+                    }
+                }
+                .listRowBackground(theme.card)
+
                 Section("维护") {
                     Button(role: .destructive) { store.resetCacheToBundled() } label: {
                         Label("恢复内置 v8.0 APEX 基线快照", systemImage: "arrow.counterclockwise")
@@ -730,7 +876,7 @@ struct ProSettingsSheet: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("v8.0.0 APEX · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Text("v\(updater.currentVersion) APEX · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                 }
                 .listRowBackground(theme.card)
@@ -740,6 +886,13 @@ struct ProSettingsSheet: View {
             .navigationTitle("终端设置与同步")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() }.fontWeight(.semibold) } }
+            .sheet(isPresented: $showUpdateCenter) {
+                AppUpdateCenterSheet()
+                    .environmentObject(store)
+                    .environmentObject(updater)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+            }
         }
     }
 }

@@ -299,7 +299,7 @@ struct RadarCardModifier: ViewModifier {
                                 lineWidth: 1
                             )
                     )
-                    .shadow(color: Color.black.opacity(theme.isDark ? 0.34 : 0.06), radius: 14, x: 0, y: 6)
+                    .shadow(color: Color.black.opacity(theme.isDark ? 0.20 : 0.05), radius: 7, x: 0, y: 3)
             )
     }
 }
@@ -307,25 +307,18 @@ struct RadarCardModifier: ViewModifier {
 struct ScalePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.972 : 1.0)
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.986 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }
 
 struct StaggeredAppear: ViewModifier {
     let delay: Double
-    @State private var shown = false
 
     func body(content: Content) -> some View {
+        // 避免在 ScrollView/LazyVStack 滚动中产生 y 轴位移动画与掉帧抖动
         content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 12)
-            .onAppear {
-                withAnimation(.spring(response: 0.52, dampingFraction: 0.84).delay(delay)) {
-                    shown = true
-                }
-            }
     }
 }
 

@@ -16,8 +16,8 @@ struct CapitalView: View {
     var body: some View {
         Group {
             if let cap = store.data?.capital {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
                             options: [(0, "行业概念"), (1, "个股港通"), (2, "两融"), (3, "ETF"), (4, "筹码")],
                             selection: $segment
@@ -194,7 +194,7 @@ struct CapitalView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("港股通南向十大成交活跃股").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("点击看买入/卖出多空博弈强度（亿港元 · \(hk[0].date)）").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                        Text("点击看买入/卖出多空博弈强度（亿港元 · \(hk.first?.date ?? "")）").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                     }
                     Spacer()
                 }

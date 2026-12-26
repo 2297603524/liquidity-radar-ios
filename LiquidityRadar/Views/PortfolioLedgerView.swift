@@ -64,6 +64,11 @@ final class PortfolioLedgerStore: ObservableObject {
         positions.removeAll { $0.id == id }
         save()
     }
+
+    func clearAll() {
+        positions.removeAll()
+        save()
+    }
 }
 
 struct PortfolioLedgerView: View {
@@ -74,6 +79,7 @@ struct PortfolioLedgerView: View {
     var hidesDock: Bool = true
 
     @State private var marketFilter: String = "ALL"
+    @State private var showClearConfirm: Bool = false
 
     private func fxToCNY(_ market: String) -> Double {
         let usdcnh = store.series(for: "usdcnh").last?.value ?? 7.20
@@ -124,8 +130,8 @@ struct PortfolioLedgerView: View {
             return sum > 0 ? (m, sum) : nil
         }
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("跨市场多币种总资产（折合人民币）").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
@@ -179,7 +185,17 @@ struct PortfolioLedgerView: View {
                     }
                 }
 
-                SectionHeaderRow(title: "持仓明细（点入直达 10 年 K 线与策略回测）", trailing: "实时价+汇率折算")
+                HStack {
+                    SectionHeaderRow(title: "持仓明细（点入直达 10 年 K 线与策略回测）", trailing: "")
+                    Spacer()
+                    if !ledger.positions.isEmpty {
+                        Button("清空") {
+                            showClearConfirm = true
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.rawRed)
+                    }
+                }
 
                 if shown.isEmpty {
                     RadarEmptyStateView(
@@ -225,11 +241,19 @@ struct PortfolioLedgerView: View {
                                     }.buttonStyle(.plain)
                                     Spacer()
                                     Button {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        ledger.remove(id: row.pos.id)
+                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                        withAnimation(.easeOut(duration: 0.2)) {
+                                            ledger.remove(id: row.pos.id)
+                                        }
+                                        store.showToast("已删除持仓：\(row.pos.name)")
                                     } label: {
-                                        Image(systemName: "trash").font(.system(size: 12.5)).foregroundStyle(theme.inkMuted.opacity(0.75))
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundStyle(theme.rawRed)
+                                            .frame(width: 30, height: 30)
+                                            .background(Circle().fill(theme.rawRed.opacity(0.12)))
                                     }
+                                    .accessibilityLabel("删除持仓")
                                 }
 
                                 HStack {
@@ -253,6 +277,13 @@ struct PortfolioLedgerView: View {
         .navigationTitle("实盘持仓与盈亏账本")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .confirmationDialog("确认清空全部 \(ledger.positions.count) 笔持仓记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+            Button("清空全部持仓", role: .destructive) {
+                withAnimation { ledger.clearAll() }
+                store.showToast("已清空全部持仓记录")
+            }
+            Button("取消", role: .cancel) {}
+        }
         .task {
             await store.refreshLiveBatchQuotes(symbols: ledger.positions.map { ($0.symbol, $0.market) })
         }
@@ -272,15 +303,42 @@ struct AddPositionSheet: View {
     @State private var sharesStr: String = "100"
     @State private var costStr: String = "1500"
 
-    private var matches: [UniverseAssetItem] {
-        Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", query: search, sortBy: "trend").prefix(14))
+    private struct PickCandidate: Identifiable {
+        let id: String
+        let symbol: String
+        let name: String
+        let market: String
+        let price: Double
+    }
+
+    private var matches: [PickCandidate] {
+        var seen = Set<String>()
+        var out: [PickCandidate] = []
+        for u in UniverseDB.shared.queryUniverseAssets(market: "ALL", query: search, sortBy: "trend").prefix(12) {
+            if seen.insert(u.symbol).inserted {
+                out.append(PickCandidate(id: u.symbol, symbol: u.symbol, name: u.name, market: u.market, price: u.price))
+            }
+        }
+        if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            for s in UniverseDB.shared.queryCNStocks(query: search, preset: .hotAmount, sort: .amountDesc, limit: 8) {
+                if seen.insert(s.symbol).inserted {
+                    out.append(PickCandidate(id: s.symbol, symbol: s.symbol, name: s.name, market: "CN", price: s.price))
+                }
+            }
+            for f in UniverseDB.shared.queryCNFunds(query: search, limit: 6) {
+                if seen.insert(f.symbol).inserted {
+                    out.append(PickCandidate(id: f.symbol, symbol: f.symbol, name: f.name, market: "ETF", price: f.price))
+                }
+            }
+        }
+        return out
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 13) {
-                    TextField("搜索全球 426 旗舰标的（如 NVDA、茅台、腾讯、黄金ETF）", text: $search)
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 13) {
+                    TextField("搜索 5,584 A股 / 2,121 基金 / 426 全球旗舰（NVDA、茅台、腾讯）", text: $search)
                         .padding(11).background(RoundedRectangle(cornerRadius: 11).fill(theme.cardSecondary)).foregroundStyle(theme.ink)
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -332,15 +390,23 @@ struct AddPositionSheet: View {
                     }.buttonStyle(ScalePressStyle())
                 }.padding(16)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(AmbientCanvasBackground())
             .navigationTitle("新增持仓记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("取消") { dismiss() } } }
             .onAppear {
-                if let sym = initialSymbol, !sym.isEmpty,
-                   let hit = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first {
+                guard let sym = initialSymbol, !sym.isEmpty else { return }
+                if let hit = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame })
+                    ?? UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first {
                     selectedSymbol = hit.symbol; selectedName = hit.name; selectedMarket = hit.market
                     costStr = Fmt.num(hit.price, digits: 2).replacingOccurrences(of: ",", with: "")
+                } else if let st = UniverseDB.shared.queryCNStocks(query: sym, preset: .hotAmount, sort: .amountDesc, limit: 3).first {
+                    selectedSymbol = st.symbol; selectedName = st.name; selectedMarket = "CN"
+                    costStr = Fmt.num(st.price, digits: 2).replacingOccurrences(of: ",", with: "")
+                } else if let fn = UniverseDB.shared.queryCNFunds(query: sym, limit: 3).first {
+                    selectedSymbol = fn.symbol; selectedName = fn.name; selectedMarket = "ETF"
+                    costStr = Fmt.num(fn.price, digits: 3).replacingOccurrences(of: ",", with: "")
                 }
             }
         }

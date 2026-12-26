@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import zlib
 
 // MARK: - v7.0 OMEGA 全市场金融数据库模型（原生 SQLite3 零延迟直读）
 
@@ -139,6 +140,15 @@ final class UniverseDB {
     private var db: OpaquePointer?
     private let lock = NSLock()
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    private(set) var isUsingHotUpdatedDB: Bool = false
+
+    private var hotDBURL: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = docs.appendingPathComponent("LiquidityRadarV8", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("titan_universe_hot.db")
+    }
 
     private init() {
         openDatabase()
@@ -149,6 +159,28 @@ final class UniverseDB {
     }
 
     private func openDatabase() {
+        if let ptr = db {
+            sqlite3_close(ptr)
+            db = nil
+        }
+        isUsingHotUpdatedDB = false
+
+        // 优先加载 App 内热更新后的离线全市场数据库
+        let fm = FileManager.default
+        if fm.fileExists(atPath: hotDBURL.path),
+           let attrs = try? fm.attributesOfItem(atPath: hotDBURL.path),
+           let sz = attrs[.size] as? NSNumber, sz.int64Value > 1_000_000 {
+            var ptr: OpaquePointer?
+            if sqlite3_open_v2(hotDBURL.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
+                db = ptr
+                isUsingHotUpdatedDB = true
+                return
+            } else if let p = ptr {
+                sqlite3_close(p)
+            }
+        }
+
+        // 回退到随包内置的 titan_universe.db
         guard let url = Bundle.main.url(forResource: "titan_universe", withExtension: "db") else { return }
         var ptr: OpaquePointer?
         if sqlite3_open_v2(url.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
@@ -156,6 +188,83 @@ final class UniverseDB {
         } else if let p = ptr {
             sqlite3_close(p)
         }
+    }
+
+    /// 流式解压下载的 .db.gz 并完成 SQLite 完整性校验后原子热替换（免重装 IPA、免重签，仅占 64KB 内存）
+    func installHotDatabase(fromGzippedFile gzURL: URL) -> Bool {
+        let fm = FileManager.default
+        let tmpDB = hotDBURL.deletingLastPathComponent().appendingPathComponent("titan_universe_tmp.db")
+        try? fm.removeItem(at: tmpDB)
+        guard fm.createFile(atPath: tmpDB.path, contents: nil),
+              let outHandle = try? FileHandle(forWritingTo: tmpDB) else { return false }
+
+        var okDecompress = false
+        if let gz = gzopen(gzURL.path, "rb") {
+            defer { gzclose(gz) }
+            var buf = [UInt8](repeating: 0, count: 65536)
+            var totalBytes = 0
+            var readErr = false
+            while true {
+                let n = gzread(gz, &buf, UInt32(buf.count))
+                if n < 0 { readErr = true; break }
+                if n == 0 { break }
+                outHandle.write(Data(bytes: buf, count: Int(n)))
+                totalBytes += Int(n)
+            }
+            okDecompress = (!readErr && totalBytes > 1_000_000)
+        }
+        try? outHandle.close()
+        guard okDecompress else {
+            try? fm.removeItem(at: tmpDB)
+            return false
+        }
+
+        // 校验 SQLite 魔数与核心表可读性
+        var testPtr: OpaquePointer?
+        var validCount = 0
+        if sqlite3_open_v2(tmpDB.path, &testPtr, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(testPtr, "SELECT COUNT(*) FROM universe_assets", -1, &stmt, nil) == SQLITE_OK {
+                if sqlite3_step(stmt) == SQLITE_ROW {
+                    validCount = Int(sqlite3_column_int(stmt, 0))
+                }
+                sqlite3_finalize(stmt)
+            }
+            sqlite3_close(testPtr)
+        }
+        guard validCount >= 100 else {
+            try? fm.removeItem(at: tmpDB)
+            return false
+        }
+
+        lock.lock()
+        defer { lock.unlock() }
+        if let ptr = db {
+            sqlite3_close(ptr)
+            db = nil
+        }
+        try? fm.removeItem(at: hotDBURL)
+        do {
+            try fm.moveItem(at: tmpDB, to: hotDBURL)
+            openDatabase()
+            return db != nil
+        } catch {
+            try? fm.removeItem(at: tmpDB)
+            openDatabase()
+            return false
+        }
+    }
+
+    /// 清除热更新库，恢复随包内置离线数据库
+    func resetToBundledDatabase() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let ptr = db {
+            sqlite3_close(ptr)
+            db = nil
+        }
+        try? FileManager.default.removeItem(at: hotDBURL)
+        openDatabase()
     }
 
     var isAvailable: Bool { db != nil }

@@ -9,6 +9,97 @@ struct ChartRefLine: Identifiable {
     let color: Color
 }
 
+/// 顶级金融 App 标准图表查值手势层（UIKit UILongPressGestureRecognizer）：
+/// - 上下快速/慢速滑动 ScrollView 时 0 延迟让位给 UIScrollView（allowableMovement = 8pt），绝不卡顿/锁死滚动
+/// - 静止长按 0.24s 后触发震动并精准锁定十字准星，平滑拖动查值，松手自动释放
+struct ChartScrubOverlay: UIViewRepresentable {
+    let onBegin: (CGPoint) -> Void
+    let onChange: (CGPoint) -> Void
+    let onEnd: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onBegin: onBegin, onChange: onChange, onEnd: onEnd)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = true
+
+        let lp = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        lp.minimumPressDuration = 0.24
+        lp.allowableMovement = 8.0
+        lp.cancelsTouchesInView = false
+        lp.delaysTouchesBegan = false
+        lp.delegate = context.coordinator
+        view.addGestureRecognizer(lp)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onBegin = onBegin
+        context.coordinator.onChange = onChange
+        context.coordinator.onEnd = onEnd
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onBegin: (CGPoint) -> Void
+        var onChange: (CGPoint) -> Void
+        var onEnd: () -> Void
+        private weak var lockedScrollView: UIScrollView?
+
+        init(onBegin: @escaping (CGPoint) -> Void, onChange: @escaping (CGPoint) -> Void, onEnd: @escaping () -> Void) {
+            self.onBegin = onBegin
+            self.onChange = onChange
+            self.onEnd = onEnd
+        }
+
+        deinit {
+            lockedScrollView?.isScrollEnabled = true
+        }
+
+        private func findEnclosingScrollView(from view: UIView) -> UIScrollView? {
+            var cur: UIView? = view.superview
+            while let v = cur {
+                if let sv = v as? UIScrollView, sv.contentSize.height > sv.bounds.height + 1 {
+                    return sv
+                }
+                cur = v.superview
+            }
+            return nil
+        }
+
+        @objc func handleLongPress(_ gr: UILongPressGestureRecognizer) {
+            guard let view = gr.view else { return }
+            let loc = gr.location(in: view)
+            switch gr.state {
+            case .began:
+                gr.cancelsTouchesInView = true
+                if let sv = findEnclosingScrollView(from: view) {
+                    lockedScrollView = sv
+                    sv.isScrollEnabled = false
+                }
+                onBegin(loc)
+                onChange(loc)
+            case .changed:
+                onChange(loc)
+            case .ended, .cancelled, .failed:
+                gr.cancelsTouchesInView = false
+                lockedScrollView?.isScrollEnabled = true
+                lockedScrollView = nil
+                onEnd()
+            default:
+                break
+            }
+        }
+
+        // 未长按激活前允许与父级 ScrollView 同步识别，垂直滑动立刻响应不卡顿；长按激活后锁定滚动专心查值
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            return gestureRecognizer.state == .possible
+        }
+    }
+}
+
 // MARK: - 1. 专业级交互主图（不卡滚动长按 0.14s 锁十字准星 + 悬浮毛玻璃 HUD + MA/BOLL/分位/全屏）
 
 struct InteractiveSeriesChart: View {
@@ -331,39 +422,29 @@ struct InteractiveSeriesChart: View {
         }
         .chartOverlay { proxy in
             GeometryReader { geo in
-                Rectangle().fill(.clear).contentShape(Rectangle())
-                    .gesture(
-                        LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
-                            .sequenced(before: DragGesture(minimumDistance: 0))
-                            .onChanged { value in
-                                switch value {
-                                case .second(true, let drag):
-                                    if !isScrubbing {
-                                        isScrubbing = true
-                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                    }
-                                    if let drag = drag {
-                                        let plot = geo[proxy.plotAreaFrame]
-                                        let clampedX = min(max(drag.location.x - plot.origin.x, 0), plot.width)
-                                        if let targetDate: Date = proxy.value(atX: clampedX),
-                                           let nearest = nearestPoint(to: targetDate, in: displayPoints) {
-                                            if nearest.dateStr != lastHapticDate {
-                                                lastHapticDate = nearest.dateStr
-                                                haptics.selectionChanged()
-                                            }
-                                            scrubbed = nearest
-                                        }
-                                    }
-                                default:
-                                    break
-                                }
+                ChartScrubOverlay(
+                    onBegin: { _ in
+                        isScrubbing = true
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    },
+                    onChange: { loc in
+                        let plot = geo[proxy.plotAreaFrame]
+                        let clampedX = min(max(loc.x - plot.origin.x, 0), plot.width)
+                        if let targetDate: Date = proxy.value(atX: clampedX),
+                           let nearest = nearestPoint(to: targetDate, in: displayPoints) {
+                            if nearest.dateStr != lastHapticDate {
+                                lastHapticDate = nearest.dateStr
+                                haptics.selectionChanged()
                             }
-                            .onEnded { _ in
-                                isScrubbing = false
-                                scrubbed = nil
-                                lastHapticDate = ""
-                            }
-                    )
+                            scrubbed = nearest
+                        }
+                    },
+                    onEnd: {
+                        isScrubbing = false
+                        scrubbed = nil
+                        lastHapticDate = ""
+                    }
+                )
             }
         }
     }
@@ -480,30 +561,21 @@ struct DivergingBarChart: View {
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
                 .chartOverlay { proxy in
                     GeometryReader { geo in
-                        Rectangle().fill(.clear).contentShape(Rectangle())
-                            .gesture(
-                                LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
-                                    .sequenced(before: DragGesture(minimumDistance: 0))
-                                    .onChanged { value in
-                                        switch value {
-                                        case .second(true, let drag):
-                                            if !isScrubbing {
-                                                isScrubbing = true
-                                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                            }
-                                            if let drag = drag {
-                                                let plot = geo[proxy.plotAreaFrame]
-                                                let x = min(max(drag.location.x - plot.origin.x, 0), plot.width)
-                                                if let d: Date = proxy.value(atX: x),
-                                                   let near = sliced.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
-                                                    if scrubbed?.dateStr != near.dateStr { haptics.selectionChanged(); scrubbed = near }
-                                                }
-                                            }
-                                        default: break
-                                        }
-                                    }
-                                    .onEnded { _ in isScrubbing = false; scrubbed = nil }
-                            )
+                        ChartScrubOverlay(
+                            onBegin: { _ in
+                                isScrubbing = true
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            },
+                            onChange: { loc in
+                                let plot = geo[proxy.plotAreaFrame]
+                                let x = min(max(loc.x - plot.origin.x, 0), plot.width)
+                                if let d: Date = proxy.value(atX: x),
+                                   let near = sliced.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
+                                    if scrubbed?.dateStr != near.dateStr { haptics.selectionChanged(); scrubbed = near }
+                                }
+                            },
+                            onEnd: { isScrubbing = false; scrubbed = nil }
+                        )
                     }
                 }
                 .frame(height: height)
@@ -562,30 +634,21 @@ struct DualSeriesChart: View {
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
                 .chartOverlay { proxy in
                     GeometryReader { geo in
-                        Rectangle().fill(.clear).contentShape(Rectangle())
-                            .gesture(
-                                LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
-                                    .sequenced(before: DragGesture(minimumDistance: 0))
-                                    .onChanged { value in
-                                        switch value {
-                                        case .second(true, let drag):
-                                            if !isScrubbing {
-                                                isScrubbing = true
-                                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                            }
-                                            if let drag = drag {
-                                                let plot = geo[proxy.plotAreaFrame]
-                                                let x = min(max(drag.location.x - plot.origin.x, 0), plot.width)
-                                                if let target: Date = proxy.value(atX: x),
-                                                   let near = dispA.min(by: { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }) {
-                                                    if scrubbedDate != near.dateStr { haptics.selectionChanged(); scrubbedDate = near.dateStr }
-                                                }
-                                            }
-                                        default: break
-                                        }
-                                    }
-                                    .onEnded { _ in isScrubbing = false; scrubbedDate = nil }
-                            )
+                        ChartScrubOverlay(
+                            onBegin: { _ in
+                                isScrubbing = true
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            },
+                            onChange: { loc in
+                                let plot = geo[proxy.plotAreaFrame]
+                                let x = min(max(loc.x - plot.origin.x, 0), plot.width)
+                                if let target: Date = proxy.value(atX: x),
+                                   let near = dispA.min(by: { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }) {
+                                    if scrubbedDate != near.dateStr { haptics.selectionChanged(); scrubbedDate = near.dateStr }
+                                }
+                            },
+                            onEnd: { isScrubbing = false; scrubbedDate = nil }
+                        )
                     }
                 }
                 .frame(height: height)
@@ -687,34 +750,25 @@ struct ComparisonOverlayChart: View {
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
                 .chartOverlay { proxy in
                     GeometryReader { geo in
-                        Rectangle().fill(.clear).contentShape(Rectangle())
-                            .gesture(
-                                LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
-                                    .sequenced(before: DragGesture(minimumDistance: 0))
-                                    .onChanged { value in
-                                        switch value {
-                                        case .second(true, let drag):
-                                            if !isScrubbing {
-                                                isScrubbing = true
-                                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                            }
-                                            if let drag = drag {
-                                                let plot = geo[proxy.plotAreaFrame]
-                                                let x = min(max(drag.location.x - plot.origin.x, 0), plot.width)
-                                                if let d: Date = proxy.value(atX: x) {
-                                                    var best = 0, bestDist = Double.greatestFiniteMagnitude
-                                                    for (i, pt) in pack.lhs.enumerated() {
-                                                        let dist = abs(pt.date.timeIntervalSince(d))
-                                                        if dist < bestDist { bestDist = dist; best = i }
-                                                    }
-                                                    if scrubbedIdx != best { haptics.selectionChanged(); scrubbedIdx = best }
-                                                }
-                                            }
-                                        default: break
-                                        }
+                        ChartScrubOverlay(
+                            onBegin: { _ in
+                                isScrubbing = true
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            },
+                            onChange: { loc in
+                                let plot = geo[proxy.plotAreaFrame]
+                                let x = min(max(loc.x - plot.origin.x, 0), plot.width)
+                                if let d: Date = proxy.value(atX: x) {
+                                    var best = 0, bestDist = Double.greatestFiniteMagnitude
+                                    for (i, pt) in pack.lhs.enumerated() {
+                                        let dist = abs(pt.date.timeIntervalSince(d))
+                                        if dist < bestDist { bestDist = dist; best = i }
                                     }
-                                    .onEnded { _ in isScrubbing = false; scrubbedIdx = nil }
-                            )
+                                    if scrubbedIdx != best { haptics.selectionChanged(); scrubbedIdx = best }
+                                }
+                            },
+                            onEnd: { isScrubbing = false; scrubbedIdx = nil }
+                        )
                     }
                 }
                 .frame(height: height)

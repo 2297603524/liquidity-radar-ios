@@ -48,8 +48,8 @@ struct AssetDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text(dest.subtitle).font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.inkMuted)
@@ -201,8 +201,8 @@ struct EtfDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("\(fund.code) · \(fund.cat)").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
@@ -248,8 +248,8 @@ struct ValuationDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text(item.code).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)

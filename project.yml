@@ -16,13 +16,15 @@ targets:
           - "Resources/titan_universe.db.gz"
     dependencies:
       - sdk: libsqlite3.tbd
+      - sdk: libz.tbd
     info:
       path: LiquidityRadar/Info.plist
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 流动性雷达
         CFBundleShortVersionString: "8.0.0"
-        CFBundleVersion: "2026122520"
+        CFBundleVersion: "2026122619"
+        CADisableMinimumFrameDurationOnPhone: true
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UILaunchScreen:

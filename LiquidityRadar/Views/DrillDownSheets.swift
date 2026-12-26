@@ -94,8 +94,8 @@ struct DrillDownSheetView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     contentView
                 }
                 .padding(.horizontal, 16)
@@ -320,7 +320,10 @@ struct DrillDownSheetView: View {
                     ForEach(br.indices) { ix in
                         let aid = breadthCodeToAssetId(ix.code)
                         if let aid = aid, let dest = store.asset(for: aid) {
-                            NavigationLink { AssetDetailView(dest: dest, hidesDock: false) } label: {
+                            Button {
+                                dismiss()
+                                router.dismissOverlaysAndPush(.assetDetail(id: dest.id))
+                            } label: {
                                 breadthIdxRow(ix, linked: true)
                             }.buttonStyle(.plain)
                         } else {
@@ -443,7 +446,10 @@ struct DrillDownSheetView: View {
         Text("支柱成分因子明细（点击任意因子看底层历史曲线）").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.inkSecondary)
         ForEach(matched) { f in
             if let aid = factorToAssetId(f.key), let dest = store.asset(for: aid) {
-                NavigationLink { AssetDetailView(dest: dest, hidesDock: false) } label: {
+                Button {
+                    dismiss()
+                    router.dismissOverlaysAndPush(.assetDetail(id: dest.id))
+                } label: {
                     pillarFactorCard(f, showChevron: true)
                 }.buttonStyle(ScalePressStyle())
             } else {
@@ -608,7 +614,10 @@ struct DrillDownSheetView: View {
         }
 
         if let aid = m.linkedAssetId, let dest = store.asset(for: aid) {
-            NavigationLink { AssetDetailView(dest: dest, hidesDock: false) } label: {
+            Button {
+                dismiss()
+                router.dismissOverlaysAndPush(.assetDetail(id: dest.id))
+            } label: {
                 HStack {
                     Image(systemName: "chart.xyaxis.line").foregroundStyle(theme.accent)
                     Text("进入全屏 K 线 / 叠加对比 / 设预警").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
@@ -825,7 +834,10 @@ struct DrillDownSheetView: View {
             ForEach(displayFunds) { f in
                 let latest = f.series.last?.value
                 let chg20: Double? = (f.series.count >= 21 && latest != nil) ? (latest! - f.series[f.series.count - 21].value) : nil
-                NavigationLink { EtfDetailView(fund: f, hidesDock: false) } label: {
+                Button {
+                    dismiss()
+                    router.dismissOverlaysAndPush(.etfDetail(code: f.code))
+                } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(f.name).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
@@ -1187,7 +1199,10 @@ struct DrillDownSheetView: View {
         let s = store.series(for: asset.id)
         let pct = s.dayPct
         let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
-        return NavigationLink { AssetDetailView(dest: asset, hidesDock: false) } label: {
+        return Button {
+            dismiss()
+            router.dismissOverlaysAndPush(.assetDetail(id: asset.id))
+        } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(asset.title).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)

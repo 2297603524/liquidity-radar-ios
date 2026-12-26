@@ -27,8 +27,8 @@ struct MacroView: View {
     var body: some View {
         Group {
             if let d = store.data {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
                             options: [(0, "63 估值"), (1, "中国经济"), (2, "美债联储"), (3, "投研工坊")],
                             selection: $segment
@@ -48,6 +48,7 @@ struct MacroView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 98)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .refreshable { await store.refreshAll(silent: false) }
             } else {
                 RadarLoadingSkeletonView(rows: 5, message: "加载宏观估值与机构工作台…").padding(16)
@@ -238,8 +239,8 @@ struct MacroView: View {
 
     private var evaFilterSheet: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 11) {
                         VStack(spacing: 3) {
                             HStack { Text("PE 历史分位上限").font(.system(size: 13, weight: .bold)); Spacer(); Text("≤ \(Int(evaMaxPePct))%").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent) }

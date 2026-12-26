@@ -11,11 +11,13 @@ enum ActiveProSheet: String, Identifiable {
 struct RootTabView: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var updater: AppUpdateManager
     @Environment(\.radarTheme) private var theme
     @Binding var themeRaw: String
     @Binding var intlColors: Bool
 
     @StateObject private var dockState = DockVisibilityState()
+    @State private var visitedTabs: Set<RootTab> = [.overview]
     @Namespace private var dockNS
 
     /// 兼容旧子视图传递的 Binding，统一转发至 AppRouter 的 Full-Screen Modal 容器
@@ -71,7 +73,9 @@ struct RootTabView: View {
                 }
             }
             .environmentObject(dockState)
-            .animation(.easeOut(duration: 0.16), value: router.selectedTab)
+            .onChange(of: router.selectedTab) { newTab in
+                visitedTabs.insert(newTab)
+            }
 
             // 奢华悬浮毛玻璃底部 Dock（Push 二级/三级页时自动丝滑退场，返回 L1 顺滑回归）
             floatingGlassDock
@@ -120,10 +124,13 @@ struct RootTabView: View {
                     AddPositionSheet(initialSymbol: sym)
                 case .newsDetail(let item):
                     NewsDetailBottomSheet(item: item)
+                case .updateCenter:
+                    AppUpdateCenterSheet()
                 }
             }
             .environmentObject(store)
             .environmentObject(router)
+            .environmentObject(updater)
             .environmentObject(dockState)
             .environment(\.radarTheme, theme)
             .preferredColorScheme(theme.colorScheme)
@@ -150,6 +157,7 @@ struct RootTabView: View {
             }
             .environmentObject(store)
             .environmentObject(router)
+            .environmentObject(updater)
             .environmentObject(dockState)
             .environment(\.radarTheme, theme)
             .preferredColorScheme(theme.colorScheme)
@@ -158,14 +166,17 @@ struct RootTabView: View {
 
     @ViewBuilder
     private func tabShell<Content: View>(_ tab: RootTab, @ViewBuilder content: () -> Content) -> some View {
-        NavigationStack(path: router.bindingForTab(tab)) {
-            content()
-                .navigationDestination(for: AppRoute.self) { route in
-                    AppRouteDestinationView(route: route)
-                }
+        if visitedTabs.contains(tab) || router.selectedTab == tab {
+            NavigationStack(path: router.bindingForTab(tab)) {
+                content()
+                    .navigationDestination(for: AppRoute.self) { route in
+                        AppRouteDestinationView(route: route)
+                    }
+            }
+            .opacity(router.selectedTab == tab ? 1 : 0)
+            .allowsHitTesting(router.selectedTab == tab)
+            .zIndex(router.selectedTab == tab ? 1 : 0)
         }
-        .opacity(router.selectedTab == tab ? 1 : 0)
-        .allowsHitTesting(router.selectedTab == tab)
     }
 
     private var floatingGlassDock: some View {

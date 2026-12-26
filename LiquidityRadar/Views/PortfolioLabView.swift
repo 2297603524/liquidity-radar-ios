@@ -153,8 +153,8 @@ struct PortfolioLabView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 15) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 15) {
                 // 1. 华尔街大师预设一键载入
                 VStack(alignment: .leading, spacing: 9) {
                     SectionHeaderRow(title: "华尔街大师组合预设", trailing: "一键载入实算")
@@ -412,7 +412,9 @@ struct PortfolioLabView: View {
                     let contrib = w * shock
                     let c = contrib >= 0 ? theme.upRed : theme.downGreen
                     if let dest = store.asset(for: s.id) {
-                        NavigationLink { AssetDetailView(dest: dest) } label: {
+                        Button {
+                            router.push(.assetDetail(id: dest.id))
+                        } label: {
                             HStack {
                                 Text(s.label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.ink)
                                 Text("(\(Fmt.num(w * 100, digits: 0))%)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)

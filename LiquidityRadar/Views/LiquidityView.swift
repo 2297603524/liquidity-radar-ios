@@ -12,8 +12,8 @@ struct LiquidityView: View {
     var body: some View {
         Group {
             if let d = store.data {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
                             options: [(0, "GLI 全球"), (1, "CLI 中国"), (2, "美元净流动"), (3, "货币/SHIBOR")],
                             selection: $segment

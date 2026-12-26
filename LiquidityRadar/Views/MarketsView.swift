@@ -16,8 +16,8 @@ struct MarketsView: View {
     var body: some View {
         Group {
             if let d = store.data {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 16) {
                         myWatchlistSection
                         proLabBanners
                         goldReserveBanner(d.markets.goldReserve)

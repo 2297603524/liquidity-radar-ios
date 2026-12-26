@@ -35,6 +35,11 @@ jobs:
 
       - name: Decompress v8.0 SQLite Universe DB & Generate Xcode project
         run: |
+          APP_VER="8.0.${{ github.run_number }}"
+          BUILD_NUM="$(date +%Y%m%d)${{ github.run_number }}"
+          sed -i '' "s/CFBundleShortVersionString: \".*\"/CFBundleShortVersionString: \"${APP_VER}\"/" project.yml
+          sed -i '' "s/CFBundleVersion: \".*\"/CFBundleVersion: \"${BUILD_NUM}\"/" project.yml
+          echo "Injected version ${APP_VER} (${BUILD_NUM}) into project.yml"
           if [ -f LiquidityRadar/Resources/titan_universe.db.gz ]; then
             gunzip -kf LiquidityRadar/Resources/titan_universe.db.gz
             ls -lh LiquidityRadar/Resources/titan_universe.db
@@ -80,6 +85,89 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v8.0.${{ github.run_number }}
-          name: "流动性雷达 v8.0 APEX 全市场多级路由机构终端 (v8.0.${{ github.run_number }})"
-          body: "v8.0 APEX 全面重塑（纯原生 SwiftUI + 64.7MB 内嵌真离线全市场 SQLite）：1) 全局强类型多级路由 AppRouter（5 独立 NavigationPath 栈 + 24 条 Push 路由 + Bottom Sheet + Full-Screen Modal，0 死链 0 TODO）；2) 完整 L1→L2→L3→L4→L5 多级下钻（50 行业/30 概念板块成分股→个股 10 年 K 线→策略回测、30 危机全案深度页、60 章投研百科深度页、全屏横竖屏沉浸 K 线）；3) 全关键二级页补齐多条件筛选面板与空状态/骨架屏/错误重试横幅；4) 20 路原生并发防停更实时引擎（含 7×24 财经快讯流、全A精确涨跌/涨停跌停宽度、SHIBOR/GDP/新增信贷、50 港股旗舰全量补齐、美股前复权修正、实时多市场盘口叠加与 K 线尾盘自动拼接、数据保鲜健康巡检中心）。未签名纯原生 SwiftUI ARM64 .ipa。"
+          name: "流动性雷达 v8.0.${{ github.run_number }} APEX 全市场机构终端"
+          body: "流动性雷达 v8.0.${{ github.run_number }} APEX 纯原生 SwiftUI：1) 120Hz 顺滑滚动全面重构（UIKit ChartScrubOverlay 零延迟让位滚动 + 全页面 LazyVStack + 按需 Tab 懒挂载）；2) 智能预警中心支持每行红色删除按钮、左滑删除、批量编辑与一键清空；3) 全能签专属软件源自动更新 + App 内离线全市场数据库免重签热更新；4) 5,584 A股 + 2,121 基金 + 426 全球旗舰（含 50 港股巨头与美股前复权）106.6 万根真 K 线 + 20 路并发实时数据引擎。"
           files: LiquidityRadar-v8.0.0.ipa
+
+      - name: Auto-update 全能签 / AltStore Software Source (appstore.json)
+        run: |
+          export APP_VER="8.0.${{ github.run_number }}"
+          export IPA_SIZE=$(stat -f%z LiquidityRadar-v8.0.0.ipa)
+          export ISO_DATE=$(TZ=Asia/Shanghai date +"%Y-%m-%dT%H:%M:%S+08:00")
+          export REPO_SLUG="${{ github.repository }}"
+          export DL_URL="https://github.com/${REPO_SLUG}/releases/download/v${APP_VER}/LiquidityRadar-v8.0.0.ipa"
+          export ICON_URL="https://cdn.jsdelivr.net/gh/${REPO_SLUG}@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+          python3 - <<'PYEOF'
+          import json, os
+          ver = os.environ["APP_VER"]
+          repo = os.environ["REPO_SLUG"]
+          dl = os.environ["DL_URL"]
+          icon = os.environ["ICON_URL"]
+          iso = os.environ["ISO_DATE"]
+          sz = int(os.environ["IPA_SIZE"])
+          desc = (
+              f"v{ver} APEX 旗舰更新：\n"
+              "1. 全面优化上下滚动手势与 120Hz 丝滑流畅度（UIKit 原生查值层 + 全页 LazyVStack）；\n"
+              "2. 智能预警中心新增直接删除按钮、左滑删除、批量编辑与一键清空；\n"
+              "3. 新增 App 内版本检测、全能签自动软件源与离线全市场数据库免重签热更新；\n"
+              "4. 内置 5,584 A股 + 2,121 基金 + 426 全球旗舰（含 50 港股）106.6 万根 K 线 + 7×24 财经快讯。"
+          )
+          source = {
+              "name": "流动性雷达 · 官方专属软件源",
+              "identifier": "com.liquidityradar.repo",
+              "subtitle": "全市场宏观流动性与量化投研纯原生 iOS 终端",
+              "description": "流动性雷达官方软件源：每次发布新版本自动同步，全能签覆盖签名安装不丢持仓、预警与自选数据！",
+              "sourceURL": f"https://cdn.jsdelivr.net/gh/{repo}@main/appstore.json",
+              "iconURL": icon,
+              "sourceicon": icon,
+              "payURL": "",
+              "unlockURL": "",
+              "message": "流动性雷达官方软件源：每次发布新版本自动同步，全能签覆盖签名安装不丢持仓、预警与自选数据！",
+              "apps": [
+                  {
+                      "name": "流动性雷达",
+                      "bundleIdentifier": "com.liquidityradar.app",
+                      "developerName": "Liquidity Radar",
+                      "subtitle": "全市场机构宏观与量化终端",
+                      "version": ver,
+                      "versionDate": iso,
+                      "versionDescription": desc,
+                      "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,584 A股多因子选股器、426 全球旗舰 10-16 年蜡烛 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
+                      "downloadURL": dl,
+                      "iconURL": icon,
+                      "tintColor": "#E8B84B",
+                      "size": sz,
+                      "minOSVersion": "16.0",
+                      "izability": 0,
+                      "versions": [
+                          {
+                              "version": ver,
+                              "date": iso,
+                              "localizedDescription": desc,
+                              "downloadURL": dl,
+                              "size": sz,
+                          }
+                      ],
+                  }
+              ],
+              "news": [
+                  {
+                      "title": f"流动性雷达 v{ver} APEX 已发布",
+                      "identifier": f"news_{ver}",
+                      "date": iso,
+                      "author": "Liquidity Radar",
+                      "body": desc,
+                      "tintColor": "#E8B84B",
+                      "url": f"https://github.com/{repo}/releases/tag/v{ver}",
+                  }
+              ],
+          }
+          with open("appstore.json", "w", encoding="utf-8") as f:
+              json.dump(source, f, ensure_ascii=False, indent=2)
+          PYEOF
+          git checkout -- project.yml || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add appstore.json
+          git commit -m "chore: update appstore.json to v${APP_VER} [skip ci]" || true
+          git push origin HEAD:main || true

@@ -29,8 +29,8 @@ struct CrisisMuseumView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13.5)).foregroundStyle(theme.inkMuted)
                     TextField("搜索 30 场历史危机（如 次贷、滞胀、924、日元、2000）", text: $query)
@@ -138,8 +138,8 @@ struct MacroCalendarView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
@@ -220,8 +220,8 @@ struct MacroCalendarView: View {
         .onAppear { if !didInit { didInit = true; region = initialRegion } }
         .sheet(item: $selectedEvent) { ev in
             NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 9) {
                             HStack {
                                 Text(ev.region).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.accent)

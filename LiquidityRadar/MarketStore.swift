@@ -194,8 +194,37 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    func addAlert(_ alert: PriceAlert) { alerts.insert(alert, at: 0); saveAlerts() }
-    func deleteAlert(id: String) { alerts.removeAll { $0.id == id }; saveAlerts() }
+    func addAlert(_ alert: PriceAlert) {
+        alerts.insert(alert, at: 0)
+        saveAlerts()
+        showToast("已添加预警：\(alert.assetTitle)")
+    }
+
+    func deleteAlert(id: String) {
+        alerts.removeAll { $0.id == id }
+        saveAlerts()
+        showToast("已删除该预警规则")
+    }
+
+    func clearAllAlerts() {
+        alerts.removeAll()
+        saveAlerts()
+        showToast("已清空全部预警规则")
+    }
+
+    func restoreDefaultAlerts() {
+        alerts = [
+            PriceAlert(assetId: "vix", assetTitle: "VIX 恐慌指数", unit: "", condition: .above, threshold: 25.0, enabled: true, note: "情绪恐慌区间，逆向布局窗口"),
+            PriceAlert(assetId: "realYield", assetTitle: "10Y 实际利率", unit: "%", condition: .below, threshold: 2.0, enabled: true, note: "美元真实融资成本回落"),
+            PriceAlert(assetId: "hs300Erp", assetTitle: "沪深300 股债ERP", unit: "%", condition: .above, threshold: 6.2, enabled: true, note: "A 股进入极高配置性价比区间"),
+            PriceAlert(assetId: "gold", assetTitle: "COMEX 黄金", unit: "$", condition: .above, threshold: 3800.0, enabled: true, note: "金价新高突破"),
+            PriceAlert(assetId: "dxy", assetTitle: "美元指数 DXY", unit: "", condition: .below, threshold: 100.0, enabled: true, note: "美元走弱释放全球流动性"),
+            PriceAlert(assetId: "margin", assetTitle: "A 股两融余额", unit: "亿", condition: .above, threshold: 23000.0, enabled: true, note: "杠杆资金突破加速")
+        ]
+        saveAlerts()
+        showToast("已恢复 6 条推荐宏观预警")
+    }
+
     func toggleAlert(id: String) {
         if let idx = alerts.firstIndex(where: { $0.id == id }) {
             alerts[idx].enabled.toggle(); saveAlerts()

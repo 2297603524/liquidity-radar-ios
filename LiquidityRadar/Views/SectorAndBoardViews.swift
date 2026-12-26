@@ -40,8 +40,8 @@ struct SectorBoardView: View {
 
     var body: some View {
         let maxAbs = max(filtered.map { abs($0.netYi) }.max() ?? 1.0, 1.0)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
                 FluidSegmentedBar(
                     options: [(false, "全部行业 (\(store.data?.capital.titanFlow?.industriesAll.count ?? 0))"),
                               (true, "热门概念 (\(store.data?.capital.titanFlow?.concepts.count ?? 0))")],
@@ -204,8 +204,8 @@ struct SectorDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 if let r = row {
                     let rank = (allPeers.firstIndex(where: { $0.id == r.id }) ?? 0) + 1
                     let col = r.netYi >= 0 ? theme.upRed : theme.downGreen
@@ -330,8 +330,8 @@ struct FundIndustryBoardView: View {
     var body: some View {
         let pack = store.data?.capital.fundInd
         let maxRatio = pack?.rows.map(\.ratio).max() ?? 35.0
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
                     TextField("搜索公募重仓行业或第一重仓龙头股…", text: $query)
@@ -413,8 +413,8 @@ struct GlobalQuotesBoardView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
                     TextField("搜索全球股指、大宗、外汇代码或名称…", text: $query)

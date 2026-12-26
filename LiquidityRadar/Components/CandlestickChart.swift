@@ -207,34 +207,25 @@ struct CandlestickChartView: View {
             }
             .chartOverlay { proxy in
                 GeometryReader { geo in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .gesture(
-                            LongPressGesture(minimumDuration: 0.14, maximumDistance: 20)
-                                .sequenced(before: DragGesture(minimumDistance: 0))
-                                .onChanged { value in
-                                    switch value {
-                                    case .second(true, let drag):
-                                        if !isScrubbing {
-                                            isScrubbing = true
-                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                        }
-                                        if let drag = drag {
-                                            let plot = geo[proxy.plotAreaFrame]
-                                            let x = min(max(drag.location.x - plot.origin.x, 0), plot.width)
-                                            if let d: Date = proxy.value(atX: x),
-                                               let near = visibleBars.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
-                                                if near.dateStr != lastHapticDate {
-                                                    lastHapticDate = near.dateStr
-                                                    haptics.selectionChanged()
-                                                }
-                                                scrubbed = near
-                                            }
-                                        }
-                                    default: break
-                                    }
+                    ChartScrubOverlay(
+                        onBegin: { _ in
+                            isScrubbing = true
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        },
+                        onChange: { loc in
+                            let plot = geo[proxy.plotAreaFrame]
+                            let x = min(max(loc.x - plot.origin.x, 0), plot.width)
+                            if let d: Date = proxy.value(atX: x),
+                               let near = visibleBars.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
+                                if near.dateStr != lastHapticDate {
+                                    lastHapticDate = near.dateStr
+                                    haptics.selectionChanged()
                                 }
-                                .onEnded { _ in isScrubbing = false; scrubbed = nil; lastHapticDate = "" }
-                        )
+                                scrubbed = near
+                            }
+                        },
+                        onEnd: { isScrubbing = false; scrubbed = nil; lastHapticDate = "" }
+                    )
                 }
             }
             .frame(height: 225)

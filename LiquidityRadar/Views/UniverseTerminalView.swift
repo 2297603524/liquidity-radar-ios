@@ -66,8 +66,8 @@ struct StockScreenerView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 8) {
                     dbBadge("A股全库", "\(stats.stocksCount)只", theme.upRed)
                     dbBadge("场内基金", "\(stats.fundsCount)只", theme.blue)
@@ -238,8 +238,8 @@ struct StockScreenerView: View {
 
     private var screenerFilterSheet: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("财务估值与规模硬门槛").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
                         VStack(spacing: 3) {
@@ -361,8 +361,8 @@ struct GlobalFlagshipsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
@@ -462,8 +462,8 @@ struct GlobalFlagshipsView: View {
         }
         .sheet(isPresented: $showFilterSheet) {
             NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 9) {
                             Text("量化技术信号状态").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -577,8 +577,8 @@ struct UniverseStockDetailView: View {
     private var livePct: Double { store.liveQuote(for: symbol)?.pct ?? pct }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text(subtitle).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)

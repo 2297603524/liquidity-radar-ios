@@ -72,6 +72,7 @@ enum AppBottomSheet: Identifiable {
     case createAlert(assetId: String)
     case addPosition(symbol: String?)
     case newsDetail(NewsWireItem)
+    case updateCenter
 
     var id: String {
         switch self {
@@ -80,6 +81,7 @@ enum AppBottomSheet: Identifiable {
         case .createAlert(let aid): return "create_alert_\(aid)"
         case .addPosition(let s): return "add_pos_\(s ?? "any")"
         case .newsDetail(let n): return "news_\(n.id)"
+        case .updateCenter: return "update_center"
         }
     }
 }
@@ -170,9 +172,10 @@ final class AppRouter: ObservableObject {
 
     /// 关闭全屏弹窗或底部抽屉，并在当前 Tab 栈顶推入目标页面
     func dismissOverlaysAndPush(_ route: AppRoute) {
+        let hadModal = (activeModal != nil)
         activeSheet = nil
         activeModal = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (hadModal ? 0.30 : 0.18)) {
             self.push(route)
         }
     }

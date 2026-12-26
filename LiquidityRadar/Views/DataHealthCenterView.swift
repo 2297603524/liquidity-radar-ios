@@ -23,8 +23,8 @@ struct DataHealthCenterView: View {
         let totalCnt = store.channels.count
         let dbStats = UniverseDB.shared.fetchStats()
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 // 顶层健康总览卡
                 VStack(alignment: .leading, spacing: 11) {
                     HStack {

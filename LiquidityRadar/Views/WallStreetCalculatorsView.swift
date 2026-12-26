@@ -47,8 +47,8 @@ struct WallStreetCalculatorsView: View {
     @State private var addPrice: Double = 14.0
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
                         ForEach([(0, "DCF估值"), (1, "期权Greeks"), (2, "复利FIRE"), (3, "凯利风控"), (4, "债券久期"), (5, "补仓摊薄")], id: \.0) { idx, title in

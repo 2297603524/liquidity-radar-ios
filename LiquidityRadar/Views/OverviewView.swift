@@ -4,6 +4,7 @@ import UIKit
 struct OverviewView: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var updater: AppUpdateManager
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
     @Binding var selectedTab: Int
@@ -11,24 +12,52 @@ struct OverviewView: View {
     var body: some View {
         Group {
             if let d = store.data {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 15) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 15) {
+                        if updater.shouldShowOverviewBanner, let rel = updater.latestRelease {
+                            HStack(spacing: 10) {
+                                Image(systemName: "sparkles").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("发现新版本 v\(rel.version)")
+                                        .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                                    Text("支持全能签软件源一键覆盖升级，保留全部持仓与预警")
+                                        .font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Button("去更新") {
+                                    router.presentSheet(.updateCenter)
+                                }
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(theme.onAccent)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Capsule().fill(theme.accent))
+
+                                Button {
+                                    withAnimation { updater.bannerDismissedVersion = rel.version }
+                                } label: {
+                                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.inkMuted)
+                                        .frame(width: 24, height: 24)
+                                }
+                            }
+                            .radarCard(padding: 12, highlight: true)
+                        }
                         marketSessionsStrip
                         liveTickerStrip
-                        breakingNewsStripCard.staggeredAppear(0.01)
-                        regimeHeroCard(d).staggeredAppear(0.03)
-                        titanWorkstationGrid.staggeredAppear(0.05)
-                        watchlistQuickStrip.staggeredAppear(0.07)
-                        coreBentoSection(d).staggeredAppear(0.10)
-                        macroRatiosSection(d).staggeredAppear(0.13)
-                        breadthAndSouthboundCard(d).staggeredAppear(0.16)
-                        globalQuotesCard(d).staggeredAppear(0.20)
-                        undervaluedSpotlightCard(d).staggeredAppear(0.24)
+                        breakingNewsStripCard
+                        regimeHeroCard(d)
+                        titanWorkstationGrid
+                        watchlistQuickStrip
+                        coreBentoSection(d)
+                        macroRatiosSection(d)
+                        breadthAndSouthboundCard(d)
+                        globalQuotesCard(d)
+                        undervaluedSpotlightCard(d)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
                     .padding(.bottom, 98)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .refreshable {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     await store.refreshAll(silent: false)

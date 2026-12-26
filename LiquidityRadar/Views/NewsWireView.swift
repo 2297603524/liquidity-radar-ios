@@ -46,8 +46,8 @@ struct NewsWireView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
                 // 顶部搜索 + 筛选抽屉按钮 + 鲜度指示
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
@@ -216,8 +216,8 @@ struct NewsDetailBottomSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
                             Text(item.category).font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
@@ -285,8 +285,8 @@ private struct NewsFilterSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 9) {
                         Text("快讯频道分类").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {

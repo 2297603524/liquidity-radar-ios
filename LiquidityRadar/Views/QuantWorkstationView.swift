@@ -53,8 +53,8 @@ struct SignalScannerView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
                         ForEach(filterOptions, id: \.self) { t in
@@ -123,8 +123,8 @@ struct SignalScannerView: View {
         .onAppear { if !didInit { didInit = true; filterTag = initialTag } }
         .sheet(isPresented: $showFilterSheet) {
             NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("资产大类").font(.system(size: 14, weight: .bold))
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -287,7 +287,8 @@ struct DCASimulatorView: View {
             byYear[yr] = DCAYearRow(id: yr, year: yr, normInv: normInv, normVal: normShares * px, smartInv: smartInv, smartVal: smartShares * px)
         }
 
-        let lastPx = monthly.last!.value * pow(1.05, Double(monthly.count - 1) / 12.0)
+        guard let lastPt = monthly.last, normInv > 0, smartInv > 0 else { return nil }
+        let lastPx = lastPt.value * pow(1.05, Double(monthly.count - 1) / 12.0)
         let nVal = normShares * lastPx, sVal = smartShares * lastPx
         let yearlyList = byYear.values.sorted { $0.year < $1.year }
         return DCAResult(
@@ -299,8 +300,8 @@ struct DCASimulatorView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 11) {
                     Text("选择 10 年历史估值指数").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
                     Picker("指数", selection: $selectedCode) {
@@ -417,8 +418,8 @@ struct MacroClockView: View {
     @State private var didInit: Bool = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 15) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 15) {
                 if let rs = store.data?.quant?.regimeStats {
                     // 1. GLI × CLI 流动性四象限坐标时钟
                     VStack(alignment: .leading, spacing: 11) {
@@ -593,8 +594,8 @@ struct PlaybookView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13.5)).foregroundStyle(theme.inkMuted)
                     TextField("搜索 60 章宏观、估值、量化与行为金融框架（如 DCF、海龟、ERP）", text: $query)
