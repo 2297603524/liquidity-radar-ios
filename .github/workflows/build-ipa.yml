@@ -35,7 +35,7 @@ jobs:
 
       - name: Reassemble & Decompress Mega SQLite Universe DB & Generate Xcode project
         run: |
-          APP_VER="9.0.${{ github.run_number }}"
+          APP_VER="11.0.${{ github.run_number }}"
           BUILD_NUM="$(date +%Y%m%d)${{ github.run_number }}"
           sed -i '' "s/CFBundleShortVersionString: \".*\"/CFBundleShortVersionString: \"${APP_VER}\"/" project.yml
           sed -i '' "s/CFBundleVersion: \".*\"/CFBundleVersion: \"${BUILD_NUM}\"/" project.yml
@@ -72,36 +72,38 @@ jobs:
           file "$APP_PATH/LiquidityRadar"
           ls -lh "$APP_PATH/baseline.json"
           ls -lh "$APP_PATH/titan_universe.db"
-          rm -rf Payload LiquidityRadar-v8.0.0.ipa
+          IPA_NAME="GuanChao-v11.0.${{ github.run_number }}.ipa"
+          rm -rf Payload "$IPA_NAME" LiquidityRadar-v8.0.0.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry LiquidityRadar-v8.0.0.ipa Payload
-          ls -lh LiquidityRadar-v8.0.0.ipa
+          zip -qry "$IPA_NAME" Payload
+          ls -lh "$IPA_NAME"
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LiquidityRadar-IPA
-          path: LiquidityRadar-v8.0.0.ipa
+          path: GuanChao-v11.0.${{ github.run_number }}.ipa
           retention-days: 90
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v9.0.${{ github.run_number }}
-          name: "观潮 v9.0.${{ github.run_number }} TITAN 全市场 250MB+ 离线数据库终端"
-          body: "观潮 v9.0.${{ github.run_number }} TITAN 纯原生 SwiftUI：1) 100% Apple iOS 26 液态玻璃 + 120Hz ProMotion 引擎 + 全新 3D 液态玻璃图标；2) 超 200MB+ 离线全市场 SQLite 金融数据库（全部 5,504 只 A股 + 2,041 只基金 + 527 全球旗舰 400 万+ 根真 K 线 + 全 A 股 8 季历史财报/多期股东户数/5 年分红全库）；3) 新增 A 股全市场全景中心（涨停连板/炸板跌停/两融/业绩预告/筹码集中/分红/解禁/IPO）+ 全球全资产中心（12大央行/46境内外期货/Top16加密/龙虎榜/大宗交易）；4) 任意 A 股 5 维 F10 深度页（实时分时+五档买卖盘口+大单资金流+10期财报+十大流通股东+概念主营+公告研报）。"
+          tag_name: v11.0.${{ github.run_number }}
+          name: "观潮 v11.0.${{ github.run_number }} 机构级宏观与全市场量化终端"
+          body: "观潮 v11.0.${{ github.run_number }} 纯原生 SwiftUI：1) 57 只核心主流指数双源估值矩阵（蛋卷+中证官网直连，18 只全主流宽基含北证50/中证A500/中证A50/科创100/中证2000/国证2000，剔除全部冷门定制）；2) 345MB 34 表离线 SQLite 真库（5,504 A股 / 2,041 基金 / 527 全球旗舰 / 528 万 K 线 / 129 申万行业 / 杜邦现金流排雷）；3) 120Hz ProMotion 性能全面优化与 33 项全仓审计闭环修复。"
           files: |
-            LiquidityRadar-v8.0.0.ipa
+            GuanChao-v11.0.${{ github.run_number }}.ipa
             LiquidityRadar/Resources/titan_universe.db.gz
 
       - name: Auto-update 全能签 / AltStore Software Source (appstore.json)
         run: |
-          export APP_VER="9.0.${{ github.run_number }}"
-          export IPA_SIZE=$(stat -f%z LiquidityRadar-v8.0.0.ipa)
+          export APP_VER="11.0.${{ github.run_number }}"
+          export IPA_NAME="GuanChao-v${APP_VER}.ipa"
+          export IPA_SIZE=$(stat -f%z "$IPA_NAME")
           export ISO_DATE=$(TZ=Asia/Shanghai date +"%Y-%m-%dT%H:%M:%S+08:00")
           export REPO_SLUG="${{ github.repository }}"
-          export DL_URL="https://edgeone.gh-proxy.com/https://github.com/${REPO_SLUG}/releases/download/v${APP_VER}/LiquidityRadar-v8.0.0.ipa"
+          export DL_URL="https://edgeone.gh-proxy.com/https://github.com/${REPO_SLUG}/releases/download/v${APP_VER}/${IPA_NAME}"
           export ICON_URL="https://cdn.jsdelivr.net/gh/${REPO_SLUG}@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
           python3 - <<'PYEOF'
           import json, os
@@ -112,11 +114,10 @@ jobs:
           iso = os.environ["ISO_DATE"]
           sz = int(os.environ["IPA_SIZE"])
           desc = (
-              f"观潮 v{ver} TITAN 巨量数据库旗舰更新：\n"
-              "1. 100% 液态玻璃美学 + 120Hz ProMotion 丝滑动画 + 全新 3D 图标；\n"
-              "2. 内置超 200MB+ 离线全市场 SQLite 数据库（全 A 股 5,504 股与 2,041 基金全量离线 K 线 + 8 季财报/股东/5年分红）；\n"
-              "3. 新增 A 股全景中心（涨停连板/两融/预告/筹码/分红/解禁/IPO）+ 全球数据中心（12央行/46期货/16加密/龙虎大宗）；\n"
-              "4. 任意 A 股点开即看 5 维 F10（分时+五档盘口+主力资金流+10期财报+十大股东+题材+公告研报）。"
+              f"观潮 v{ver} 旗舰更新：\n"
+              "1. 57 只核心主流指数双源估值矩阵（蛋卷+中证官网直连，18 只主流宽基含北证50/中证A500/中证A50/科创100/中证2000，彻底剔除冷门定制）；\n"
+              "2. 内置 345MB 34 表全市场离线 SQLite 数据库（5,504 A股 / 2,041 基金 / 527 全球旗舰 / 528 万真 K 线 / 129 申万行业 / 杜邦现金流排雷）；\n"
+              "3. 全面完成 33 项全仓安全、线程、金融计算、本地预警推送与 120Hz 性能闭环修复。"
           )
           source = {
               "name": "观潮 · 官方专属软件源",
@@ -138,13 +139,12 @@ jobs:
                       "version": ver,
                       "versionDate": iso,
                       "versionDescription": desc,
-                      "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,584 A股多因子选股器、426 全球旗舰 10-16 年蜡烛 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
+                      "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、527 全球旗舰 10-16 年蜡烛 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
                       "downloadURL": dl,
                       "iconURL": icon,
                       "tintColor": "#E8B84B",
                       "size": sz,
                       "minOSVersion": "16.0",
-                      "izability": 0,
                       "versions": [
                           {
                               "version": ver,
@@ -158,7 +158,7 @@ jobs:
               ],
               "news": [
                   {
-                      "title": f"观潮 v{ver} APEX 已发布",
+                      "title": f"观潮 v{ver} 已发布",
                       "identifier": f"news_{ver}",
                       "date": iso,
                       "author": "Liquidity Radar",
@@ -175,5 +175,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add appstore.json
-          git commit -m "chore: update appstore.json to v${APP_VER} [skip ci]" || true
-          git push origin HEAD:main || true
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update appstore.json to v${APP_VER} [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi

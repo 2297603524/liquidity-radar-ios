@@ -819,7 +819,11 @@ enum AShareF10Engine {
 
     // 9. 最新券商研报与盈利预测
     static func fetchResearchReports(code: String) async -> [CNResearchReportItem] {
-        guard let r = req("https://reportapi.eastmoney.com/report/list?industryCode=*&pageSize=12&industry=*&rating=&ratingChange=&beginTime=2024-01-01&endTime=2027-12-31&pageNo=1&fields=&qType=0&orgCode=&code=\(code)&rcode=", referer: "https://data.eastmoney.com/"),
+        // GC-033: 动态生成近 2 年研报起止日期，避免硬编码 2027-12-31 到期失效
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        let endDt = df.string(from: Date())
+        let beginDt = Calendar.current.date(byAdding: .year, value: -2, to: Date()).map { df.string(from: $0) } ?? "2024-01-01"
+        guard let r = req("https://reportapi.eastmoney.com/report/list?industryCode=*&pageSize=12&industry=*&rating=&ratingChange=&beginTime=\(beginDt)&endTime=\(endDt)&pageNo=1&fields=&qType=0&orgCode=&code=\(code)&rcode=", referer: "https://data.eastmoney.com/"),
               let (data, _) = try? await session.data(for: r),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = root["data"] as? [[String: Any]] else { return [] }
@@ -838,7 +842,8 @@ enum AShareF10Engine {
     static func fetchLiveZTPools() async -> (zt: [AShareZTPoolItem], zb: [AShareZTPoolItem], dt: [AShareZTPoolItem]) {
         let df = DateFormatter(); df.dateFormat = "yyyyMMdd"; df.timeZone = TimeZone(identifier: "Asia/Shanghai")
         var candidateDates: [String] = []
-        for offset in 0..<5 {
+        // GC-019: 回溯窗口扩大至 12 个自然日，覆盖春节/国庆 7-10 天长假（命中首个有效交易日即提前返回）
+        for offset in 0..<12 {
             if let d = Calendar.current.date(byAdding: .day, value: -offset, to: Date()) {
                 candidateDates.append(df.string(from: d))
             }

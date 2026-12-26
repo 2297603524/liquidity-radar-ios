@@ -82,8 +82,8 @@ struct StrategyBacktestView: View {
             return out
         }
         let ma10 = sma(10), ma20 = sma(20), ma30 = sma(30), ma60 = sma(60)
-        let rsiMap = Dictionary(uniqueKeysWithValues: slice.rsiSeries(period: 14).map { ($0.dateStr, $0.value) })
-        let macdMap = Dictionary(uniqueKeysWithValues: slice.macdSeries().map { ($0.dateStr, $0) })
+        let rsiMap = Dictionary(slice.rsiSeries(period: 14).map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
+        let macdMap = Dictionary(slice.macdSeries().map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
 
         let fee = 0.0003
         var cash = capitalWan * 10000.0
@@ -98,48 +98,53 @@ struct StrategyBacktestView: View {
         var trades: [BacktestTradeRecord] = []
         var peak = 100.0, maxDd = 0.0
 
-        for i in 60..<n {
+        // GC-013: 消除同根收盘前视偏差——使用前一日(i-1)收盘指标产生信号，在当日(i)开盘价执行成交，单笔收益率扣除买卖双边手续费
+        for i in 61..<n {
             let b = slice[i]
+            let sigIdx = i - 1
+            let sigBar = slice[sigIdx]
+            let sigPx = sigBar.close
+            let prevSigPx = closes[sigIdx - 1]
+            let execPx = b.open > 0 ? b.open : b.close
             let px = b.close
-            let prevPx = closes[i - 1]
             var wantBuy = false, wantSell = false
 
             switch strategy {
             case .ma10_30:
-                wantBuy = ma10[i] > ma30[i]
-                wantSell = ma10[i] < ma30[i]
+                wantBuy = ma10[sigIdx] > ma30[sigIdx]
+                wantSell = ma10[sigIdx] < ma30[sigIdx]
             case .ma20_60:
-                wantBuy = ma20[i] > ma60[i]
-                wantSell = ma20[i] < ma60[i]
+                wantBuy = ma20[sigIdx] > ma60[sigIdx]
+                wantSell = ma20[sigIdx] < ma60[sigIdx]
             case .rsiMeanRev:
-                let r = rsiMap[b.dateStr] ?? 50
+                let r = rsiMap[sigBar.dateStr] ?? 50
                 wantBuy = r <= 32
                 wantSell = r >= 70
             case .macdCross:
-                if let m = macdMap[b.dateStr] {
+                if let m = macdMap[sigBar.dateStr] {
                     wantBuy = m.dif > m.dea
                     wantSell = m.dif < m.dea
                 }
             case .turtle20:
-                let hi20 = closes[(i - 20)..<i].max() ?? px
-                let lo10 = closes[(i - 10)..<i].min() ?? px
-                wantBuy = px > hi20 && prevPx <= hi20
-                wantSell = px < lo10
+                let hi20 = closes[(sigIdx - 20)..<sigIdx].max() ?? sigPx
+                let lo10 = closes[(sigIdx - 10)..<sigIdx].min() ?? sigPx
+                wantBuy = sigPx > hi20 && prevSigPx <= hi20
+                wantSell = sigPx < lo10
             }
 
-            if !inPos && wantBuy && px > 0 {
-                shares = (cash * (1.0 - fee)) / px
+            if !inPos && wantBuy && execPx > 0 {
+                shares = (cash * (1.0 - fee)) / execPx
                 cash = 0
                 inPos = true
                 entryDate = b.dateStr
-                entryPrice = px
+                entryPrice = execPx
                 entryIdx = i
-            } else if inPos && wantSell {
-                cash = shares * px * (1.0 - fee)
-                let ret = (px / entryPrice - 1.0) * 100.0
+            } else if inPos && wantSell && execPx > 0 {
+                cash = shares * execPx * (1.0 - fee)
+                let ret = ((execPx * (1.0 - fee)) / (entryPrice * (1.0 + fee)) - 1.0) * 100.0
                 trades.append(BacktestTradeRecord(
                     buyDate: entryDate, buyPrice: entryPrice,
-                    sellDate: b.dateStr, sellPrice: px,
+                    sellDate: b.dateStr, sellPrice: execPx,
                     holdingDays: Swift.max(1, i - entryIdx), returnPct: ret
                 ))
                 shares = 0
@@ -213,7 +218,7 @@ struct StrategyBacktestView: View {
                             ForEach(QuantStrategyType.allCases) { st in
                                 let active = strategy == st
                                 Button {
-                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    RadarHaptics.selection()
                                     strategy = st
                                 } label: {
                                     Text(st.rawValue).font(.system(size: 12, weight: .bold))

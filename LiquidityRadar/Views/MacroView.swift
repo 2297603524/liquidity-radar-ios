@@ -150,7 +150,7 @@ struct MacroView: View {
         HStack(spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                TextField("搜 63 指数/类别（如 沪深300、红利、科技）", text: $query)
+                TextField("搜核心指数/类别（如 沪深300、北证50、中证A500）", text: $query)
                     .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
                 if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(theme.inkMuted) } }
             }
@@ -393,7 +393,7 @@ struct MacroView: View {
                 }.padding(16)
             }
             .background(AmbientCanvasBackground())
-            .navigationTitle("63 指数估值高级筛选")
+            .navigationTitle("核心指数估值高级筛选")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -861,7 +861,7 @@ struct MacroView: View {
     private func zoneChip(_ key: String, _ title: String, _ col: Color) -> some View {
         let active = evaZone == key
         return Button {
-            UISelectionFeedbackGenerator().selectionChanged()
+            RadarHaptics.selection()
             withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { evaZone = key }
         } label: {
             Text(title).font(.system(size: 11.5, weight: .bold))

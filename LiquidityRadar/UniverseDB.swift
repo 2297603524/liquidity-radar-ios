@@ -183,14 +183,53 @@ final class UniverseDB {
     private(set) var isUsingHotUpdatedDB: Bool = false
 
     private var hotDBURL: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        // GC-029: Store large downloadable DB in Application Support & exclude from iCloud backup
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = docs.appendingPathComponent("LiquidityRadarV8", isDirectory: true)
+        let dir = base.appendingPathComponent("LiquidityRadarV8", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var dirURL = dir
+        var rv = URLResourceValues()
+        rv.isExcludedFromBackup = true
+        try? dirURL.setResourceValues(rv)
         return dir.appendingPathComponent("titan_universe_hot.db")
     }
 
+    private func cleanupLegacyDocumentsHotDB() {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let legacy = docs.appendingPathComponent("LiquidityRadarV8/titan_universe_hot.db")
+        if FileManager.default.fileExists(atPath: legacy.path) {
+            try? FileManager.default.removeItem(at: legacy)
+        }
+    }
+
+    private func readMetaVersionInfo(atPath path: String) -> (tablesCount: Int, generatedAt: String) {
+        var ptr: OpaquePointer?
+        guard sqlite3_open_v2(path, &ptr, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let p = ptr else {
+            if let p = ptr { sqlite3_close(p) }
+            return (0, "")
+        }
+        defer { sqlite3_close(p) }
+        var tablesCount = 0
+        var generatedAt = ""
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(p, "SELECT COUNT(*) FROM sqlite_master WHERE type='table'", -1, &stmt, nil) == SQLITE_OK {
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                tablesCount = Int(sqlite3_column_int(stmt, 0))
+            }
+            sqlite3_finalize(stmt)
+        }
+        if sqlite3_prepare_v2(p, "SELECT v FROM meta WHERE k = 'generated_at' LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            if sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) {
+                generatedAt = String(cString: c)
+            }
+            sqlite3_finalize(stmt)
+        }
+        return (tablesCount, generatedAt)
+    }
+
     private init() {
+        cleanupLegacyDocumentsHotDB()
         openDatabase()
     }
 
@@ -205,23 +244,33 @@ final class UniverseDB {
         }
         isUsingHotUpdatedDB = false
 
-        // 优先加载 App 内热更新后的离线全市场数据库
         let fm = FileManager.default
+        let bundleURL = Bundle.main.url(forResource: "titan_universe", withExtension: "db")
+
+        // GC-003: 仅当沙盒热更新库严格新于随包内置库（且表数量不少于内置库）时加载热更库，避免新版本 IPA 被旧热更库永久遮蔽
         if fm.fileExists(atPath: hotDBURL.path),
            let attrs = try? fm.attributesOfItem(atPath: hotDBURL.path),
            let sz = attrs[.size] as? NSNumber, sz.int64Value > 1_000_000 {
-            var ptr: OpaquePointer?
-            if sqlite3_open_v2(hotDBURL.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
-                db = ptr
-                isUsingHotUpdatedDB = true
-                return
-            } else if let p = ptr {
-                sqlite3_close(p)
+            let hotMeta = readMetaVersionInfo(atPath: hotDBURL.path)
+            let bundleMeta = bundleURL.map { readMetaVersionInfo(atPath: $0.path) } ?? (0, "")
+            let hotIsNewer = hotMeta.tablesCount >= bundleMeta.tablesCount && hotMeta.generatedAt > bundleMeta.generatedAt
+            if hotIsNewer {
+                var ptr: OpaquePointer?
+                if sqlite3_open_v2(hotDBURL.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
+                    db = ptr
+                    isUsingHotUpdatedDB = true
+                    return
+                } else if let p = ptr {
+                    sqlite3_close(p)
+                }
+            } else {
+                // 内置随包库更新或表结构已升级，清理过期热更库并回退随包新库
+                try? fm.removeItem(at: hotDBURL)
             }
         }
 
         // 回退到随包内置的 titan_universe.db
-        guard let url = Bundle.main.url(forResource: "titan_universe", withExtension: "db") else { return }
+        guard let url = bundleURL else { return }
         var ptr: OpaquePointer?
         if sqlite3_open_v2(url.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
             db = ptr
@@ -248,7 +297,13 @@ final class UniverseDB {
                 let n = gzread(gz, &buf, UInt32(buf.count))
                 if n < 0 { readErr = true; break }
                 if n == 0 { break }
-                outHandle.write(Data(bytes: buf, count: Int(n)))
+                // GC-002: Use throwing FileHandle.write(contentsOf:) so disk-full errors are caught safely
+                do {
+                    try outHandle.write(contentsOf: buf.prefix(Int(n)))
+                } catch {
+                    readErr = true
+                    break
+                }
                 totalBytes += Int(n)
             }
             okDecompress = (!readErr && totalBytes > 1_000_000)
@@ -286,6 +341,10 @@ final class UniverseDB {
         try? fm.removeItem(at: hotDBURL)
         do {
             try fm.moveItem(at: tmpDB, to: hotDBURL)
+            var fileURL = hotDBURL
+            var rv = URLResourceValues()
+            rv.isExcludedFromBackup = true
+            try? fileURL.setResourceValues(rv)
             openDatabase()
             return db != nil
         } catch {

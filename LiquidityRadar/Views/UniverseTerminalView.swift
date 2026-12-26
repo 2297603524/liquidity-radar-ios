@@ -24,20 +24,15 @@ struct StockScreenerView: View {
     @State private var minCapYi: Double = 0
     @State private var minTurnover: Double = 0
     @State private var didInit: Bool = false
+    // GC-025: 后台异步加载 SQLite 结果与个股画像字典，杜绝列表滚动时逐行同步查库
+    @State private var stats: UniverseDBStats = UniverseDBStats(stocksCount: 5504, fundsCount: 2041, universeCount: 527, klineBarsCount: 5280046, crisesCount: 30, chaptersCount: 60, calendarCount: 28, generatedAt: "")
+    @State private var stockRows: [CNStockItem] = []
+    @State private var profileCache: [String: CNStockProfile] = [:]
+    @State private var fundRows: [CNFundItem] = []
 
-    private var stats: UniverseDBStats { UniverseDB.shared.fetchStats() }
-
-    private var stockRows: [CNStockItem] {
-        let base = UniverseDB.shared.queryCNStocks(query: query, preset: preset, sort: sort, limit: 180)
-        return base.filter { st in
-            (maxPE >= 199.5 || (st.pe > 0 && st.pe <= maxPE)) &&
-            (maxPB >= 19.5 || (st.pb > 0 && st.pb <= maxPB)) &&
-            (minCapYi <= 0.1 || st.mktcapYi >= minCapYi) &&
-            (minTurnover <= 0.05 || st.turnover >= minTurnover)
-        }
+    private var screenerReloadKey: String {
+        "\(mode)|\(query)|\(preset.rawValue)|\(sort.rawValue)|\(fundType)|\(Int(maxPE))|\(Int(maxPB*10))|\(Int(minCapYi))|\(Int(minTurnover*10))"
     }
-
-    private var fundRows: [CNFundItem] { UniverseDB.shared.queryCNFunds(query: query, fundType: fundType, limit: 120) }
 
     private var activeFilterCount: Int {
         if mode == 1 { return fundType == "ALL" ? 0 : 1 }
@@ -99,7 +94,7 @@ struct StockScreenerView: View {
                             ForEach(ScreenerPreset.allCases) { p in
                                 let active = preset == p
                                 Button {
-                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    RadarHaptics.selection()
                                     preset = p
                                 } label: {
                                     VStack(alignment: .leading, spacing: 1) {
@@ -222,9 +217,43 @@ struct StockScreenerView: View {
                 mode = initialMode
                 if let p = ScreenerPreset(rawValue: initialPresetRaw) { preset = p }
             }
-            Task {
-                let syms = stockRows.prefix(35).map { ($0.symbol, "CN") }
-                await store.refreshLiveBatchQuotes(symbols: syms)
+        }
+        .task {
+            let st = await Task.detached(priority: .utility) { UniverseDB.shared.fetchStats() }.value
+            stats = st
+        }
+        .task(id: screenerReloadKey) {
+            let m = mode, q = query, pr = preset, sr = sort, ft = fundType
+            let mpe = maxPE, mpb = maxPB, mcap = minCapYi, mto = minTurnover
+            if m == 0 {
+                let (rows, profs) = await Task.detached(priority: .userInitiated) { () -> ([CNStockItem], [String: CNStockProfile]) in
+                    let base = UniverseDB.shared.queryCNStocks(query: q, preset: pr, sort: sr, limit: 180)
+                    let filtered = base.filter { st in
+                        (mpe >= 199.5 || (st.pe > 0 && st.pe <= mpe)) &&
+                        (mpb >= 19.5 || (st.pb > 0 && st.pb <= mpb)) &&
+                        (mcap <= 0.1 || st.mktcapYi >= mcap) &&
+                        (mto <= 0.05 || st.turnover >= mto)
+                    }
+                    var pMap: [String: CNStockProfile] = [:]
+                    pMap.reserveCapacity(filtered.count)
+                    for st in filtered {
+                        if let p = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: st.code) {
+                            pMap[st.code] = p
+                        }
+                    }
+                    return (filtered, pMap)
+                }.value
+                stockRows = rows
+                profileCache = profs
+                let syms = rows.prefix(35).map { ($0.symbol, "CN") }
+                if !syms.isEmpty {
+                    await store.refreshLiveBatchQuotes(symbols: syms)
+                }
+            } else {
+                let fRows = await Task.detached(priority: .userInitiated) {
+                    UniverseDB.shared.queryCNFunds(query: q, fundType: ft, limit: 120)
+                }.value
+                fundRows = fRows
             }
         }
         .sheet(isPresented: $showFilterSheet) {
@@ -297,7 +326,7 @@ struct StockScreenerView: View {
     }
 
     private func stockRowCard(_ st: CNStockItem, price: Double, pct: Double, isLive: Bool) -> some View {
-        let prof = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: st.code)
+        let prof = profileCache[st.code]
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -354,18 +383,15 @@ struct GlobalFlagshipsView: View {
     @State private var minSharpe: Double = -2.0
     @State private var showFilterSheet: Bool = false
     @State private var didInit: Bool = false
+    @State private var rows: [UniverseAssetItem] = []
 
     private let markets: [(String, String)] = [
         ("ALL", "全球全部"), ("CN", "A股龙头"), ("US", "美股/全球ETF"), ("HK", "港股旗舰"), ("ETF", "A股ETF"), ("FUT", "期货外汇"), ("CRYPTO", "加密货币")
     ]
     private let sigTags = ["全部", "多头突破", "MACD金叉", "RSI超卖坑", "震荡蓄势", "均线空头"]
 
-    private var rows: [UniverseAssetItem] {
-        let base = UniverseDB.shared.queryUniverseAssets(market: market, query: query, sortBy: sortBy)
-        return base.filter { item in
-            (signalFilter == "全部" || item.signalTag == signalFilter) &&
-            (minSharpe <= -1.9 || item.sharpe >= minSharpe)
-        }
+    private var flagshipReloadKey: String {
+        "\(market)|\(query)|\(sortBy)|\(signalFilter)|\(Int(minSharpe * 10))"
     }
 
     private var activeFilterCount: Int {
@@ -393,7 +419,7 @@ struct GlobalFlagshipsView: View {
                         ForEach(markets, id: \.0) { code, label in
                             let active = market == code
                             Button {
-                                UISelectionFeedbackGenerator().selectionChanged()
+                                RadarHaptics.selection()
                                 market = code
                             } label: {
                                 Text(label).font(.system(size: 12, weight: .bold))
@@ -477,7 +503,21 @@ struct GlobalFlagshipsView: View {
         .hidesFloatingDock(hidesDock)
         .onAppear {
             if !didInit { didInit = true; market = initialMarket }
-            Task { await store.refreshLiveBatchQuotes(symbols: rows.prefix(40).map { ($0.symbol, $0.market) }) }
+        }
+        .task(id: flagshipReloadKey) {
+            let m = market, q = query, sb = sortBy, sf = signalFilter, ms = minSharpe
+            let res = await Task.detached(priority: .userInitiated) {
+                let base = UniverseDB.shared.queryUniverseAssets(market: m, query: q, sortBy: sb)
+                return base.filter { item in
+                    (sf == "全部" || item.signalTag == sf) &&
+                    (ms <= -1.9 || item.sharpe >= ms)
+                }
+            }.value
+            rows = res
+            let syms = res.prefix(40).map { ($0.symbol, $0.market) }
+            if !syms.isEmpty {
+                await store.refreshLiveBatchQuotes(symbols: syms)
+            }
         }
         .sheet(isPresented: $showFilterSheet) {
             NavigationStack {
@@ -711,7 +751,7 @@ struct UniverseStockDetailView: View {
                         }.buttonStyle(ScalePressStyle())
 
                         Button {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            RadarHaptics.medium()
                             PortfolioLedgerStore.shared.quickAdd(symbol: symbol, name: title, market: market, cost: livePrice, shares: 100)
                             addedToast = true
                             store.showToast("已将 \(title) 记入实盘持仓账本")
@@ -841,7 +881,7 @@ struct UniverseStockDetailView: View {
             if local.isEmpty {
                 bars = tail
             } else {
-                var byDate = Dictionary(uniqueKeysWithValues: local.map { ($0.dateStr, $0) })
+                var byDate = Dictionary(local.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
                 let lastClose = local.last?.close ?? 0
                 for tb in tail {
                     if let existing = byDate[tb.dateStr], existing.close > 0, abs(tb.close / existing.close - 1.0) > 0.35 {

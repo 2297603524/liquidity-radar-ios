@@ -72,7 +72,7 @@ struct NewsWireView: View {
                         ForEach(categories, id: \.self) { cat in
                             let active = selectedCat == cat
                             Button {
-                                UISelectionFeedbackGenerator().selectionChanged()
+                                RadarHaptics.selection()
                                 selectedCat = cat
                             } label: {
                                 Text(cat).font(.system(size: 12, weight: .bold))
@@ -92,7 +92,7 @@ struct NewsWireView: View {
                     FreshnessPill(text: "实时流 · 共 \(filtered.count) 条", isLive: !store.newsItems.isEmpty)
                     Spacer()
                     Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        RadarHaptics.light()
                         Task { await store.refreshNewsWire(force: true) }
                     } label: {
                         Label(store.isLoadingNews ? "同步中…" : "立即拉新", systemImage: "arrow.clockwise")

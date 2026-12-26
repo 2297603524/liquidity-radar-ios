@@ -151,7 +151,7 @@ struct MacroCalendarView: View {
                     .liquidGlassInset(cornerRadius: 12)
 
                     Button {
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        RadarHaptics.selection()
                         onlyFiveStar.toggle()
                     } label: {
                         Text("仅5★").font(.system(size: 12, weight: .bold))
@@ -190,7 +190,7 @@ struct MacroCalendarView: View {
                     LazyVStack(spacing: 9) {
                         ForEach(events) { ev in
                             Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                RadarHaptics.light()
                                 selectedEvent = ev
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {

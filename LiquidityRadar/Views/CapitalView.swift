@@ -401,7 +401,7 @@ struct CapitalView: View {
         VStack(spacing: 0) {
             ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, fund in
                 let latest = fund.series.last?.value
-                let chg20: Double? = (fund.series.count >= 21 && latest != nil) ? (latest! - fund.series[fund.series.count - 21].value) : nil
+                let chg20: Double? = (fund.series.count >= 21 ? latest.map { $0 - fund.series[fund.series.count - 21].value } : nil)
                 Button {
                     router.push(.etfDetail(code: fund.code))
                 } label: {

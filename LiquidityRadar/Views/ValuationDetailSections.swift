@@ -306,7 +306,7 @@ struct InteractiveDCAPlanCard: View {
 
             // 一键跳转 10 年智能定投回测
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                RadarHaptics.light()
                 onOpenSimulator()
             } label: {
                 HStack {
@@ -339,7 +339,7 @@ struct InteractiveDCAPlanCard: View {
 
     private func pillChoice(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button {
-            UISelectionFeedbackGenerator().selectionChanged()
+            RadarHaptics.selection()
             action()
         } label: {
             Text(title)
@@ -663,7 +663,7 @@ struct LinkedETFsCard: View {
                 VStack(spacing: 0) {
                     ForEach(Array(etfs.enumerated()), id: \.element.id) { idx, etf in
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             onSelectETF(etf)
                         } label: {
                             HStack(spacing: 10) {
@@ -772,7 +772,7 @@ struct MarketValuationPulseAndComboCard: View {
                         Image(systemName: "thermometer.medium")
                             .font(.system(size: 13.5, weight: .bold))
                             .foregroundStyle(tempColor)
-                        Text("全市场 63 指数估值温度计")
+                        Text("全市场 \(eva.items.count) 指数估值温度计")
                             .font(.system(size: 14.5, weight: .bold))
                             .foregroundStyle(theme.ink)
                     }
@@ -828,7 +828,7 @@ struct MarketValuationPulseAndComboCard: View {
 
             // 四象限黄金定投组合开关
             Button {
-                UISelectionFeedbackGenerator().selectionChanged()
+                RadarHaptics.selection()
                 withAnimation(RadarMotion.snappy) { showComboDetail.toggle() }
             } label: {
                 HStack(spacing: 6) {
@@ -875,7 +875,7 @@ struct MarketValuationPulseAndComboCard: View {
                     VStack(spacing: 6) {
                         ForEach(c.slots) { slot in
                             Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                RadarHaptics.light()
                                 onOpenIndex(slot.report.item.code)
                             } label: {
                                 HStack(spacing: 9) {

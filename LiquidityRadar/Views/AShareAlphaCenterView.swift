@@ -17,6 +17,15 @@ struct AShareAlphaCenterView: View {
     @State private var indSort: String = "score"
     @State private var cfGrade: String = "顶级现金奶牛"
     @State private var didInit: Bool = false
+    // GC-025: 后台异步加载 SQLite 结果并缓存于 @State，避免 SwiftUI body 同步查库卡顿
+    @State private var quantRows: [AShareQuantFactorItem] = []
+    @State private var industryRows: [AShareIndustryStatItem] = []
+    @State private var instRows: [AShareInstHoldingItem] = []
+    @State private var cashflowRows: [AShareCashflowQualityItem] = []
+
+    private var reloadKey: String {
+        "\(tab)|\(query)|\(strategyTag)|\(quantSort)|\(indSort)|\(cfGrade)"
+    }
 
     private let strategies = ["全部", "机构抱团", "绩优高增", "红利价值", "筹码集中", "盈利拐点", "多头突破", "超跌掘金", "现金奶牛", "高危排雷"]
     private let cfGrades = ["顶级现金奶牛", "优质稳健盈利", "纸面利润预警", "盈利承压亏损", "全部"]
@@ -61,6 +70,30 @@ struct AShareAlphaCenterView: View {
         .onAppear {
             if !didInit { didInit = true; tab = initialTab }
         }
+        .task(id: reloadKey) {
+            let curTab = tab, q = query, st = strategyTag, qs = quantSort, isrt = indSort, cg = cfGrade
+            if curTab == 0 {
+                let res = await Task.detached(priority: .userInitiated) {
+                    UniverseDB.shared.queryQuantAlphaStocks(strategyTag: st, query: q, sortBy: qs, limit: 60)
+                }.value
+                quantRows = res
+            } else if curTab == 1 {
+                let res = await Task.detached(priority: .userInitiated) {
+                    UniverseDB.shared.fetchIndustryStats(query: q, sortBy: isrt, limit: 129)
+                }.value
+                industryRows = res
+            } else if curTab == 2 {
+                let res = await Task.detached(priority: .userInitiated) {
+                    UniverseDB.shared.fetchInstHoldings(query: q, limit: 120)
+                }.value
+                instRows = res
+            } else {
+                let res = await Task.detached(priority: .userInitiated) {
+                    UniverseDB.shared.queryCashflowQualityList(gradeFilter: cg, query: q, limit: 100)
+                }.value
+                cashflowRows = res
+            }
+        }
     }
 
     private var searchPlaceholder: String {
@@ -76,7 +109,7 @@ struct AShareAlphaCenterView: View {
 
     @ViewBuilder
     private var quantAlphaSection: some View {
-        let rows = UniverseDB.shared.queryQuantAlphaStocks(strategyTag: strategyTag, query: query, sortBy: quantSort, limit: 60)
+        let rows = quantRows
 
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -202,7 +235,7 @@ struct AShareAlphaCenterView: View {
 
     @ViewBuilder
     private var industryHeatmapSection: some View {
-        let rows = UniverseDB.shared.fetchIndustryStats(query: query, sortBy: indSort, limit: 129)
+        let rows = industryRows
 
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -279,7 +312,7 @@ struct AShareAlphaCenterView: View {
 
     @ViewBuilder
     private var instHoldingsSection: some View {
-        let rows = UniverseDB.shared.fetchInstHoldings(query: query, limit: 120)
+        let rows = instRows
         Text("机构与北向核心重仓 Top \(rows.count) · 按覆盖机构家数与持仓市值排序")
             .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
@@ -333,7 +366,7 @@ struct AShareAlphaCenterView: View {
 
     @ViewBuilder
     private var cashflowDupontSection: some View {
-        let rows = UniverseDB.shared.queryCashflowQualityList(gradeFilter: cfGrade, query: query, limit: 100)
+        let rows = cashflowRows
 
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {

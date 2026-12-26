@@ -78,7 +78,7 @@ struct RadarEmptyStateView: View {
             HStack(spacing: 10) {
                 if let pTitle = primaryTitle, let pAct = primaryAction {
                     Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        RadarHaptics.light()
                         pAct()
                     } label: {
                         Text(pTitle)
@@ -93,7 +93,7 @@ struct RadarEmptyStateView: View {
 
                 if let sTitle = secondaryTitle, let sAct = secondaryAction {
                     Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        RadarHaptics.light()
                         sAct()
                     } label: {
                         Text(sTitle)
@@ -181,7 +181,7 @@ struct RadarErrorBanner: View {
             }
             Spacer(minLength: 4)
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                RadarHaptics.light()
                 retryAction()
             } label: {
                 Text(retryTitle)
@@ -211,7 +211,7 @@ struct FilterTriggerButton: View {
 
     var body: some View {
         Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            RadarHaptics.light()
             action()
         } label: {
             HStack(spacing: 5) {
@@ -258,7 +258,7 @@ struct ActiveFilterChipsBar: View {
                 HStack(spacing: 7) {
                     ForEach(chips) { ch in
                         Button {
-                            UISelectionFeedbackGenerator().selectionChanged()
+                            RadarHaptics.selection()
                             withAnimation(RadarMotion.snappy) { ch.onRemove() }
                         } label: {
                             HStack(spacing: 4) {
@@ -275,7 +275,7 @@ struct ActiveFilterChipsBar: View {
                     }
 
                     Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        RadarHaptics.light()
                         withAnimation(RadarMotion.snappy) { onResetAll() }
                     } label: {
                         Text("重置全部")

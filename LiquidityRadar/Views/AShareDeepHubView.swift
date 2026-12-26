@@ -80,7 +80,7 @@ struct AShareDeepHubView: View {
         let active = tab == idx
         let bg: Color = active ? theme.accent : theme.cardSecondary
         return Button {
-            UISelectionFeedbackGenerator().selectionChanged()
+            RadarHaptics.selection()
             withAnimation(RadarMotion.snappy) { tab = idx }
         } label: {
             HStack(spacing: 5) {
@@ -110,7 +110,7 @@ struct AShareDeepHubView: View {
             .liquidGlassInset(cornerRadius: 13)
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                RadarHaptics.light()
                 Task { await refreshTab(force: true) }
             } label: {
                 if isRefreshing {
@@ -474,7 +474,7 @@ struct AShareDeepHubView: View {
     private func pill(_ title: String, _ active: Bool, action: @escaping () -> Void) -> some View {
         let bg: Color = active ? theme.accent : theme.cardSecondary
         return Button {
-            UISelectionFeedbackGenerator().selectionChanged()
+            RadarHaptics.selection()
             action()
         } label: {
             Text(title).font(.system(size: 12, weight: .bold))

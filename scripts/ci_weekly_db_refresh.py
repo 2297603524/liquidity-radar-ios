@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-观潮 · 每周云端增量热更新 279MB+ 全市场 SQLite 数据库引擎（GitHub Actions 免费执行）
-1) 自动从 db_parts/ 重组 titan_universe.db
+观潮 · 每周云端增量热更新 345MB 全市场 SQLite 数据库引擎（GitHub Actions 免费执行）
+1) 优先拉取上一版 db-latest 滚动底座（避免静态 db_parts/ 长期运行产生 K 线断层），校验表数后回退 db_parts/
 2) 增量刷新：
-   - 全部 5,504 只 A 股 + 2,041 只基金最近 15 个交易日真实 K 线尾根缝合
-   - 全 A 股最新财报 / 负债率 / 股东户数 / 两融 / 分红增量更新
-   - 全部 9 大 A 股市场机构池（涨停/炸板/跌停/两融/预告/筹码/分红/解禁/IPO/龙虎榜/大宗交易）
-3) 输出最新 titan_universe.db.gz（由 Workflow 上传至 Release `db-latest`）及 db_manifest.json
-   -> 观潮 App 检测到新库后，用户点一下即可免重签原地热替换！
+   - 全部 5,504 只 A 股 + 2,041 只基金最近 20 个交易日真实 K 线尾根缝合，并同步回填 stocks_cn / funds_cn 最新价
+   - 龙虎榜 / 大宗交易改用 INSERT OR REPLACE + 保留 500 条滚动窗口（绝不误删历史 90% 数据）
+3) 输出最新 titan_universe.db.gz（由 Workflow 上传至 Release `db-latest`）及 db_manifest.json（YYYY.MM.DD.<run_number>）
 """
 import concurrent.futures
 import gzip
@@ -74,7 +72,7 @@ def fetch_em(report, cols, scol, stypes, flt="", size=200, max_pages=1):
 
 
 def fetch_sina_tail(sym: str):
-    u = f"https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol={sym}&scale=240&ma=no&datalen=15"
+    u = f"https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol={sym}&scale=240&ma=no&datalen=20"
     try:
         arr = get_json(u, headers=HEADERS_SINA, timeout=8)
         if isinstance(arr, list) and arr:
@@ -89,31 +87,78 @@ def fetch_sina_tail(sym: str):
     return []
 
 
-def main():
-    t0 = time.time()
+def prepare_base_db(repo: str):
+    """GC-020: 优先拉取上一版 db-latest 滚动底座，若不存在或表数落后于 db_parts/ 则从 db_parts/ 重组。"""
     parts = sorted(PARTS_DIR.glob("titan_universe.db.gz.*"))
     assert parts, "Missing db_parts!"
+    # 先从 db_parts/ 确认当前仓库随包表数基线
     with open(WORK_GZ, "wb") as out_f:
         for p in parts:
             out_f.write(p.read_bytes())
     with gzip.open(WORK_GZ, "rb") as f_in, open(WORK_DB, "wb") as f_out:
         shutil.copyfileobj(f_in, f_out)
-    print(f"[1/4] Reassembled base DB: {WORK_DB.stat().st_size / 1024 / 1024:.2f} MB")
+    con_b = sqlite3.connect(str(WORK_DB))
+    bundle_tables = con_b.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+    bundle_gen = (con_b.execute("SELECT v FROM meta WHERE k='generated_at'").fetchone() or [""])[0]
+    con_b.close()
+
+    # 尝试下载上一版 db-latest，若表数>=随包且生成时间更新则以其作为滚动底座，防止 K 线断层
+    prev_gz = ROOT / "prev_db_latest.db.gz"
+    prev_db = ROOT / "prev_db_latest.db"
+    try:
+        url = f"https://github.com/{repo}/releases/download/db-latest/titan_universe.db.gz"
+        req = urllib.request.Request(url, headers={"User-Agent": "GuanChao-CI"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(prev_gz, "wb") as fout:
+            shutil.copyfileobj(resp, fout)
+        with gzip.open(prev_gz, "rb") as f_in, open(prev_db, "wb") as f_out:
+            shutil.copyfileobj(f_in, f_out)
+        con_p = sqlite3.connect(str(prev_db))
+        prev_tables = con_p.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+        prev_gen = (con_p.execute("SELECT v FROM meta WHERE k='generated_at'").fetchone() or [""])[0]
+        con_p.close()
+        if prev_tables >= bundle_tables and prev_gen > bundle_gen:
+            shutil.move(str(prev_db), str(WORK_DB))
+            print(f"[1/4] Loaded rolling db-latest base ({prev_tables} tables, gen={prev_gen})")
+            return
+    except Exception as ex:
+        print(f"  [INFO] Rolling db-latest unavailable ({ex}), using db_parts/ base")
+    finally:
+        for tmp in (prev_gz, prev_db):
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+    print(f"[1/4] Reassembled db_parts/ base DB: {WORK_DB.stat().st_size / 1024 / 1024:.2f} MB ({bundle_tables} tables)")
+
+
+def main():
+    t0 = time.time()
+    repo = os.environ.get("GITHUB_REPOSITORY", "2297603524/liquidity-radar-ios")
+    prepare_base_db(repo)
 
     con = sqlite3.connect(str(WORK_DB))
     cur = con.cursor()
     all_stocks = {r[0]: r[1] for r in cur.execute("SELECT code, symbol FROM stocks_cn").fetchall()}
-    all_cn_syms = list(all_stocks.values()) + [r[0] for r in cur.execute("SELECT symbol FROM funds_cn").fetchall()]
+    all_funds = [r[0] for r in cur.execute("SELECT symbol FROM funds_cn").fetchall()]
+    all_cn_syms = list(all_stocks.values()) + all_funds
 
-    # 2. Incremental 15-day K-line tail stitch across ALL 7,545 CN stocks & ETFs
-    print(f"[2/4] Stitching 15-day OHLCV tail across {len(all_cn_syms):,} A-share stocks & ETFs...")
+    # 2. Incremental 20-day K-line tail stitch across ALL 7,545 CN stocks & ETFs + update latest prices
+    print(f"[2/4] Stitching 20-day OHLCV tail across {len(all_cn_syms):,} A-share stocks & ETFs...")
     buf = []
+    stock_px_updates = []
+    fund_px_updates = []
+    fund_set = set(all_funds)
     ok = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=20) as ex:
         for idx, bars in enumerate(ex.map(fetch_sina_tail, all_cn_syms), 1):
             if bars:
                 ok += 1
                 buf.extend(bars)
+                last = bars[-1]
+                prev_c = bars[-2][5] if len(bars) >= 2 and bars[-2][5] > 0 else last[2]
+                pct = round((last[5] / prev_c - 1.0) * 100.0, 2) if prev_c > 0 else 0.0
+                if last[0] in fund_set:
+                    fund_px_updates.append((last[5], pct, last[0]))
+                else:
+                    stock_px_updates.append((last[5], pct, last[2], last[3], last[4], prev_c, last[0]))
             if len(buf) >= 100_000:
                 cur.executemany("INSERT OR REPLACE INTO kline_daily VALUES (?,?,?,?,?,?,?)", buf)
                 con.commit()
@@ -122,34 +167,42 @@ def main():
                 print(f"  tail {idx}/{len(all_cn_syms)} | ok={ok} | {time.time()-t0:.1f}s")
     if buf:
         cur.executemany("INSERT OR REPLACE INTO kline_daily VALUES (?,?,?,?,?,?,?)", buf)
-        con.commit()
+    if stock_px_updates:
+        cur.executemany("UPDATE stocks_cn SET price=?, pct=?, open=?, high=?, low=?, prev_close=? WHERE symbol=?", stock_px_updates)
+    if fund_px_updates:
+        cur.executemany("UPDATE funds_cn SET price=?, pct=? WHERE symbol=?", fund_px_updates)
+    con.commit()
 
-    # 3. Refresh LHB, Block, Forecast, Dividends, Unlock, IPO
-    print("[3/4] Refreshing latest A-share institutional market tables...")
-    lhb = fetch_em("RPT_DAILYBILLBOARD_DETAILSNEW", "TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,CHANGE_RATE,CLOSE_PRICE,BILLBOARD_NET_AMT,EXPLANATION", "TRADE_DATE,BILLBOARD_NET_AMT", "-1,-1", size=80)
+    # 3. Rolling upsert for LHB & Block Trade (keep latest 500 rows, never wipe 90% history)
+    print("[3/4] Refreshing latest A-share institutional market tables (rolling 500-row window)...")
+    lhb = fetch_em("RPT_DAILYBILLBOARD_DETAILSNEW", "TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,CHANGE_RATE,CLOSE_PRICE,BILLBOARD_NET_AMT,EXPLANATION", "TRADE_DATE,BILLBOARD_NET_AMT", "-1,-1", size=120, max_pages=2)
     if lhb:
-        cur.execute("DELETE FROM a_share_lhb")
         seen = set()
         batch = []
         for r in lhb:
             c = str(r.get("SECURITY_CODE") or "")
             dt = str(r.get("TRADE_DATE") or "")[:10]
-            if not c or f"{c}_{dt}" in seen: continue
+            if not c or not dt or f"{c}_{dt}" in seen:
+                continue
             seen.add(f"{c}_{dt}")
             s = cn_symbol(c)
             batch.append((f"{s}_{dt}", s, c, str(r.get("SECURITY_NAME_ABBR") or ""), dt, fval(r.get("CLOSE_PRICE")), fval(r.get("CHANGE_RATE")), round(fval(r.get("BILLBOARD_NET_AMT")) / 10000.0, 1), str(r.get("EXPLANATION") or "")[:90]))
-            if len(batch) >= 50: break
-        cur.executemany("INSERT OR REPLACE INTO a_share_lhb VALUES (?,?,?,?,?,?,?,?,?)", batch)
+        if batch:
+            cur.executemany("INSERT OR REPLACE INTO a_share_lhb VALUES (?,?,?,?,?,?,?,?,?)", batch)
+            cur.execute("DELETE FROM a_share_lhb WHERE id NOT IN (SELECT id FROM a_share_lhb ORDER BY trade_date DESC, ABS(net_buy_wan) DESC LIMIT 500)")
 
-    blk = fetch_em("RPT_DATA_BLOCKTRADE", "TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,DEAL_PRICE,PREMIUM_RATIO,DEAL_AMT", "TRADE_DATE,DEAL_AMT", "-1,-1", size=45)
+    blk = fetch_em("RPT_DATA_BLOCKTRADE", "TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,DEAL_PRICE,PREMIUM_RATIO,DEAL_AMT", "TRADE_DATE,DEAL_AMT", "-1,-1", size=120, max_pages=2)
     if blk:
-        cur.execute("DELETE FROM a_share_block")
         batch = []
-        for i, r in enumerate(blk[:40]):
+        for i, r in enumerate(blk):
             c = str(r.get("SECURITY_CODE") or "")
             dt = str(r.get("TRADE_DATE") or "")[:10]
-            batch.append((f"blk_{i}_{c}_{dt}", cn_symbol(c), c, str(r.get("SECURITY_NAME_ABBR") or ""), dt, fval(r.get("DEAL_PRICE")), round(fval(r.get("PREMIUM_RATIO")) * 100.0, 2), round(fval(r.get("DEAL_AMT")) / 10000.0, 2)))
-        cur.executemany("INSERT OR REPLACE INTO a_share_block VALUES (?,?,?,?,?,?,?,?)", batch)
+            if not c or not dt:
+                continue
+            batch.append((f"blk_{c}_{dt}_{i}", cn_symbol(c), c, str(r.get("SECURITY_NAME_ABBR") or ""), dt, fval(r.get("DEAL_PRICE")), round(fval(r.get("PREMIUM_RATIO")) * 100.0, 2), round(fval(r.get("DEAL_AMT")) / 10000.0, 2)))
+        if batch:
+            cur.executemany("INSERT OR REPLACE INTO a_share_block VALUES (?,?,?,?,?,?,?,?)", batch)
+            cur.execute("DELETE FROM a_share_block WHERE id NOT IN (SELECT id FROM a_share_block ORDER BY trade_date DESC, deal_amt_wan DESC LIMIT 500)")
 
     now_bj = datetime.now(BJ)
     tot_bars = cur.execute("SELECT COUNT(*) FROM kline_daily").fetchone()[0]
@@ -159,15 +212,15 @@ def main():
     con.execute("VACUUM")
     con.close()
 
-    # 4. Re-gzip & write db_manifest.json
+    # 4. Re-gzip & write db_manifest.json with monotonically increasing YYYY.MM.DD.<run_number>
     print("[4/4] Compressing updated DB & writing db_manifest.json...")
     with open(WORK_DB, "rb") as f_in, gzip.open(WORK_GZ, "wb", compresslevel=6) as f_out:
         shutil.copyfileobj(f_in, f_out)
     uncomp_bytes = WORK_DB.stat().st_size
     gz_bytes = WORK_GZ.stat().st_size
-    repo = os.environ.get("GITHUB_REPOSITORY", "2297603524/liquidity-radar-ios")
+    run_num = os.environ.get("GITHUB_RUN_NUMBER", "1")
     manifest = {
-        "version": now_bj.strftime("%Y.%m.%d"),
+        "version": f"{now_bj.strftime('%Y.%m.%d')}.{run_num}",
         "updatedAt": now_bj.strftime("%Y-%m-%d %H:%M"),
         "barsCount": tot_bars,
         "stocksCount": len(all_stocks),

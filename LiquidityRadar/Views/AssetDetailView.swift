@@ -79,7 +79,7 @@ struct AssetDetailView: View {
 
                 HStack(spacing: 8) {
                     quickBtn(icon: isWatched ? "star.fill" : "star", title: isWatched ? "已自选" : "加自选", tint: isWatched ? theme.accent : theme.inkSecondary) {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred(); store.toggleWatchlist(dest.id)
+                        RadarHaptics.light(); store.toggleWatchlist(dest.id)
                     }
                     quickBtn(icon: "bell.badge.plus", title: "设预警", tint: theme.rawRed) {
                         router.presentSheet(.createAlert(assetId: dest.id))
@@ -161,7 +161,7 @@ struct AssetDetailView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 12) {
                     Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred(); store.toggleWatchlist(dest.id)
+                        RadarHaptics.light(); store.toggleWatchlist(dest.id)
                     } label: { Image(systemName: isWatched ? "star.fill" : "star").foregroundStyle(isWatched ? theme.accent : theme.inkSecondary) }
                     ShareLink(item: shareSummary) { Image(systemName: "square.and.arrow.up").foregroundStyle(theme.inkSecondary) }
                 }

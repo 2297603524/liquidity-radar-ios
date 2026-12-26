@@ -23,11 +23,11 @@ targets:
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 观潮
-        CFBundleShortVersionString: "8.0.0"
-        CFBundleVersion: "2026122619"
+        CFBundleShortVersionString: "11.0.0"
+        CFBundleVersion: "2026122628"
         CADisableMinimumFrameDurationOnPhone: true
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoadsInWebContent: true
         UILaunchScreen:
           UIColorName: LaunchBg
         UIStatusBarStyle: UIStatusBarStyleLightContent

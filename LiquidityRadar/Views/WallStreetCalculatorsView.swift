@@ -171,6 +171,7 @@ struct WallStreetCalculatorsView: View {
         let gamma = normPDF(d1) / (s * sig * sqrtT)
         let vega = s * normPDF(d1) * sqrtT / 100.0
         let thetaC = (-(s * normPDF(d1) * sig) / (2 * sqrtT) - r * k * exp(-r * t) * normCDF(d2)) / 365.0
+        let thetaP = (-(s * normPDF(d1) * sig) / (2 * sqrtT) + r * k * exp(-r * t) * normCDF(-d2)) / 365.0
 
         VStack(alignment: .leading, spacing: 10) {
             Text("Black-Scholes 欧式期权理论价与 Greeks").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
@@ -179,7 +180,7 @@ struct WallStreetCalculatorsView: View {
                 StatTile(title: "看跌 Put 理论价", value: Fmt.num(putPx, digits: 2), suffix: "")
                 StatTile(title: "Delta (Call / Put)", value: "\(Fmt.num(deltaC, digits: 2)) / \(Fmt.num(deltaP, digits: 2))", suffix: "")
                 StatTile(title: "Gamma (方向加速度)", value: Fmt.num(gamma, digits: 4), suffix: "")
-                StatTile(title: "Theta (每日时间损耗)", value: Fmt.num(thetaC, digits: 3), suffix: "/日")
+                StatTile(title: "Theta (Call / Put 日损)", value: "\(Fmt.num(thetaC, digits: 3)) / \(Fmt.num(thetaP, digits: 3))", suffix: "")
                 StatTile(title: "Vega (IV+1%变化)", value: Fmt.num(vega, digits: 3), suffix: "")
             }
         }.radarCard(highlight: true)

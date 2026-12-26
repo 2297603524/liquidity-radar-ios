@@ -342,28 +342,47 @@ enum AShareDeepLiveEngine {
         return rows
     }
 
-    // 1. 实时可转债活跃榜（新浪实时价 + 离线转股条款叠加）
+    // 1. 实时可转债活跃榜（新浪实时价 + GB18030 转码 + 离线转股条款叠加）
     static func fetchLiveCBonds() async -> [AShareCBondItem] {
         guard let u = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeDataSimple?page=1&num=120&sort=amount&asc=0&node=hskzz_z") else { return [] }
         var r = URLRequest(url: u)
         r.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         r.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-        guard let (data, _) = try? await session.data(for: r),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], !arr.isEmpty else { return [] }
-        let offlineMap = Dictionary(uniqueKeysWithValues: UniverseDB.shared.fetchAShareCBonds(sortBy: "amtDesc").map { ($0.code, $0) })
+        guard let (data, _) = try? await session.data(for: r) else { return [] }
+        // GC-018: 新浪接口可能返回 GBK/GB18030 字节，优先 UTF-8 失败时回退 GB18030 转码后再解析 JSON
+        let gbkEnc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let utf8Data: Data
+        if String(data: data, encoding: .utf8) != nil {
+            utf8Data = data
+        } else if let decoded = String(data: data, encoding: gbkEnc), let converted = decoded.data(using: .utf8) {
+            utf8Data = converted
+        } else {
+            return []
+        }
+        guard let arr = try? JSONSerialization.jsonObject(with: utf8Data) as? [[String: Any]], !arr.isEmpty else { return [] }
+        let offlineMap = Dictionary(UniverseDB.shared.fetchAShareCBonds(sortBy: "amtDesc").map { ($0.code, $0) }, uniquingKeysWith: { _, new in new })
         return arr.compactMap { row in
             guard let code = row["code"] as? String, let name = row["name"] as? String else { return nil }
             let px = num(row["trade"])
             guard px > 0 else { return nil }
             let base = offlineMap[code]
-            let cval = base?.convValue ?? 0
-            let prem = cval > 0 ? ((px / cval - 1.0) * 100.0) : (base?.premiumPct ?? 0)
+            var cval = base?.convValue ?? 0
+            // 若具备转股价且离线库有正股快照，尝试以正股价格校验转股价值
+            if let b = base, b.convPrice > 0, !b.stockCode.isEmpty,
+               let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: b.stockCode), snap.price > 0 {
+                cval = ((100.0 / b.convPrice) * snap.price * 100.0).rounded() / 100.0
+            }
+            let hasValidConv = cval > 0
+            let prem = hasValidConv ? (((px / cval - 1.0) * 100.0) * 100.0).rounded() / 100.0 : (base?.premiumPct ?? 0)
+            // GC-018: 缺失转股价值的新债不制造虚假低双低（置 999 排在双低榜末尾），未知评级显示 "--"
+            let dlow = hasValidConv ? (px + prem) : 999.0
+            let rating = (base?.rating.isEmpty == false) ? (base?.rating ?? "--") : "--"
             return AShareCBondItem(
                 code: code, symbol: (row["symbol"] as? String) ?? cnSymbol(code), name: name,
                 price: px, chgPct: num(row["changepercent"]), amountYi: num(row["amount"]) / 1e8,
                 stockCode: base?.stockCode ?? "", stockSymbol: base?.stockSymbol ?? "", stockName: base?.stockName ?? "",
-                rating: base?.rating ?? "AA-", convPrice: base?.convPrice ?? 0, convValue: cval,
-                premiumPct: prem, doubleLow: px + prem, issueYi: base?.issueYi ?? 0, expireDate: base?.expireDate ?? ""
+                rating: rating, convPrice: base?.convPrice ?? 0, convValue: cval,
+                premiumPct: prem, doubleLow: dlow, issueYi: base?.issueYi ?? 0, expireDate: base?.expireDate ?? ""
             )
         }
     }

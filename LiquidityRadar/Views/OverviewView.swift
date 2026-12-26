@@ -32,7 +32,7 @@ struct OverviewView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    RadarHaptics.light()
                     await store.refreshAll(silent: false)
                 }
             } else {
@@ -182,7 +182,7 @@ struct OverviewView: View {
 
     private func heroAction(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            RadarHaptics.light()
             action()
         } label: {
             HStack(spacing: 5) {
@@ -213,7 +213,7 @@ struct OverviewView: View {
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 14) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    RadarHaptics.light()
                     item.action()
                 } label: {
                     VStack(spacing: 7) {
@@ -331,7 +331,7 @@ struct OverviewView: View {
                     }
                 } else {
                     Button { router.switchTabAndPush(.macro) } label: {
-                        Text("全部63只 ›").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.accent)
+                        Text("全部\(d.eva.items.count)只 ›").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.accent)
                     }
                 }
             }
@@ -406,7 +406,7 @@ struct OverviewView: View {
     private func boardTabButton(_ idx: Int, _ title: String) -> some View {
         let active = boardTab == idx
         return Button {
-            UISelectionFeedbackGenerator().selectionChanged()
+            RadarHaptics.selection()
             boardTab = idx
         } label: {
             VStack(spacing: 4) {

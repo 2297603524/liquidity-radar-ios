@@ -59,23 +59,14 @@ struct WatchlistTabView: View {
             return store.series(for: item.key).dayPct
         case .stock, .etf, .global:
             if let live = store.liveQuote(for: item.key) { return live.pct }
-            if item.kind == .stock, let st = UniverseDB.shared.queryCNStocks(query: item.extraCode.isEmpty ? item.key : item.extraCode, preset: .hotAmount, sort: .amountDesc, limit: 1).first {
-                return st.pct
-            }
-            if item.kind == .etf, let fn = UniverseDB.shared.queryCNFunds(query: item.extraCode.isEmpty ? item.key : item.extraCode, limit: 1).first {
-                return fn.pct
-            }
-            if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: item.key).first {
-                return u.pct1d
-            }
-            return nil
+            return dbPctCache[item.key]
         case .sector:
-            guard let tf = store.data?.capital.titanFlow else { return nil }
+            guard let tf = store.data?.capital.titanFlow else { return dbPctCache[item.key] }
             let list = item.isConcept ? tf.concepts : tf.industriesAll
             if let hit = list.first(where: { $0.name == item.title || $0.code == item.extraCode }) {
                 return hit.pct
             }
-            return UniverseDB.shared.fetchIndustryStat(industry: item.title)?.avgPct
+            return dbPctCache[item.key]
         case .valuation:
             return nil
         }
@@ -115,18 +106,47 @@ struct WatchlistTabView: View {
         }
     }
 
+    @State private var dbPctCache: [String: Double] = [:]
+
     private func reloadQuantMeta() {
-        let codes = store.universalWatchlist.filter { $0.kind == .stock }.map { it -> String in
-            let raw = it.extraCode.isEmpty ? it.key : it.extraCode
-            return raw.lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
-        }
-        var map: [String: (Int, Int, String)] = [:]
-        for c in codes {
-            if let qf = UniverseDB.shared.fetchQuantFactor(code: c) {
-                map[c] = (qf.compositeScore, qf.riskFlags, qf.industry)
+        let items = store.universalWatchlist
+        Task.detached(priority: .userInitiated) {
+            var qMap: [String: (Int, Int, String)] = [:]
+            var pMap: [String: Double] = [:]
+            for it in items {
+                switch it.kind {
+                case .stock:
+                    let raw = it.extraCode.isEmpty ? it.key : it.extraCode
+                    let c = raw.lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
+                    if let qf = UniverseDB.shared.fetchQuantFactor(code: c) {
+                        qMap[c] = (qf.compositeScore, qf.riskFlags, qf.industry)
+                    }
+                    if let st = UniverseDB.shared.queryCNStocks(query: raw, preset: .hotAmount, sort: .amountDesc, limit: 1).first {
+                        pMap[it.key] = st.pct
+                    }
+                case .etf:
+                    let raw = it.extraCode.isEmpty ? it.key : it.extraCode
+                    if let fn = UniverseDB.shared.queryCNFunds(query: raw, limit: 1).first {
+                        pMap[it.key] = fn.pct
+                    }
+                case .global:
+                    if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: it.key).first {
+                        pMap[it.key] = u.pct1d
+                    }
+                case .sector:
+                    if let st = UniverseDB.shared.fetchIndustryStat(industry: it.title) {
+                        pMap[it.key] = st.avgPct
+                    }
+                default:
+                    break
+                }
+            }
+            let finalQ = qMap, finalP = pMap
+            await MainActor.run {
+                quantScores = finalQ
+                dbPctCache = finalP
             }
         }
-        quantScores = map
     }
 
     var body: some View {
@@ -208,7 +228,7 @@ struct WatchlistTabView: View {
                     RadarEmptyStateView(
                         icon: "star.slash",
                         title: selectedFilter == "全部" ? "自选池暂无标的" : "该分类下暂无自选",
-                        message: "支持将全市场 5,504 只 A 股、2,041 只 ETF、63 只估值指数、45 项宏观指标、527 只全球旗舰及 129 个行业全部加入自选。",
+                        message: "支持将全市场 5,504 只 A 股、2,041 只 ETF、核心估值指数、61 项宏观宽基、527 只全球旗舰及 129 个行业全部加入自选。",
                         primaryTitle: "搜索添加自选标的",
                         primaryAction: { showAddSheet = true },
                         secondaryTitle: selectedFilter == "全部" ? "恢复 12 项旗舰推荐" : nil,
@@ -490,7 +510,7 @@ struct WatchlistTabView: View {
     }
 }
 
-// MARK: - 全宇宙 8,000+ 标的秒搜添加自选 Sheet（支持所有 A股/ETF/63估值/45宏观/527全球/129行业）
+// MARK: - 全宇宙 8,000+ 标的秒搜添加自选 Sheet（支持所有 A股/ETF/估值指数/61宏观/527全球/129行业）
 
 struct UniversalAddWatchSheet: View {
     @EnvironmentObject private var store: MarketStore
@@ -498,7 +518,7 @@ struct UniversalAddWatchSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var query: String = ""
-    @State private var tab: Int = 0 // 0=A股, 1=ETF, 2=63估值, 3=45宏观, 4=全球, 5=行业概念
+    @State private var tab: Int = 0 // 0=A股, 1=ETF, 2=估值指数, 3=61宏观, 4=全球, 5=行业概念
 
     private var qTrim: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 

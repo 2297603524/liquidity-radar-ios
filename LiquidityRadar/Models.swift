@@ -56,8 +56,11 @@ enum DateParse {
 
     static func parse(_ s: String) -> Date {
         lock.lock()
-        if let hit = cache[s] { lock.unlock(); return hit }
-        lock.unlock()
+        if let hit = cache[s] {
+            lock.unlock()
+            return hit
+        }
+        // GC-001: Keep DateFormatter access strictly inside lock (or fast integer parse) to prevent multi-thread crash
         let d: Date
         if s.count >= 10, let parsed = ymd.date(from: String(s.prefix(10))) {
             d = parsed
@@ -66,7 +69,6 @@ enum DateParse {
         } else {
             d = Date()
         }
-        lock.lock()
         if cache.count > 20000 { cache.removeAll(keepingCapacity: true) }
         cache[s] = d
         lock.unlock()
@@ -469,9 +471,15 @@ extension Array where Element == OHLCVBar {
     func macdSeries() -> [MACDPoint] {
         guard count >= 26 else { return [] }
         func ema(_ vals: [Double], _ span: Int) -> [Double] {
+            guard let first = vals.first else { return [] }
             let a = 2.0 / Double(span + 1)
-            var out = [vals[0]]
-            for v in vals.dropFirst() { out.append(a * v + (1 - a) * out.last!) }
+            var out = [first]
+            var prev = first
+            for v in vals.dropFirst() {
+                let next = a * v + (1 - a) * prev
+                out.append(next)
+                prev = next
+            }
             return out
         }
         let closes = map(\.close)

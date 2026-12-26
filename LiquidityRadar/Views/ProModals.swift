@@ -10,6 +10,13 @@ struct GlobalSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var query: String = ""
+    // GC-025: 后台异步执行 Omni-Search SQLite 6表检索，彻底消除输入法每打一字的主线程卡顿
+    @State private var matchedFlagships: [UniverseAssetItem] = []
+    @State private var matchedCNStocks: [CNStockItem] = []
+    @State private var matchedCNFunds: [CNFundItem] = []
+    @State private var matchedChapters: [PlaybookChapter] = []
+    @State private var matchedCrises: [CrisisCaseItem] = []
+    @State private var matchedCBonds: [AShareCBondItem] = []
     private let hotTags = ["NVDA", "腾讯", "茅台", "黄金", "股债ERP", "中美利差", "净流动性", "两融", "恒生科技", "次贷"]
 
     private var q: String { query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
@@ -21,46 +28,10 @@ struct GlobalSearchSheet: View {
         }
     }
 
-    private var matchedFlagships: [UniverseAssetItem] {
-        guard !q.isEmpty else { return [] }
-        return Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", query: query, sortBy: "trend").prefix(12))
-    }
-
-    private var matchedCNStocks: [CNStockItem] {
-        guard !q.isEmpty else { return [] }
-        return UniverseDB.shared.queryCNStocks(query: query, preset: .hotAmount, sort: .amountDesc, limit: 12)
-    }
-
-    private var matchedCNFunds: [CNFundItem] {
-        guard !q.isEmpty else { return [] }
-        return UniverseDB.shared.queryCNFunds(query: query, limit: 10)
-    }
-
     private var matchedEva: [EvaItem] {
         let all = store.data?.eva.items ?? []
         guard !q.isEmpty else { return [] }
         return all.filter { $0.name.lowercased().contains(q) || $0.code.lowercased().contains(q) }
-    }
-
-    private var matchedChapters: [PlaybookChapter] {
-        guard !q.isEmpty else { return [] }
-        return Array(UniverseDB.shared.fetchResearchChapters().filter {
-            $0.title.lowercased().contains(q) || $0.summary.lowercased().contains(q) || $0.cat.lowercased().contains(q)
-        }.prefix(8))
-    }
-
-    private var matchedCrises: [CrisisCaseItem] {
-        guard !q.isEmpty else { return [] }
-        return Array(UniverseDB.shared.fetchCrises().filter {
-            $0.title.lowercased().contains(q) || $0.period.contains(q) || $0.triggerCause.lowercased().contains(q)
-        }.prefix(6))
-    }
-
-    private var matchedCBonds: [AShareCBondItem] {
-        guard !q.isEmpty else { return [] }
-        return Array(UniverseDB.shared.fetchAShareCBonds(sortBy: "doubleLow").filter {
-            $0.name.lowercased().contains(q) || $0.code.contains(q) || $0.stockName.lowercased().contains(q)
-        }.prefix(8))
     }
 
     private var totalHits: Int {
@@ -91,7 +62,7 @@ struct GlobalSearchSheet: View {
                         RadarEmptyStateView(
                             icon: "magnifyingglass",
                             title: "全库未找到「\(query)」",
-                            message: "已检索 45 宏观资产、5,504 只 A股、2,041 只基金、527 只全球旗舰、304 只可转债、63 只估值指数、60 章书库及 30 场危机。",
+                            message: "已检索 61 项宏观宽基、5,504 只 A股、2,041 只基金、527 只全球旗舰、304 只可转债、核心估值指数、60 章书库及 30 场危机。",
                             primaryTitle: "清空搜索词",
                             primaryAction: { query = "" }
                         )
@@ -275,6 +246,35 @@ struct GlobalSearchSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜 5,504 A股 / 2,041 基金 / 527 全球旗舰 / 宏观 / 书库 / 危机")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() }.fontWeight(.semibold) } }
+            .task(id: query) {
+                let rawQ = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lowQ = rawQ.lowercased()
+                guard !lowQ.isEmpty else {
+                    matchedFlagships = []; matchedCNStocks = []; matchedCNFunds = []
+                    matchedChapters = []; matchedCrises = []; matchedCBonds = []
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled else { return }
+                let res = await Task.detached(priority: .userInitiated) {
+                    let fl = Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", query: rawQ, sortBy: "trend").prefix(12))
+                    let st = UniverseDB.shared.queryCNStocks(query: rawQ, preset: .hotAmount, sort: .amountDesc, limit: 12)
+                    let fn = UniverseDB.shared.queryCNFunds(query: rawQ, limit: 10)
+                    let ch = Array(UniverseDB.shared.fetchResearchChapters().filter {
+                        $0.title.lowercased().contains(lowQ) || $0.summary.lowercased().contains(lowQ) || $0.cat.lowercased().contains(lowQ)
+                    }.prefix(8))
+                    let cr = Array(UniverseDB.shared.fetchCrises().filter {
+                        $0.title.lowercased().contains(lowQ) || $0.period.contains(lowQ) || $0.triggerCause.lowercased().contains(lowQ)
+                    }.prefix(6))
+                    let cb = Array(UniverseDB.shared.fetchAShareCBonds(sortBy: "doubleLow").filter {
+                        $0.name.lowercased().contains(lowQ) || $0.code.contains(lowQ) || $0.stockName.lowercased().contains(lowQ)
+                    }.prefix(8))
+                    return (fl, st, fn, ch, cr, cb)
+                }.value
+                guard !Task.isCancelled else { return }
+                matchedFlagships = res.0; matchedCNStocks = res.1; matchedCNFunds = res.2
+                matchedChapters = res.3; matchedCrises = res.4; matchedCBonds = res.5
+            }
         }
     }
 }
@@ -311,7 +311,7 @@ struct WatchlistManagerSheet: View {
                         ForEach(filtered) { asset in
                             let starred = store.isWatched(asset.id)
                             Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                RadarHaptics.light()
                                 store.toggleWatchlist(asset.id)
                             } label: {
                                 HStack(spacing: 12) {
@@ -353,13 +353,24 @@ struct WatchlistManagerSheet: View {
 
 // MARK: - 2. 智能阈值预警中心
 
+private enum AlertSheetMode: Identifiable {
+    case create
+    case edit(PriceAlert)
+
+    var id: String {
+        switch self {
+        case .create: return "create"
+        case .edit(let a): return "edit-\(a.id)"
+        }
+    }
+}
+
 struct AlertCenterSheet: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
-    @State private var showCreate: Bool = false
-    @State private var editingAlert: PriceAlert? = nil
+    @State private var activeSheet: AlertSheetMode? = nil
     @State private var showClearConfirm: Bool = false
 
     var body: some View {
@@ -372,8 +383,8 @@ struct AlertCenterSheet: View {
                             let cur = store.series(for: alert.assetId).last?.value
                             HStack(spacing: 10) {
                                 Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    editingAlert = alert
+                                    RadarHaptics.light()
+                                    activeSheet = .edit(alert)
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: "bell.badge.fill").font(.system(size: 17)).foregroundStyle(theme.rawRed)
@@ -390,8 +401,8 @@ struct AlertCenterSheet: View {
                                 .buttonStyle(.plain)
 
                                 Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    editingAlert = alert
+                                    RadarHaptics.light()
+                                    activeSheet = .edit(alert)
                                 } label: {
                                     Image(systemName: "pencil")
                                         .font(.system(size: 13.5, weight: .semibold))
@@ -403,7 +414,7 @@ struct AlertCenterSheet: View {
                                 .accessibilityLabel("修改预警")
 
                                 Button {
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    RadarHaptics.medium()
                                     withAnimation(.easeOut(duration: 0.2)) {
                                         store.deleteAlert(id: alert.id)
                                     }
@@ -421,7 +432,7 @@ struct AlertCenterSheet: View {
                                     withAnimation { store.deleteAlert(id: alert.id) }
                                 } label: { Label("删除", systemImage: "trash") }
                                 Button {
-                                    editingAlert = alert
+                                    activeSheet = .edit(alert)
                                 } label: { Label("修改", systemImage: "pencil") }
                                 .tint(theme.accent)
                             }
@@ -451,7 +462,7 @@ struct AlertCenterSheet: View {
                             title: "尚未设置价格与宏观预警",
                             message: "点击左上角「新建」为黄金、VIX、实际利率或沪深300 ERP 添加阈值提醒。",
                             primaryTitle: "新建第一条预警",
-                            primaryAction: { showCreate = true },
+                            primaryAction: { activeSheet = .create },
                             secondaryTitle: "恢复推荐预警",
                             secondaryAction: { store.restoreDefaultAlerts() }
                         )
@@ -461,8 +472,8 @@ struct AlertCenterSheet: View {
                             let hit = alert.isTriggered(currentValue: cur)
                             HStack(spacing: 8) {
                                 Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    editingAlert = alert
+                                    RadarHaptics.light()
+                                    activeSheet = .edit(alert)
                                 } label: {
                                     HStack(spacing: 9) {
                                         Circle().fill(hit ? theme.rawRed : (alert.enabled ? theme.rawGreen : theme.inkMuted.opacity(0.4))).frame(width: 8, height: 8)
@@ -481,13 +492,13 @@ struct AlertCenterSheet: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                Toggle("", isOn: Binding(get: { alert.enabled }, set: { _ in UIImpactFeedbackGenerator(style: .light).impactOccurred(); store.toggleAlert(id: alert.id) }))
+                                Toggle("", isOn: Binding(get: { alert.enabled }, set: { _ in RadarHaptics.light(); store.toggleAlert(id: alert.id) }))
                                     .labelsHidden()
                                     .scaleEffect(0.84)
 
                                 Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    editingAlert = alert
+                                    RadarHaptics.light()
+                                    activeSheet = .edit(alert)
                                 } label: {
                                     Image(systemName: "pencil")
                                         .font(.system(size: 13, weight: .semibold))
@@ -499,7 +510,7 @@ struct AlertCenterSheet: View {
                                 .accessibilityLabel("修改预警")
 
                                 Button {
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    RadarHaptics.medium()
                                     withAnimation(.easeOut(duration: 0.2)) {
                                         store.deleteAlert(id: alert.id)
                                     }
@@ -519,7 +530,7 @@ struct AlertCenterSheet: View {
                                     withAnimation { store.deleteAlert(id: alert.id) }
                                 } label: { Label("删除", systemImage: "trash") }
                                 Button {
-                                    editingAlert = alert
+                                    activeSheet = .edit(alert)
                                 } label: { Label("修改", systemImage: "pencil") }
                                 .tint(theme.accent)
                             }
@@ -559,7 +570,7 @@ struct AlertCenterSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button { showCreate = true } label: {
+                    Button { activeSheet = .create } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "plus.circle.fill")
                             Text("新建")
@@ -580,19 +591,21 @@ struct AlertCenterSheet: View {
                 }
                 Button("取消", role: .cancel) {}
             }
-            .sheet(isPresented: $showCreate) {
-                CreateAlertSheet(initialAssetId: "gold")
-                    .environmentObject(store)
-                    .environment(\.radarTheme, theme)
-                    .preferredColorScheme(theme.colorScheme)
-                    .liquidGlassSheetBackdrop()
-            }
-            .sheet(item: $editingAlert) { alert in
-                CreateAlertSheet(initialAssetId: alert.assetId, editingAlert: alert)
-                    .environmentObject(store)
-                    .environment(\.radarTheme, theme)
-                    .preferredColorScheme(theme.colorScheme)
-                    .liquidGlassSheetBackdrop()
+            .sheet(item: $activeSheet) { mode in
+                switch mode {
+                case .create:
+                    CreateAlertSheet(initialAssetId: "gold")
+                        .environmentObject(store)
+                        .environment(\.radarTheme, theme)
+                        .preferredColorScheme(theme.colorScheme)
+                        .liquidGlassSheetBackdrop()
+                case .edit(let alert):
+                    CreateAlertSheet(initialAssetId: alert.assetId, editingAlert: alert)
+                        .environmentObject(store)
+                        .environment(\.radarTheme, theme)
+                        .preferredColorScheme(theme.colorScheme)
+                        .liquidGlassSheetBackdrop()
+                }
             }
         }
     }
@@ -637,7 +650,7 @@ struct CreateAlertSheet: View {
             nextVal = base * (1.0 + pct)
         }
         thresholdStr = String(format: "%.\(selectedAsset.digits)f", nextVal)
-        UISelectionFeedbackGenerator().selectionChanged()
+        RadarHaptics.selection()
     }
 
     var body: some View {
@@ -691,7 +704,7 @@ struct CreateAlertSheet: View {
                 if let existing = editingAlert {
                     Section {
                         Button(role: .destructive) {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            RadarHaptics.medium()
                             store.deleteAlert(id: existing.id)
                             dismiss()
                         } label: {
@@ -738,7 +751,7 @@ struct CreateAlertSheet: View {
                                     note: note.trimmingCharacters(in: .whitespacesAndNewlines)
                                 ))
                             }
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            RadarHaptics.medium()
                             dismiss()
                         }
                     }.fontWeight(.bold).disabled(Double(thresholdStr.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
@@ -814,7 +827,7 @@ struct CompareLabSheet: View {
                             ForEach(presets, id: \.title) { p in
                                 let active = (lhsId == p.a && rhsId == p.b)
                                 Button {
-                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    RadarHaptics.selection()
                                     lhsId = p.a; rhsId = p.b
                                 } label: {
                                     Text(p.title).font(.system(size: 12, weight: .semibold))
@@ -938,7 +951,7 @@ struct ProSettingsSheet: View {
                         let selected = (themeRaw == item.rawValue)
                         let preview = RadarThemeTokens(mode: item, intlColors: intlColors)
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             withAnimation(.easeInOut(duration: 0.25)) { themeRaw = item.rawValue }
                         } label: {
                             HStack(spacing: 12) {
@@ -976,7 +989,7 @@ struct ProSettingsSheet: View {
                 Section("启动速度与数据同步策略") {
                     ForEach(SyncPolicy.allCases) { p in
                         Button {
-                            UISelectionFeedbackGenerator().selectionChanged()
+                            RadarHaptics.selection()
                             syncPolicyRaw = p.rawValue
                         } label: {
                             HStack {
@@ -1000,7 +1013,7 @@ struct ProSettingsSheet: View {
                         }
                         Spacer()
                         Button {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            RadarHaptics.medium()
                             Task { await store.refreshAll(silent: false) }
                         } label: {
                             if store.isSyncing { ProgressView() } else {
@@ -1072,7 +1085,7 @@ struct ProSettingsSheet: View {
 
                     Button {
                         UIPasteboard.general.string = AppUpdateManager.cdnSourceURL
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        RadarHaptics.light()
                         store.showToast("已复制全能签软件源链接，去全能签→软件源粘贴")
                     } label: {
                         Label("一键复制全能签专属软件源链接", systemImage: "doc.on.doc.fill")
@@ -1083,12 +1096,12 @@ struct ProSettingsSheet: View {
 
                 Section("维护") {
                     Button(role: .destructive) { store.resetCacheToBundled() } label: {
-                        Label("恢复内置 v10.0 TITAN 基线快照", systemImage: "arrow.counterclockwise")
+                        Label("恢复内置 v11.0 基线快照", systemImage: "arrow.counterclockwise")
                     }
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("v\(updater.currentVersion) APEX · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Text("v\(updater.currentVersion) · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                 }
                 .listRowBackground(theme.glassListRow)

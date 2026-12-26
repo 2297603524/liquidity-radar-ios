@@ -261,7 +261,10 @@ struct LiquidityView: View {
     @ViewBuilder
     private func chinaMoneySection(_ cn: CNMacroPack, ec: CNEconomyPack?) -> some View {
         let m1 = cn.m1yoy.last?.value, m2 = cn.m2yoy.last?.value
-        let scVal: Double? = (m1 != nil && m2 != nil) ? (m1! - m2!) : nil
+        let scVal: Double? = {
+            guard let a = m1, let b = m2 else { return nil }
+            return a - b
+        }()
         let scSeries = computeScissor(cn.m1yoy, cn.m2yoy)
         let shibor = ec?.shiborOn ?? []
         let loans = ec?.newLoans ?? []

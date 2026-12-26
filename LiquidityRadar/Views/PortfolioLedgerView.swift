@@ -80,13 +80,20 @@ struct PortfolioLedgerView: View {
 
     @State private var marketFilter: String = "ALL"
     @State private var showClearConfirm: Bool = false
+    @State private var dbPriceCache: [String: (price: Double, pct: Double)] = [:]
 
-    private func fxToCNY(_ market: String) -> Double {
+    private func fxToCNY(_ market: String, symbol: String = "") -> Double {
         let usdcnh = store.series(for: "usdcnh").last?.value ?? 7.20
         switch market {
-        case "US": return usdcnh
-        case "HK": return usdcnh / 7.78
-        default: return 1.0
+        case "US", "CRYPTO":
+            return usdcnh
+        case "HK":
+            return usdcnh / 7.78
+        case "FUT":
+            // 国内期货主力连续通常以 "0" 结尾（如 AU0/CU0/RB0），外盘期货以美元计价
+            return symbol.hasSuffix("0") ? 1.0 : usdcnh
+        default:
+            return 1.0
         }
     }
 
@@ -94,25 +101,36 @@ struct PortfolioLedgerView: View {
         if let live = store.liveQuote(for: pos.symbol) {
             return (live.price, live.pct, true)
         }
-        let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: pos.symbol)
-        if let hit = u.first(where: { $0.symbol == pos.symbol }) {
-            return (hit.price, hit.pct1d, false)
-        }
-        let cn = UniverseDB.shared.queryCNStocks(query: pos.symbol, preset: .hotAmount, sort: .amountDesc, limit: 5)
-        if let hit = cn.first(where: { $0.symbol == pos.symbol || $0.code == pos.symbol }) {
-            return (hit.price, hit.pct, false)
-        }
-        let fn = UniverseDB.shared.queryCNFunds(query: pos.symbol, limit: 5)
-        if let hit = fn.first(where: { $0.symbol == pos.symbol || $0.code == pos.symbol }) {
-            return (hit.price, hit.pct, false)
+        if let cached = dbPriceCache[pos.symbol] {
+            return (cached.price, cached.pct, false)
         }
         return (pos.costPrice, 0.0, false)
+    }
+
+    private func reloadDBPrices() async {
+        let positions = ledger.positions
+        let map = await Task.detached(priority: .userInitiated) { () -> [String: (price: Double, pct: Double)] in
+            var out: [String: (price: Double, pct: Double)] = [:]
+            for pos in positions {
+                if let hit = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: pos.symbol).first(where: { $0.symbol == pos.symbol }) {
+                    out[pos.symbol] = (hit.price, hit.pct1d); continue
+                }
+                if let hit = UniverseDB.shared.queryCNStocks(query: pos.symbol, preset: .hotAmount, sort: .amountDesc, limit: 5).first(where: { $0.symbol == pos.symbol || $0.code == pos.symbol }) {
+                    out[pos.symbol] = (hit.price, hit.pct); continue
+                }
+                if let hit = UniverseDB.shared.queryCNFunds(query: pos.symbol, limit: 5).first(where: { $0.symbol == pos.symbol || $0.code == pos.symbol }) {
+                    out[pos.symbol] = (hit.price, hit.pct); continue
+                }
+            }
+            return out
+        }.value
+        dbPriceCache = map
     }
 
     var body: some View {
         let evaluated = ledger.positions.map { pos -> (pos: PortfolioPosition, px: Double, pct: Double, isLive: Bool, mvCny: Double, costCny: Double, pnlCny: Double, retPct: Double) in
             let (px, pct, isLive) = livePrice(for: pos)
-            let fx = fxToCNY(pos.market)
+            let fx = fxToCNY(pos.market, symbol: pos.symbol)
             let mv = pos.shares * px * fx
             let cost = pos.shares * pos.costPrice * fx
             let pnl = mv - cost
@@ -125,7 +143,7 @@ struct PortfolioLedgerView: View {
         let totalPnl = totalMv - totalCost
         let totalRet = totalCost > 0 ? (totalPnl / totalCost * 100.0) : 0
 
-        let byMarket: [(String, Double)] = ["CN", "ETF", "HK", "US"].compactMap { m in
+        let byMarket: [(String, Double)] = ["CN", "ETF", "HK", "US", "CRYPTO", "FUT"].compactMap { m in
             let sum = evaluated.filter { $0.pos.market == m }.map(\.mvCny).reduce(0, +)
             return sum > 0 ? (m, sum) : nil
         }
@@ -249,7 +267,7 @@ struct PortfolioLedgerView: View {
                                     }.buttonStyle(.plain)
                                     Spacer()
                                     Button {
-                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                        RadarHaptics.medium()
                                         withAnimation(.easeOut(duration: 0.2)) {
                                             ledger.remove(id: row.pos.id)
                                         }
@@ -292,7 +310,8 @@ struct PortfolioLedgerView: View {
             }
             Button("取消", role: .cancel) {}
         }
-        .task {
+        .task(id: ledger.positions.map(\.symbol)) {
+            await reloadDBPrices()
             await store.refreshLiveBatchQuotes(symbols: ledger.positions.map { ($0.symbol, $0.market) })
         }
     }

@@ -18,11 +18,10 @@ struct CandlestickChartView: View {
     @State private var showMA60: Bool = false
     @State private var showBoll: Bool = false
     @State private var scrubbed: OHLCVBar? = nil
+    @State private var scrubIdxInBars: Int? = nil
     @State private var isScrubbing: Bool = false
     @State private var lastHapticDate: String = ""
     @Namespace private var subNS
-
-    private let haptics = UISelectionFeedbackGenerator()
 
     private var visibleBars: [OHLCVBar] {
         guard !bars.isEmpty else { return [] }
@@ -90,8 +89,9 @@ struct CandlestickChartView: View {
         return 1.5
     }
 
-    private func pctChange(for bar: OHLCVBar) -> Double? {
-        guard let idx = bars.firstIndex(where: { $0.dateStr == bar.dateStr }), idx > 0 else { return nil }
+    private func pctChangeForActive(_ bar: OHLCVBar) -> Double? {
+        let idx = scrubIdxInBars ?? (bars.count - 1)
+        guard idx > 0, idx < bars.count else { return nil }
         let prev = bars[idx - 1].close
         guard abs(prev) > 1e-9 else { return nil }
         return (bar.close / prev - 1.0) * 100.0
@@ -99,18 +99,16 @@ struct CandlestickChartView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // 1. 专业 OHLCV 抬头读数（长按十字锁实时更新）
+            // 1. 专业 OHLCV 抬头读数（长按十字锁实时更新 · 120Hz 零动画直出）
             if let b = activeBar {
-                let chg = pctChange(for: b) ?? ((b.open > 0) ? (b.close / b.open - 1.0) * 100.0 : 0)
+                let chg = pctChangeForActive(b) ?? ((b.open > 0) ? (b.close / b.open - 1.0) * 100.0 : 0)
                 let col = chg >= 0 ? theme.upRed : theme.downGreen
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         Text(Fmt.num(b.close, digits: digits) + unit)
                             .font(.system(size: 25, weight: .bold, design: .monospaced))
                             .monospacedDigit()
-                            .contentTransition(.numericText())
                             .foregroundStyle(col)
-                            .animation(RadarMotion.snappy, value: b.close)
                         DeltaPill(text: Fmt.signed(chg, digits: 2, suffix: "%"), direction: chg > 0 ? 1 : (chg < 0 ? -1 : 0))
                         Spacer()
                         Text(scrubbed != nil ? "● \(b.dateStr)" : "\(b.dateStr) · 长按查K线")
@@ -213,21 +211,25 @@ struct CandlestickChartView: View {
                     ChartScrubOverlay(
                         onBegin: { _ in
                             isScrubbing = true
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            RadarHaptics.medium()
                         },
                         onChange: { loc in
                             let plot = geo[proxy.plotAreaFrame]
                             let x = min(max(loc.x - plot.origin.x, 0), plot.width)
-                            if let d: Date = proxy.value(atX: x),
-                               let near = visibleBars.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
-                                if near.dateStr != lastHapticDate {
-                                    lastHapticDate = near.dateStr
-                                    haptics.selectionChanged()
+                            if let d: Date = proxy.value(atX: x) {
+                                let vis = visibleBars
+                                let baseOffset = max(0, bars.count - vis.count)
+                                if let best = vis.enumerated().min(by: { abs($0.element.date.timeIntervalSince(d)) < abs($1.element.date.timeIntervalSince(d)) }) {
+                                    if best.element.dateStr != lastHapticDate {
+                                        lastHapticDate = best.element.dateStr
+                                        RadarHaptics.selection()
+                                    }
+                                    scrubbed = best.element
+                                    scrubIdxInBars = baseOffset + best.offset
                                 }
-                                scrubbed = near
                             }
                         },
-                        onEnd: { isScrubbing = false; scrubbed = nil; lastHapticDate = "" }
+                        onEnd: { isScrubbing = false; scrubbed = nil; scrubIdxInBars = nil; lastHapticDate = "" }
                     )
                 }
             }
@@ -339,7 +341,7 @@ struct CandlestickChartView: View {
 
     private func pillToggle(_ label: String, active: Bool, color: Color, action: @escaping () -> Void) -> some View {
         Button {
-            haptics.selectionChanged()
+            RadarHaptics.selection()
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { action() }
         } label: {
             HStack(spacing: 4) {
@@ -354,7 +356,7 @@ struct CandlestickChartView: View {
     private func subPanelTab(_ idx: Int, _ label: String) -> some View {
         let active = subPanel == idx
         return Button {
-            haptics.selectionChanged()
+            RadarHaptics.selection()
             withAnimation(RadarMotion.snappy) { subPanel = idx }
         } label: {
             Text(label).font(.system(size: 10.5, weight: .bold, design: .monospaced))

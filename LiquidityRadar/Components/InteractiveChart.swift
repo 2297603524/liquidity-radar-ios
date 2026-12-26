@@ -299,7 +299,7 @@ struct InteractiveSeriesChart: View {
             Spacer()
             if showIndicators {
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    RadarHaptics.light()
                     showFullScreen = true
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -537,7 +537,6 @@ struct DivergingBarChart: View {
     @State private var scrubbed: TimePoint? = nil
     @State private var isScrubbing: Bool = false
     @State private var initialized = false
-    private let haptics = UISelectionFeedbackGenerator()
 
     private var sliced: [TimePoint] { points.sliced(selectedRange).renderSampled(maxPoints: 90) }
     private var active: TimePoint? { scrubbed ?? sliced.last }
@@ -586,14 +585,14 @@ struct DivergingBarChart: View {
                         ChartScrubOverlay(
                             onBegin: { _ in
                                 isScrubbing = true
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                RadarHaptics.medium()
                             },
                             onChange: { loc in
                                 let plot = geo[proxy.plotAreaFrame]
                                 let x = min(max(loc.x - plot.origin.x, 0), plot.width)
                                 if let d: Date = proxy.value(atX: x),
                                    let near = sliced.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
-                                    if scrubbed?.dateStr != near.dateStr { haptics.selectionChanged(); scrubbed = near }
+                                    if scrubbed?.dateStr != near.dateStr { RadarHaptics.selection(); scrubbed = near }
                                 }
                             },
                             onEnd: { isScrubbing = false; scrubbed = nil }
@@ -626,7 +625,6 @@ struct DualSeriesChart: View {
     @State private var scrubbedDate: String? = nil
     @State private var isScrubbing: Bool = false
     @State private var initialized = false
-    private let haptics = UISelectionFeedbackGenerator()
 
     private var dispA: [TimePoint] { seriesA.sliced(range).renderSampled(maxPoints: 110) }
     private var dispB: [TimePoint] { seriesB.sliced(range).renderSampled(maxPoints: 110) }
@@ -670,14 +668,14 @@ struct DualSeriesChart: View {
                         ChartScrubOverlay(
                             onBegin: { _ in
                                 isScrubbing = true
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                RadarHaptics.medium()
                             },
                             onChange: { loc in
                                 let plot = geo[proxy.plotAreaFrame]
                                 let x = min(max(loc.x - plot.origin.x, 0), plot.width)
                                 if let target: Date = proxy.value(atX: x),
                                    let near = dispA.min(by: { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }) {
-                                    if scrubbedDate != near.dateStr { haptics.selectionChanged(); scrubbedDate = near.dateStr }
+                                    if scrubbedDate != near.dateStr { RadarHaptics.selection(); scrubbedDate = near.dateStr }
                                 }
                             },
                             onEnd: { isScrubbing = false; scrubbedDate = nil }
@@ -716,7 +714,6 @@ struct ComparisonOverlayChart: View {
 
     @State private var scrubbedIdx: Int? = nil
     @State private var isScrubbing: Bool = false
-    private let haptics = UISelectionFeedbackGenerator()
 
     private var computed: (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) {
         let res = Array<TimePoint>.normalizedCompare(lhsPoints, rhsPoints, range: range)
@@ -799,7 +796,7 @@ struct ComparisonOverlayChart: View {
                         ChartScrubOverlay(
                             onBegin: { _ in
                                 isScrubbing = true
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                RadarHaptics.medium()
                             },
                             onChange: { loc in
                                 let plot = geo[proxy.plotAreaFrame]
@@ -810,7 +807,7 @@ struct ComparisonOverlayChart: View {
                                         let dist = abs(pt.date.timeIntervalSince(d))
                                         if dist < bestDist { bestDist = dist; best = i }
                                     }
-                                    if scrubbedIdx != best { haptics.selectionChanged(); scrubbedIdx = best }
+                                    if scrubbedIdx != best { RadarHaptics.selection(); scrubbedIdx = best }
                                 }
                             },
                             onEnd: { isScrubbing = false; scrubbedIdx = nil }

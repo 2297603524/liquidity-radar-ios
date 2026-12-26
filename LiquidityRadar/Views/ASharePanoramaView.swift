@@ -90,7 +90,7 @@ struct ASharePanoramaView: View {
         let active = tab == idx
         let bg: Color = active ? theme.accent : theme.cardSecondary
         return Button {
-            UISelectionFeedbackGenerator().selectionChanged()
+            RadarHaptics.selection()
             withAnimation(RadarMotion.snappy) { tab = idx }
         } label: {
             HStack(spacing: 5) {
@@ -120,7 +120,7 @@ struct ASharePanoramaView: View {
             .liquidGlassInset(cornerRadius: 13)
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                RadarHaptics.light()
                 Task { await refreshCurrentTab(force: true) }
             } label: {
                 if isRefreshing {
@@ -508,7 +508,7 @@ struct ASharePanoramaView: View {
     private func filterPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         let bg: Color = active ? theme.accent : theme.cardSecondary
         return Button {
-            UISelectionFeedbackGenerator().selectionChanged()
+            RadarHaptics.selection()
             action()
         } label: {
             Text(title).font(.system(size: 12, weight: .bold))

@@ -60,7 +60,7 @@ struct SignalScannerView: View {
                         ForEach(filterOptions, id: \.self) { t in
                             let active = filterTag == t
                             Button {
-                                UISelectionFeedbackGenerator().selectionChanged()
+                                RadarHaptics.selection()
                                 filterTag = t
                             } label: {
                                 Text(t).font(.system(size: 12, weight: .bold))
@@ -644,7 +644,7 @@ struct DCASimulatorView: View {
                     ForEach(DCAStrategyMode.allCases) { m in
                         let active = strategyMode == m
                         Button {
-                            UISelectionFeedbackGenerator().selectionChanged()
+                            RadarHaptics.selection()
                             strategyMode = m
                         } label: {
                             Text(m.shortTitle)
@@ -669,7 +669,7 @@ struct DCASimulatorView: View {
                 ForEach(DCAHorizonOption.allCases) { h in
                     let active = horizon == h
                     Button {
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        RadarHaptics.selection()
                         horizon = h
                     } label: {
                         Text(h.title)
@@ -760,7 +760,7 @@ struct DCASimulatorView: View {
     private func resultMetricsGrid(_ res: DCAResult) -> some View {
         let idxName = selectedItem?.name ?? selectedCode
         let openYearly = {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            RadarHaptics.light()
             drillTarget = .dcaBreakdown(indexName: idxName, rows: res.yearlyRows)
         }
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -891,7 +891,7 @@ struct MacroClockView: View {
                                 ForEach(rs.regimes) { reg in
                                     let active = reg.regime == activeRegName
                                     Button {
-                                        UISelectionFeedbackGenerator().selectionChanged()
+                                        RadarHaptics.selection()
                                         selectedRegime = reg.regime
                                     } label: {
                                         HStack(spacing: 4) {
@@ -911,7 +911,7 @@ struct MacroClockView: View {
                                 ForEach(bucket.assets) { a in
                                     let col = a.avgRet60d >= 0 ? theme.upRed : theme.downGreen
                                     Button {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        RadarHaptics.light()
                                         drillTarget = .macroClockAsset(assetName: a.name, assetId: clockAssetId(a.id), regimes: rs.regimes)
                                     } label: {
                                         HStack(spacing: 10) {
@@ -1049,7 +1049,7 @@ struct PlaybookView: View {
                         ForEach(categories, id: \.self) { cat in
                             let active = selectedCat == cat
                             Button {
-                                UISelectionFeedbackGenerator().selectionChanged()
+                                RadarHaptics.selection()
                                 selectedCat = cat
                             } label: {
                                 Text(cat).font(.system(size: 12, weight: .bold))

@@ -83,7 +83,7 @@ struct GlobalFinancialDataHubView: View {
 
                     if tab == 3 {
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             Task { await refreshLHB() }
                         } label: {
                             if isLoadingInst {
@@ -215,7 +215,7 @@ struct GlobalFinancialDataHubView: View {
                 ForEach(futCats, id: \.self) { c in
                     let active = futCat == c
                     Button {
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        RadarHaptics.selection()
                         futCat = c
                     } label: {
                         Text(c).font(.system(size: 11.5, weight: .bold))

@@ -141,7 +141,10 @@ extension UniverseDB {
             var stmt: OpaquePointer?; var res: Double? = nil
             if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
                 sqlite3_bind_text(stmt, 1, code, -1, transient)
-                if sqlite3_step(stmt) == SQLITE_ROW { res = sqlite3_column_double(stmt, 0) }
+                // GC-010: Check SQLITE_NULL so SUM() with no matching rows returns nil instead of 0.0
+                if sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL {
+                    res = sqlite3_column_double(stmt, 0)
+                }
                 sqlite3_finalize(stmt)
             }
             return res

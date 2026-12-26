@@ -154,13 +154,13 @@ final class AppUpdateManager: ObservableObject {
                       let ver = root["version"] as? String else { continue }
                 remoteDBVersion = ver
                 remoteDBDownloadURL = root["downloadURL"] as? String
-                hasNewerOfflineDB = (ver > localInstalledVer)
+                hasNewerOfflineDB = Self.isVersion(ver, newerThan: localInstalledVer)
                 return
             } catch { continue }
         }
     }
 
-    /// 免重签、免重装 IPA：App 内直接热更新全市场 279MB+ 离线 SQLite 数据库（股票池 / 433万K线 / 8季财报 / 危机 / 研报）
+    /// 免重签、免重装 IPA：App 内直接热更新全市场 345MB 离线 SQLite 数据库（34表 / 528万K线 / 12季财报 / 危机 / 研报）
     func hotUpdateOfflineDatabase() async -> Bool {
         if isHotUpdatingDB { return false }
         isHotUpdatingDB = true
@@ -175,7 +175,7 @@ final class AppUpdateManager: ObservableObject {
         urls.append(Self.hotDBReleaseURL)
         for (idx, uStr) in urls.enumerated() {
             guard let url = URL(string: "\(uStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
-            hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新 279MB+ 全市场离线库…" : "正在切换备用源下载全市场库…"
+            hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新 345MB 全市场离线库…" : "正在切换备用源下载全市场库…"
             do {
                 let (localTmp, resp) = try await session.download(from: url)
                 guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { continue }
@@ -230,7 +230,7 @@ struct AppUpdateCenterSheet: View {
                             }
                             Spacer()
                             Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                RadarHaptics.light()
                                 Task { await updater.checkForUpdates(silent: false) }
                             } label: {
                                 if updater.isChecking {
@@ -349,7 +349,7 @@ struct AppUpdateCenterSheet: View {
 
                         HStack(spacing: 9) {
                             Button {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                RadarHaptics.medium()
                                 Task {
                                     let ok = await updater.hotUpdateOfflineDatabase()
                                     if ok { store.showToast("离线全市场数据库热更新完成") }
@@ -403,7 +403,7 @@ struct AppUpdateCenterSheet: View {
                 Spacer()
                 Button {
                     UIPasteboard.general.string = url
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    RadarHaptics.light()
                     copiedHint = "已复制「\(title)」，打开全能签 → 软件源 → 添加源粘贴即可"
                     store.showToast("已复制全能签软件源链接")
                 } label: {

@@ -86,7 +86,7 @@ struct PortfolioLabView: View {
         for id in activeIds {
             let pts = store.series(for: id).sliced(range)
             guard pts.count >= 20 else { continue }
-            let mp = Dictionary(uniqueKeysWithValues: pts.map { ($0.dateStr, $0.value) })
+            let mp = Dictionary(pts.map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
             maps[id] = mp
             let keys = Set(mp.keys)
             if let existing = commonDates {
@@ -127,7 +127,7 @@ struct PortfolioLabView: View {
         }
 
         // Benchmark HS300 aligned on sortedDates
-        let hsMap = Dictionary(uniqueKeysWithValues: store.series(for: "hs300").map { ($0.dateStr, $0.value) })
+        let hsMap = Dictionary(store.series(for: "hs300").map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
         var benchPts: [TimePoint] = []
         var benchBase: Double? = nil
         for d in sortedDates {
@@ -169,7 +169,7 @@ struct PortfolioLabView: View {
                             ForEach(presets, id: \.name) { p in
                                 let active = activePreset == p.name
                                 Button {
-                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    RadarHaptics.selection()
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
                                         activePreset = p.name
                                         weights = p.weights
@@ -238,7 +238,7 @@ struct PortfolioLabView: View {
                     }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             drillTarget = .portfolioMetric(PortfolioMetricDrill(
                                 title: "年化复合收益率 CAGR", value: Fmt.signed(bt.cagr, digits: 1, suffix: "%"),
                                 formula: "(期末净值 / 100)^(1 / 回测年数) − 1",
@@ -249,7 +249,7 @@ struct PortfolioLabView: View {
                         } label: { StatTile(title: "年化 CAGR", value: Fmt.signed(bt.cagr, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
 
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             drillTarget = .portfolioMetric(PortfolioMetricDrill(
                                 title: "夏普比率 Sharpe Ratio", value: Fmt.num(bt.sharpe, digits: 2),
                                 formula: "(年化CAGR − 2.0% 无风险利率) ÷ 年化波动率",
@@ -260,7 +260,7 @@ struct PortfolioLabView: View {
                         } label: { StatTile(title: "夏普比率", value: Fmt.num(bt.sharpe, digits: 2), suffix: "", showChevron: true) }.buttonStyle(ScalePressStyle())
 
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             drillTarget = .portfolioMetric(PortfolioMetricDrill(
                                 title: "历史最大回撤 MaxDD", value: "\(Fmt.num(bt.maxDd, digits: 1))%",
                                 formula: "min((每日净值 − 历史峰值) / 历史峰值)",
@@ -271,7 +271,7 @@ struct PortfolioLabView: View {
                         } label: { StatTile(title: "最大回撤", value: Fmt.num(bt.maxDd, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
 
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             drillTarget = .portfolioMetric(PortfolioMetricDrill(
                                 title: "年化波动率 AnnVol", value: "\(Fmt.num(bt.annVol, digits: 1))%",
                                 formula: "日收益率标准差 × √252",
@@ -282,7 +282,7 @@ struct PortfolioLabView: View {
                         } label: { StatTile(title: "年化波动", value: Fmt.num(bt.annVol, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
 
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             drillTarget = .portfolioMetric(PortfolioMetricDrill(
                                 title: "卡玛比率 Calmar Ratio", value: Fmt.num(bt.calmar, digits: 2),
                                 formula: "年化收益率 CAGR ÷ |最大回撤 MaxDD|",
@@ -293,7 +293,7 @@ struct PortfolioLabView: View {
                         } label: { StatTile(title: "卡玛比率", value: Fmt.num(bt.calmar, digits: 2), suffix: "", showChevron: true) }.buttonStyle(ScalePressStyle())
 
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             drillTarget = .portfolioMetric(PortfolioMetricDrill(
                                 title: "区间累计回报", value: Fmt.signed(bt.totalRet, digits: 1, suffix: "%"),
                                 formula: "(期末净值 − 100)%",
@@ -398,7 +398,7 @@ struct PortfolioLabView: View {
                     ForEach(scenarios) { item in
                         let active = item.id == selectedScenarioId
                         Button {
-                            UISelectionFeedbackGenerator().selectionChanged()
+                            RadarHaptics.selection()
                             selectedScenarioId = item.id
                         } label: {
                             Text(item.title).font(.system(size: 11.5, weight: .bold))

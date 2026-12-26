@@ -45,7 +45,7 @@ struct DataHealthCenterView: View {
 
                     HStack(spacing: 10) {
                         Button {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            RadarHaptics.medium()
                             Task { await store.refreshAll(silent: false) }
                         } label: {
                             HStack(spacing: 6) {
@@ -60,7 +60,7 @@ struct DataHealthCenterView: View {
                         }.disabled(store.isSyncing)
 
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            RadarHaptics.light()
                             Task { await store.refreshLiveUniverseQuotes(force: true) }
                         } label: {
                             HStack(spacing: 5) {
@@ -90,7 +90,7 @@ struct DataHealthCenterView: View {
                         Divider().overlay(theme.hairline)
                         auditRow("A股实时宽度与主力流", d.capital.breadth.updated, "腾讯+新浪二分") { router.push(.sectorList(isConcept: false)) }
                         Divider().overlay(theme.hairline)
-                        auditRow("63只指数实时估值", d.eva.date, "蛋卷直连") { router.switchTabAndPush(.macro) }
+                        auditRow("\(d.eva.items.count)只指数实时估值", d.eva.date, "蛋卷+中证官网") { router.switchTabAndPush(.macro) }
                         Divider().overlay(theme.hairline)
                         auditRow("COMEX金银油铜 & 外汇", d.markets.gold.updated, "新浪期货/外汇") { router.push(.assetDetail(id: "gold")) }
                         Divider().overlay(theme.hairline)
@@ -147,7 +147,7 @@ struct DataHealthCenterView: View {
 
     private func auditRow(_ name: String, _ dateStr: String, _ src: String, action: @escaping () -> Void) -> some View {
         Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            RadarHaptics.light()
             action()
         } label: {
             HStack(spacing: 8) {

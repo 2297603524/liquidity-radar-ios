@@ -202,16 +202,16 @@ final class AppRouter: ObservableObject {
     }
 
     func presentSheet(_ sheet: AppBottomSheet) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        RadarHaptics.light()
         activeSheet = sheet
     }
 
     func presentModal(_ modal: AppFullModal) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        RadarHaptics.light()
         activeModal = modal
     }
 
-    /// 根据资产 ID 智能路由（优先匹配 45 宏观/宽基，其次匹配 SQLite 全球旗舰/A股/ETF）
+    /// 根据资产 ID 智能路由（优先匹配 61 宏观/宽基，其次匹配 SQLite 全球旗舰/A股/场内ETF）
     func openSmartAsset(id: String) {
         if MarketStore.catalog.contains(where: { $0.id == id }) {
             push(.assetDetail(id: id))
@@ -231,6 +231,11 @@ final class AppRouter: ObservableObject {
         }
         if let st = UniverseDB.shared.queryCNStocks(query: id, preset: .hotAmount, sort: .amountDesc, limit: 3).first {
             push(.universeStockDetail(symbol: st.symbol, title: st.name, subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿", market: "CN", currency: "¥", price: st.price, pct: st.pct))
+            return
+        }
+        // GC-014: 覆盖 2,041 只场内 ETF / LOF (funds_cn)
+        if let fn = UniverseDB.shared.queryCNFunds(query: id, limit: 3).first {
+            push(.universeStockDetail(symbol: fn.symbol, title: fn.name, subtitle: "\(fn.fundType) \(fn.code) · 成交 \(Fmt.num(fn.amountYi, digits: 2))亿", market: "ETF", currency: "¥", price: fn.price, pct: fn.pct))
             return
         }
         push(.stockScreener(initialMode: 0, initialPreset: "成交活跃"))

@@ -835,7 +835,7 @@ struct DrillDownSheetView: View {
             Text(matched.isEmpty ? "全市场追踪 ETF（点入看份额曲线）" : "\(flow.name) 代表性 ETF 份额明细").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
             ForEach(displayFunds) { f in
                 let latest = f.series.last?.value
-                let chg20: Double? = (f.series.count >= 21 && latest != nil) ? (latest! - f.series[f.series.count - 21].value) : nil
+                let chg20: Double? = (f.series.count >= 21 ? latest.map { $0 - f.series[f.series.count - 21].value } : nil)
                 Button {
                     dismiss()
                     router.dismissOverlaysAndPush(.etfDetail(code: f.code))
@@ -966,7 +966,10 @@ struct DrillDownSheetView: View {
             let y5 = curve.first(where: { $0.term == "5Y" })?.yield
             let y10 = curve.first(where: { $0.term == "10Y" })?.yield ?? us.realYield.series.last?.value
             let y30 = curve.first(where: { $0.term == "30Y" })?.yield
-            let slope = (y30 != nil && y5 != nil) ? (y30! - y5!) : nil
+            let slope: Double? = {
+                guard let a = y30, let b = y5 else { return nil }
+                return a - b
+            }()
 
             VStack(alignment: .leading, spacing: 11) {
                 Text("美国 TIPS 实际收益率期限结构 (5Y → 30Y)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)

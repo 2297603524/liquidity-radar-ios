@@ -16,7 +16,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Incrementally refresh 279MB+ SQLite DB
+      - name: Incrementally refresh 345MB SQLite DB
         run: python3 scripts/ci_weekly_db_refresh.py
 
       - name: Publish rolling db-latest Release Asset
@@ -24,7 +24,7 @@ jobs:
         with:
           tag_name: db-latest
           name: "观潮 · 全市场离线 SQLite 数据库热更新包"
-          body: "每周自动增量刷新的 279MB+ 全市场离线 SQLite 真库（7,859 标的 433 万+ K 线 + 5,504 A股多期财报/股东/分红 + 9 大市场榜单），供 App 内一键免重签热更新。"
+          body: "每周自动增量刷新的 345MB 全市场离线 SQLite 真库（34 表 / 7,859 标的 528 万+ K 线 / 5,504 A股多期财报与机构表），供 App 内一键免重签热更新。"
           files: titan_universe.db.gz
 
       - name: Update db_manifest.json (skip IPA rebuild)
@@ -36,5 +36,6 @@ jobs:
             echo "No manifest changes."
           else
             git commit -m "chore(db): weekly offline DB hot-update manifest [skip ci]"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi

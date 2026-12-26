@@ -193,12 +193,12 @@ struct RootTabView: View {
                 let active = router.selectedTab == tab
                 Button {
                     if router.selectedTab != tab {
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        RadarHaptics.selection()
                         dockState.reset()
                         router.selectedTab = tab
                     } else {
                         // 再次点击当前 Tab：一键返回该 Tab 根目录（顶级金融 App 标准交互）
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        RadarHaptics.light()
                         router.popToRoot(tab: tab)
                     }
                 } label: {

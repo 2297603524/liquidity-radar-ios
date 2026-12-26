@@ -116,7 +116,20 @@ def refresh_bonds_and_m1m2(bl):
         if us2:
             bl["usMacro"]["us2"]["series"] = merge_pts(bl["usMacro"]["us2"]["series"], us2, 1500)
             bl["usMacro"]["us2"]["updated"] = max(p[0] for p in us2)
-        print(f"[2/4] Refreshed CN/US Treasury Yields (CN10Y={cn10_latest}, US10Y={us10_latest})")
+
+        # GC-021: 刷新底层国债收益率后同步重算美债 10Y-2Y 利差与中美 10Y 利差
+        def _spread(ser_a, ser_b, max_keep=1500):
+            mb = {p[0]: p[1] for p in (ser_b or [])}
+            out = [[p[0], round(p[1] - mb[p[0]], 4)] for p in (ser_a or []) if p[0] in mb]
+            return out[-max_keep:]
+
+        us_sp = _spread(bl["usMacro"]["us10"]["series"], bl["usMacro"]["us2"]["series"], 1500)
+        if us_sp:
+            bl["usMacro"]["usSpread"] = {"updated": us_sp[-1][0], "series": us_sp}
+        us_cn = _spread(cm["bondCn10"]["series"], bl["usMacro"]["us10"]["series"], 1200)
+        if us_cn:
+            cm["usCnSpread"] = {"updated": us_cn[-1][0], "series": us_cn}
+        print(f"[2/4] Refreshed CN/US Treasury Yields & Spreads (CN10Y={cn10_latest}, US10Y={us10_latest})")
     except Exception as e:
         print(f"  [WARN] bonds: {e}")
 
@@ -135,19 +148,46 @@ def refresh_bonds_and_m1m2(bl):
     return cn10_latest, us10_latest
 
 
+EXCLUDED_EVA_CODES = {
+    "SZ399550", "CSI931142", "SH000170",
+    "CSI931157", "CSI930740", "SPACEVCP", "SPCQVCP",
+    "SZ399701", "SZ399702", "CSI930782",
+    "SZ399812", "HKHSSCNE", "HSFML25", "SPHCMSHP",
+}
+
+CSINDEX_REFRESH_SPECS = [
+    ("000001", "SH000001",  "上证指数"),
+    ("000510", "SH000510",  "中证A500"),
+    ("930050", "CSI930050", "中证A50"),
+    ("000698", "SH000698",  "科创100"),
+    ("899050", "BJ899050",  "北证50"),
+    ("932000", "CSI932000", "中证2000"),
+    ("000819", "SH000819",  "有色金属"),
+]
+
+
 def refresh_eva_63(bl):
+    eva = bl.setdefault("eva", {})
+    existing_items = [it for it in (eva.get("items") or []) if it.get("code") not in EXCLUDED_EVA_CODES]
+    by_code = {it["code"]: it for it in existing_items}
+    pe_hist = eva.setdefault("peHist", {})
+    pb_hist = eva.setdefault("pbHist", {})
+    for ex_code in EXCLUDED_EVA_CODES:
+        pe_hist.pop(ex_code, None)
+        pb_hist.pop(ex_code, None)
+
+    eva_date = eva.get("date") or ""
+    # 1) 蛋卷直连：按 code 合并更新（过滤 14 只冷门定制，绝不冲掉北证50/中证A500/科创100/中证2000等）
     try:
         u = "https://danjuanfunds.com/djapi/index_eva/dj"
         j = get_json(u, referer="https://danjuanfunds.com/", timeout=10)
         items = ((j.get("data") or {}).get("items")) or []
-        if not items:
-            return
-        parsed = []
-        eva_date = ""
+        updated_dj = 0
         for it in items:
             code = str(it.get("index_code") or "")
             name = str(it.get("name") or "")
-            if not code or not name: continue
+            if not code or not name or code in EXCLUDED_EVA_CODES:
+                continue
             pe = round(float(it.get("pe") or 0), 2)
             pe_pct = round(float(it.get("pe_percentile") or 0) * 100.0, 1)
             pb = round(float(it.get("pb") or 0), 2)
@@ -155,34 +195,131 @@ def refresh_eva_63(bl):
             roe = round(float(it.get("roe") or 0) * 100.0, 2)
             div = round(float(it.get("yeild") or it.get("yield") or 0) * 100.0, 2)
             zone = "low" if pe_pct < 30 else ("high" if pe_pct > 70 else "mid")
-            parsed.append({"code": code, "name": name, "pe": pe, "pePct": pe_pct, "pb": pb, "pbPct": pb_pct, "roe": roe, "div": div, "zone": zone})
-            if not eva_date and it.get("ts"):
-                eva_date = datetime.fromtimestamp(float(it["ts"]) / 1000.0, BJ).strftime("%Y-%m-%d")
-        if len(parsed) >= 30:
-            bl["eva"]["items"] = parsed
-            bl["eva"]["date"] = eva_date or datetime.now(BJ).strftime("%Y-%m-%d")
-            print(f"[3/4] Refreshed {len(parsed)} index valuations ({bl['eva']['date']})")
+            rec = {"code": code, "name": name, "pe": pe, "pePct": pe_pct, "pb": pb, "pbPct": pb_pct, "roe": roe, "div": div, "zone": zone}
+            if code in by_code:
+                by_code[code].update(rec)
+            else:
+                existing_items.append(rec)
+                by_code[code] = rec
+            updated_dj += 1
+            if it.get("ts"):
+                dt_s = datetime.fromtimestamp(float(it["ts"]) / 1000.0, BJ).strftime("%Y-%m-%d")
+                if dt_s > eva_date:
+                    eva_date = dt_s
+        print(f"[3a/4] Merged {updated_dj} Danjuan index valuations (excluded 14 niche custom)")
     except Exception as e:
-        print(f"  [WARN] eva: {e}")
+        print(f"  [WARN] eva danjuan: {e}")
+
+    # 2) 中证指数官网：增量刷新上证指数/中证A500/中证A50/科创100/北证50/中证2000/有色金属最新官方 PE
+    now_bj = datetime.now(BJ)
+    s_dt = (now_bj - timedelta(days=30)).strftime("%Y%m%d")
+    e_dt = now_bj.strftime("%Y%m%d")
+    updated_csi = 0
+    for csi_code, eva_code, name in CSINDEX_REFRESH_SPECS:
+        try:
+            u = f"https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode={csi_code}&startDate={s_dt}&endDate={e_dt}"
+            j = get_json(u, referer="https://www.csindex.com.cn/", timeout=12)
+            rows = [r for r in (j.get("data") or []) if isinstance(r.get("peg"), (int, float)) and r["peg"] > 0]
+            if not rows:
+                continue
+            last = rows[-1]
+            td = str(last.get("tradeDate") or "")
+            if len(td) != 8:
+                continue
+            iso = f"{td[:4]}-{td[4:6]}-{td[6:8]}"
+            cur_pe = round(float(last["peg"]), 2)
+            if iso > eva_date:
+                eva_date = iso
+            hist = pe_hist.get(eva_code) or []
+            if not hist or hist[-1][0] < iso:
+                hist.append([iso, cur_pe])
+                pe_hist[eva_code] = hist[-520:]
+            elif hist[-1][0] == iso:
+                hist[-1][1] = cur_pe
+            vals = [p[1] for p in hist if p[1] > 0] or [cur_pe]
+            pe_pct = round(sum(1 for v in vals if v <= cur_pe) / len(vals) * 100.0, 1)
+            zone = "low" if pe_pct < 30 else ("high" if pe_pct > 70 else "mid")
+            if eva_code in by_code:
+                by_code[eva_code]["pe"] = cur_pe
+                by_code[eva_code]["pePct"] = pe_pct
+                by_code[eva_code]["zone"] = zone
+                updated_csi += 1
+        except Exception as e:
+            print(f"  [WARN] csindex {eva_code}: {e}")
+
+    eva["items"] = existing_items
+    eva["date"] = eva_date or now_bj.strftime("%Y-%m-%d")
+    # GC-021: 同步重算沪深 300 股债 ERP 并追加到 cnMacro.hs300Erp
+    hs300 = by_code.get("SH000300")
+    cn10_ser = (bl.get("cnMacro") or {}).get("bondCn10", {}).get("series") or []
+    if hs300 and hs300.get("pe", 0) > 0 and cn10_ser:
+        erp_val = round((100.0 / float(hs300["pe"])) - float(cn10_ser[-1][1]), 2)
+        erp_pack = bl["cnMacro"].get("hs300Erp") or {"updated": eva["date"], "series": []}
+        erp_pack["series"] = merge_pts(erp_pack.get("series"), [[eva["date"], erp_val]], 1500)
+        erp_pack["updated"] = eva["date"]
+        bl["cnMacro"]["hs300Erp"] = erp_pack
+    print(f"[3b/4] Refreshed {updated_csi} CSIndex official valuations -> total {len(existing_items)} indices ({eva['date']})")
+
+
+def fetch_fred_latest(series_id: str, timeout=10):
+    """GC-022: 从 FRED 公开 CSV 获取真实央行政策利率/10Y国债最新值（免 API Key）。"""
+    try:
+        u = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        raw = urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", errors="replace")
+        for line in reversed(raw.strip().splitlines()):
+            parts = line.split(",")
+            if len(parts) == 2 and parts[1] not in ("", "."):
+                return parts[0], round(float(parts[1]), 3)
+    except Exception:
+        pass
+    return None, None
 
 
 def refresh_central_banks(cn10, us10, lpr1y):
+    # GC-022: 优先实时拉取 FRED 公开政策利率/国债收益率，并标注真实数据来源与日期
+    today_s = datetime.now(BJ).strftime("%Y-%m-%d")
+    fred_map = {
+        "FED_RATE": "DFF",
+        "ECB_Y10": "IRLTLT01EZM156N",
+        "BOJ_Y10": "IRLTLT01JPM156N",
+        "BOE_Y10": "IRLTLT01GBM156N",
+        "SNB_Y10": "IRLTLT01CHM156N",
+        "BOC_Y10": "IRLTLT01CAM156N",
+        "RBA_Y10": "IRLTLT01AUM156N",
+        "BOK_Y10": "IRLTLT01KRM156N",
+    }
+    live = {}
+    for k, sid in fred_map.items():
+        dt, val = fetch_fred_latest(sid)
+        if val is not None:
+            live[k] = (dt, val)
+
+    fed_dt, fed_rate = live.get("FED_RATE", ("参考基准", 4.375))
+    ecb_dt, ecb_y10 = live.get("ECB_Y10", ("参考基准", 2.38))
+    boj_dt, boj_y10 = live.get("BOJ_Y10", ("参考基准", 1.12))
+    boe_dt, boe_y10 = live.get("BOE_Y10", ("参考基准", 4.52))
+    snb_dt, snb_y10 = live.get("SNB_Y10", ("参考基准", 0.35))
+    boc_dt, boc_y10 = live.get("BOC_Y10", ("参考基准", 3.18))
+    rba_dt, rba_y10 = live.get("RBA_Y10", ("参考基准", 4.38))
+    bok_dt, bok_y10 = live.get("BOK_Y10", ("参考基准", 2.82))
+
     banks = [
-        {"id": "CB_FED", "region": "美国", "bankName": "美联储 (Fed)", "policyRate": 4.375, "yield10y": round(us10 or 4.45, 2), "stance": "温和降息观望", "linkedSymbol": "TLT", "commentary": "全球美元流动性总闸门，重点盯核心 PCE 通胀、非农就业与缩表节奏。"},
-        {"id": "CB_PBOC", "region": "中国", "bankName": "中国人民银行 (PBOC)", "policyRate": round(lpr1y or 3.00, 2), "yield10y": round(cn10 or 1.85, 2), "stance": "适度宽松", "linkedSymbol": "T0", "commentary": "以 7 天逆回购、LPR 与降准引导实体融资成本下行，兼顾稳汇率与防空转。"},
-        {"id": "CB_ECB", "region": "欧元区", "bankName": "欧洲央行 (ECB)", "policyRate": 2.75, "yield10y": 2.38, "stance": "渐进宽松", "linkedSymbol": "FEZ", "commentary": "欧元区通胀回落至目标附近，制造业偏弱推动降息周期延续。"},
-        {"id": "CB_BOJ", "region": "日本", "bankName": "日本央行 (BOJ)", "policyRate": 0.50, "yield10y": 1.12, "stance": "温和加息正常化", "linkedSymbol": "EWJ", "commentary": "告别负利率后审慎推进货币正常化，日元套息交易平仓是全球波动放大器。"},
-        {"id": "CB_BOE", "region": "英国", "bankName": "英国央行 (BOE)", "policyRate": 4.50, "yield10y": 4.52, "stance": "谨慎缓降", "linkedSymbol": "EWU", "commentary": "服务通胀粘性较高，英镑与英国国债对财政预算赤字高度敏感。"},
-        {"id": "CB_SNB", "region": "瑞士", "bankName": "瑞士央行 (SNB)", "policyRate": 0.50, "yield10y": 0.35, "stance": "低利率避险", "linkedSymbol": "GLD", "commentary": "全球避险低息货币锚，瑞郎升值压力推动瑞士央行维持低利率。"},
-        {"id": "CB_BOC", "region": "加拿大", "bankName": "加拿大央行 (BOC)", "policyRate": 3.00, "yield10y": 3.18, "stance": "持续降息", "linkedSymbol": "EWC", "commentary": "高家庭按揭债务与能源出口结构促使加央行较美联储更早更快降息。"},
-        {"id": "CB_RBA", "region": "澳大利亚", "bankName": "澳洲联储 (RBA)", "policyRate": 4.10, "yield10y": 4.38, "stance": "高息转观望", "linkedSymbol": "EWA", "commentary": "铁矿石与煤炭资源型经济体，对中国黑色系与基建周期高度敏感。"},
-        {"id": "CB_RBI", "region": "印度", "bankName": "印度央行 (RBI)", "policyRate": 6.25, "yield10y": 6.72, "stance": "中性偏松", "linkedSymbol": "INDA", "commentary": "高增速新兴市场代表，兼顾食品通胀与卢比稳定。"},
-        {"id": "CB_BCB", "region": "巴西", "bankName": "巴西央行 (BCB)", "policyRate": 13.25, "yield10y": 14.50, "stance": "紧缩控通胀", "linkedSymbol": "EWZ", "commentary": "高实际利率拉美资源代表，高息差套利资金活跃。"},
-        {"id": "CB_BOK", "region": "韩国", "bankName": "韩国央行 (BOK)", "policyRate": 2.75, "yield10y": 2.82, "stance": "温和降息", "linkedSymbol": "EWY", "commentary": "全球半导体与出口景气风向标，政策利率受韩元汇率与首尔房价双重制约。"},
-        {"id": "CB_BANXICO", "region": "墨西哥", "bankName": "墨西哥央行 (Banxico)", "policyRate": 9.50, "yield10y": 9.95, "stance": "高息缓降", "linkedSymbol": "EWW", "commentary": "北美近岸外包核心受益者，高名义利率锚定美墨利差。"},
+        {"id": "CB_FED", "region": "美国", "bankName": "美联储 (Fed)", "policyRate": round(fed_rate, 3), "yield10y": round(us10 or 4.45, 2), "stance": "数据依赖观望", "linkedSymbol": "TLT", "commentary": f"全球美元流动性总闸门（政策利率源: FRED {fed_dt}；10Y源: 东财 {today_s}）。"},
+        {"id": "CB_PBOC", "region": "中国", "bankName": "中国人民银行 (PBOC)", "policyRate": round(lpr1y or 3.00, 2), "yield10y": round(cn10 or 1.85, 2), "stance": "适度宽松", "linkedSymbol": "T0", "commentary": f"以 7 天逆回购、LPR 与降准引导实体融资成本下行（1Y LPR/中债10Y 源: 东财 {today_s}）。"},
+        {"id": "CB_ECB", "region": "欧元区", "bankName": "欧洲央行 (ECB)", "policyRate": 2.75, "yield10y": round(ecb_y10, 2), "stance": "渐进宽松", "linkedSymbol": "FEZ", "commentary": f"欧元区通胀回落与制造业偏弱主导利率周期（10Y源: FRED {ecb_dt}；政策利率为基准参考）。"},
+        {"id": "CB_BOJ", "region": "日本", "bankName": "日本央行 (BOJ)", "policyRate": 0.50, "yield10y": round(boj_y10, 2), "stance": "温和加息正常化", "linkedSymbol": "EWJ", "commentary": f"日元套息交易平仓是全球波动放大器（10Y源: FRED {boj_dt}；政策利率为基准参考）。"},
+        {"id": "CB_BOE", "region": "英国", "bankName": "英国央行 (BOE)", "policyRate": 4.50, "yield10y": round(boe_y10, 2), "stance": "谨慎缓降", "linkedSymbol": "EWU", "commentary": f"服务通胀粘性较高，英镑与英债对财政赤字敏感（10Y源: FRED {boe_dt}；政策利率为基准参考）。"},
+        {"id": "CB_SNB", "region": "瑞士", "bankName": "瑞士央行 (SNB)", "policyRate": 0.50, "yield10y": round(snb_y10, 2), "stance": "低利率避险", "linkedSymbol": "GLD", "commentary": f"全球避险低息货币锚（10Y源: FRED {snb_dt}；政策利率为基准参考）。"},
+        {"id": "CB_BOC", "region": "加拿大", "bankName": "加拿大央行 (BOC)", "policyRate": 3.00, "yield10y": round(boc_y10, 2), "stance": "温和宽松", "linkedSymbol": "EWC", "commentary": f"高家庭按揭债务与能源出口结构主导利率路径（10Y源: FRED {boc_dt}；政策利率为基准参考）。"},
+        {"id": "CB_RBA", "region": "澳大利亚", "bankName": "澳洲联储 (RBA)", "policyRate": 4.10, "yield10y": round(rba_y10, 2), "stance": "审慎观望", "linkedSymbol": "EWA", "commentary": f"铁矿石与煤炭资源型经济体（10Y源: FRED {rba_dt}；政策利率为基准参考）。"},
+        {"id": "CB_RBI", "region": "印度", "bankName": "印度央行 (RBI)", "policyRate": 6.25, "yield10y": 6.72, "stance": "中性偏松", "linkedSymbol": "INDA", "commentary": "高增速新兴市场代表，兼顾食品通胀与卢比稳定（政策利率与10Y为基准参考）。"},
+        {"id": "CB_BCB", "region": "巴西", "bankName": "巴西央行 (BCB)", "policyRate": 13.25, "yield10y": 14.50, "stance": "紧缩控通胀", "linkedSymbol": "EWZ", "commentary": "高实际利率拉美资源代表，高息差套利资金活跃（政策利率与10Y为基准参考）。"},
+        {"id": "CB_BOK", "region": "韩国", "bankName": "韩国央行 (BOK)", "policyRate": 2.75, "yield10y": round(bok_y10, 2), "stance": "温和降息", "linkedSymbol": "EWY", "commentary": f"全球半导体与出口景气风向标（10Y源: FRED {bok_dt}；政策利率为基准参考）。"},
+        {"id": "CB_BANXICO", "region": "墨西哥", "bankName": "墨西哥央行 (Banxico)", "policyRate": 9.50, "yield10y": 9.95, "stance": "高息缓降", "linkedSymbol": "EWW", "commentary": "北美近岸外包核心受益者（政策利率与10Y为基准参考）。"},
     ]
     CB_JSON.write_text(json.dumps(banks, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[4/4] Updated {CB_JSON.name} (12 global central banks)")
+    print(f"[4/4] Updated {CB_JSON.name} (12 global central banks, {len(live)} live FRED feeds)")
 
 
 def main():
