@@ -899,7 +899,7 @@ final class MarketStore: ObservableObject {
                   let uSout = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_ssggzj?page=1&num=20&sort=netamount&asc=1&bankuai=&shichang=") else {
                 throw URLError(.badURL)
             }
-            func req(_ u: URL) -> URLRequest { var r = URLRequest(url: u); r.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer"); return r }
+            @Sendable func req(_ u: URL) -> URLRequest { var r = URLRequest(url: u); r.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer"); return r }
             async let bInd = fastSession.data(for: req(uInd))
             async let bCon = fastSession.data(for: req(uCon))
             async let bSin = fastSession.data(for: req(uSin))
@@ -1024,7 +1024,10 @@ final class MarketStore: ObservableObject {
             return (ChannelStatus(id: "16_cnmacro", name: "中国 M1/M2 & SHIBOR", ok: true, updated: latest, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "东财宏观中心直连"), { [self] s in
                 if !m1.isEmpty { s.cnMacro.m1yoy = self.merge(s.cnMacro.m1yoy, m1, maxKeep: 240) }
                 if !m2.isEmpty { s.cnMacro.m2yoy = self.merge(s.cnMacro.m2yoy, m2, maxKeep: 240) }
-                if !shib.isEmpty { s.cnEconomy?.shiborOn = self.merge(s.cnEconomy?.shiborOn ?? [], shib, maxKeep: 240) }
+                if !shib.isEmpty {
+                    let prevShib = s.cnEconomy?.shiborOn ?? []
+                    s.cnEconomy?.shiborOn = self.merge(prevShib, shib, maxKeep: 240)
+                }
             })
         } catch {
             return (ChannelStatus(id: "16_cnmacro", name: "中国 M1/M2 & SHIBOR", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: error.localizedDescription), nil)

@@ -15,6 +15,40 @@ struct RadarEmptyStateView: View {
     var secondaryTitle: String? = nil
     var secondaryAction: (() -> Void)? = nil
 
+    init(
+        icon: String,
+        title: String,
+        message: String,
+        primaryTitle: String? = nil,
+        primaryAction: (() -> Void)? = nil
+    ) {
+        self.icon = icon
+        self.title = title
+        self.message = message
+        self.primaryTitle = primaryTitle
+        self.primaryAction = primaryAction
+        self.secondaryTitle = nil
+        self.secondaryAction = nil
+    }
+
+    init(
+        icon: String,
+        title: String,
+        message: String,
+        primaryTitle: String? = nil,
+        primaryAction: (() -> Void)? = nil,
+        secondaryTitle: String?,
+        secondaryAction: (() -> Void)? = nil
+    ) {
+        self.icon = icon
+        self.title = title
+        self.message = message
+        self.primaryTitle = primaryTitle
+        self.primaryAction = primaryAction
+        self.secondaryTitle = secondaryTitle
+        self.secondaryAction = secondaryAction
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             ZStack {
