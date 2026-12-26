@@ -5,25 +5,35 @@ import UIKit
 
 struct GlobalSearchSheet: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     @State private var query: String = ""
-    private let hotTags = ["股债ERP", "中美利差", "黄金", "白银", "原油", "DXY", "净流动性", "两融", "恒生科技"]
+    private let hotTags = ["NVDA", "腾讯", "茅台", "黄金", "股债ERP", "中美利差", "净流动性", "两融", "恒生科技", "次贷"]
 
     private var q: String { query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
     private var matchedAssets: [AssetDestination] {
-        guard !q.isEmpty else { return Array(MarketStore.catalog.prefix(10)) }
+        guard !q.isEmpty else { return Array(MarketStore.catalog.prefix(8)) }
         return MarketStore.catalog.filter {
             $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q) || $0.id.lowercased().contains(q)
         }
     }
 
-    private var matchedEtfs: [EtfFund] {
-        let all = store.data?.capital.etf.funds ?? []
+    private var matchedFlagships: [UniverseAssetItem] {
         guard !q.isEmpty else { return [] }
-        return all.filter { $0.name.lowercased().contains(q) || $0.code.lowercased().contains(q) || $0.cat.lowercased().contains(q) }
+        return Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", query: query, sortBy: "trend").prefix(12))
+    }
+
+    private var matchedCNStocks: [CNStockItem] {
+        guard !q.isEmpty else { return [] }
+        return UniverseDB.shared.queryCNStocks(query: query, preset: .hotAmount, sort: .amountDesc, limit: 12)
+    }
+
+    private var matchedCNFunds: [CNFundItem] {
+        guard !q.isEmpty else { return [] }
+        return UniverseDB.shared.queryCNFunds(query: query, limit: 10)
     }
 
     private var matchedEva: [EvaItem] {
@@ -32,11 +42,29 @@ struct GlobalSearchSheet: View {
         return all.filter { $0.name.lowercased().contains(q) || $0.code.lowercased().contains(q) }
     }
 
+    private var matchedChapters: [PlaybookChapter] {
+        guard !q.isEmpty else { return [] }
+        return Array(UniverseDB.shared.fetchResearchChapters().filter {
+            $0.title.lowercased().contains(q) || $0.summary.lowercased().contains(q) || $0.cat.lowercased().contains(q)
+        }.prefix(8))
+    }
+
+    private var matchedCrises: [CrisisCaseItem] {
+        guard !q.isEmpty else { return [] }
+        return Array(UniverseDB.shared.fetchCrises().filter {
+            $0.title.lowercased().contains(q) || $0.period.contains(q) || $0.triggerCause.lowercased().contains(q)
+        }.prefix(6))
+    }
+
+    private var totalHits: Int {
+        matchedAssets.count + matchedFlagships.count + matchedCNStocks.count + matchedCNFunds.count + matchedEva.count + matchedChapters.count + matchedCrises.count
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 if q.isEmpty {
-                    Section("热门快搜") {
+                    Section("热门秒搜（覆盖 8,000+ 全市场标的与研报）") {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(hotTags, id: \.self) { tag in
@@ -51,11 +79,27 @@ struct GlobalSearchSheet: View {
                     .listRowBackground(theme.card)
                 }
 
+                if !q.isEmpty && totalHits == 0 {
+                    Section {
+                        RadarEmptyStateView(
+                            icon: "magnifyingglass",
+                            title: "全库未找到「\(query)」",
+                            message: "已检索 45 宏观资产、5,584 只 A股、2,121 只基金、426 只全球旗舰、63 只估值指数、60 章书库及 30 场危机。",
+                            primaryTitle: "清空搜索词",
+                            primaryAction: { query = "" }
+                        )
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+
                 if !matchedAssets.isEmpty {
                     Section(q.isEmpty ? "核心宏观与跨资产" : "宏观与跨资产 (\(matchedAssets.count))") {
                         ForEach(matchedAssets) { asset in
                             let s = store.series(for: asset.id)
-                            NavigationLink { AssetDetailView(dest: asset, hidesDock: false) } label: {
+                            Button {
+                                router.dismissOverlaysAndPush(.assetDetail(id: asset.id))
+                            } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(asset.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
@@ -64,6 +108,7 @@ struct GlobalSearchSheet: View {
                                     Spacer()
                                     Text(Fmt.num(s.last?.value, digits: asset.digits) + asset.unit)
                                         .font(.system(size: 13.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.ink)
+                                    Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
                                 }
                             }
                         }
@@ -71,17 +116,63 @@ struct GlobalSearchSheet: View {
                     .listRowBackground(theme.card)
                 }
 
-                if !matchedEtfs.isEmpty {
-                    Section("宽基 ETF (\(matchedEtfs.count))") {
-                        ForEach(matchedEtfs) { fund in
-                            NavigationLink { EtfDetailView(fund: fund, hidesDock: false) } label: {
+                if !matchedFlagships.isEmpty {
+                    Section("全球 426 旗舰池 (\(matchedFlagships.count))") {
+                        ForEach(matchedFlagships) { u in
+                            let cur = u.market == "US" ? "$" : (u.market == "HK" ? "HK$" : (u.market == "FUT" ? "" : "¥"))
+                            Button {
+                                router.dismissOverlaysAndPush(.universeStockDetail(symbol: u.symbol, title: u.name, subtitle: "\(u.market) · \(u.sector) · \(u.barsCount)日K", market: u.market, currency: cur, price: u.price, pct: u.pct1d))
+                            } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(fund.name).font(.system(size: 14.5, weight: .semibold))
-                                        Text("\(fund.code) · \(fund.cat)").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                        Text(u.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                                        Text("\(u.symbol) · \(u.market) · \(u.sector)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                     }
                                     Spacer()
-                                    Text("\(Fmt.num(fund.series.last?.value, digits: 2)) 亿份").font(.system(size: 13, design: .monospaced))
+                                    Text("\(cur)\(Fmt.num(u.price, digits: 2))").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                                    Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                                }
+                            }
+                        }
+                    }
+                    .listRowBackground(theme.card)
+                }
+
+                if !matchedCNStocks.isEmpty {
+                    Section("A 股全市场 5,584 股 (\(matchedCNStocks.count))") {
+                        ForEach(matchedCNStocks) { st in
+                            Button {
+                                router.dismissOverlaysAndPush(.universeStockDetail(symbol: st.symbol, title: st.name, subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿", market: "CN", currency: "¥", price: st.price, pct: st.pct))
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(st.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                                        Text("\(st.code) · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏") · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                    }
+                                    Spacer()
+                                    Text("¥\(Fmt.num(st.price, digits: 2))").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                                    Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                                }
+                            }
+                        }
+                    }
+                    .listRowBackground(theme.card)
+                }
+
+                if !matchedCNFunds.isEmpty {
+                    Section("场内 ETF / LOF (\(matchedCNFunds.count))") {
+                        ForEach(matchedCNFunds) { f in
+                            Button {
+                                router.dismissOverlaysAndPush(.universeStockDetail(symbol: f.symbol, title: f.name, subtitle: "\(f.fundType) \(f.code)", market: "ETF", currency: "¥", price: f.price, pct: f.pct))
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(f.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink)
+                                        Text("\(f.code) · \(f.fundType)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                    }
+                                    Spacer()
+                                    Text("¥\(Fmt.num(f.price, digits: 3))").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.ink)
+                                    Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
                                 }
                             }
                         }
@@ -92,10 +183,12 @@ struct GlobalSearchSheet: View {
                 if !matchedEva.isEmpty {
                     Section("指数估值 (\(matchedEva.count))") {
                         ForEach(matchedEva) { item in
-                            NavigationLink { ValuationDetailView(item: item, hidesDock: false) } label: {
+                            Button {
+                                router.dismissOverlaysAndPush(.valuationDetail(code: item.code))
+                            } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.name).font(.system(size: 14.5, weight: .semibold))
+                                        Text(item.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink)
                                         Text("\(item.code) · PE \(Fmt.num(item.pe, digits: 1)) · 息 \(Fmt.num(item.div, digits: 2))%").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                     }
                                     Spacer()
@@ -106,12 +199,44 @@ struct GlobalSearchSheet: View {
                     }
                     .listRowBackground(theme.card)
                 }
+
+                if !matchedChapters.isEmpty {
+                    Section("60 章投研书库 (\(matchedChapters.count))") {
+                        ForEach(matchedChapters) { ch in
+                            Button {
+                                router.dismissOverlaysAndPush(.playbookDetail(id: ch.id))
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ch.title).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                                    Text("\(ch.cat) · \(ch.keyRule)").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    .listRowBackground(theme.card)
+                }
+
+                if !matchedCrises.isEmpty {
+                    Section("30 场百年危机档案 (\(matchedCrises.count))") {
+                        ForEach(matchedCrises) { c in
+                            Button {
+                                router.dismissOverlaysAndPush(.crisisDetail(id: c.id))
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(c.period) · \(c.title)").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                                    Text(c.peakStats).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.rawRed).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    .listRowBackground(theme.card)
+                }
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())
-            .navigationTitle("全库秒搜")
+            .navigationTitle("全库 Omni-Search 秒搜")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索 45 项K线资产 / ETF / 63 只估值指数")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜 5,584 A股 / 2,121 基金 / 426 全球旗舰 / 宏观 / 书库 / 危机")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() }.fontWeight(.semibold) } }
         }
     }
@@ -217,6 +342,15 @@ struct AlertCenterSheet: View {
                 .listRowBackground(theme.card)
 
                 Section("全部预警规则 (\(store.alerts.count))") {
+                    if store.alerts.isEmpty {
+                        RadarEmptyStateView(
+                            icon: "bell.slash",
+                            title: "尚未设置价格与宏观预警",
+                            message: "点击左上角「新建」为黄金、VIX、实际利率或沪深300 ERP 添加阈值提醒。",
+                            primaryTitle: "新建第一条预警",
+                            primaryAction: { showCreate = true }
+                        )
+                    }
                     ForEach(store.alerts) { alert in
                         let cur = store.series(for: alert.assetId).last?.value
                         let hit = alert.isTriggered(currentValue: cur)
@@ -470,6 +604,7 @@ struct DailyBriefSheet: View {
 
 struct ProSettingsSheet: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
@@ -542,7 +677,7 @@ struct ProSettingsSheet: View {
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("13 路国内多源极速直连").font(.system(size: 14.5, weight: .bold))
+                            Text("双层 26 路永不停更实时同步").font(.system(size: 14.5, weight: .bold))
                             Text("状态：\(store.lastSyncText)").font(.system(size: 12, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer()
@@ -551,10 +686,21 @@ struct ProSettingsSheet: View {
                             Task { await store.refreshAll(silent: false) }
                         } label: {
                             if store.isSyncing { ProgressView() } else {
-                                Text("闪电刷新").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.onAccent)
+                                Text("全量刷新").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.onAccent)
                                     .padding(.horizontal, 11).padding(.vertical, 6).background(Capsule().fill(theme.accent))
                             }
                         }.disabled(store.isSyncing)
+                    }
+
+                    Button {
+                        router.dismissOverlaysAndPush(.dataHealthCenter)
+                    } label: {
+                        HStack {
+                            Label("打开数据鲜度与 26 路通道诊断中心", systemImage: "checkmark.shield.fill")
+                                .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                        }
                     }
 
                     ForEach(store.channels) { ch in
@@ -573,18 +719,18 @@ struct ProSettingsSheet: View {
                         }
                     }
                 } header: {
-                    Text("直连通道延迟 (\(store.channels.filter(\.ok).count)/\(max(store.channels.count, 13)))")
+                    Text("实时直连通道延迟 (\(store.channels.filter(\.ok).count)/\(max(store.channels.count, 20)))")
                 }
                 .listRowBackground(theme.card)
 
                 Section("维护") {
                     Button(role: .destructive) { store.resetCacheToBundled() } label: {
-                        Label("恢复内置 v6.0 TITAN 基线快照", systemImage: "arrow.counterclockwise")
+                        Label("恢复内置 v8.0 APEX 基线快照", systemImage: "arrow.counterclockwise")
                     }
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("v6.0.0 TITAN · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Text("v8.0.0 APEX · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                 }
                 .listRowBackground(theme.card)

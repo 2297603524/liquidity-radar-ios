@@ -6,17 +6,33 @@ import UIKit
 
 struct SignalScannerView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
+    var initialTag: String = "全部"
     var hidesDock: Bool = true
 
     @State private var filterTag: String = "全部"
     @State private var sortMode: Int = 0 // 0=趋势得分, 1=20日动量, 2=RSI最低(超卖), 3=夏普最高
+    @State private var catFilter: String = "全部"
+    @State private var minScore: Double = 0
+    @State private var showFilterSheet: Bool = false
+    @State private var didInit: Bool = false
 
     private let filterOptions = ["全部", "多头突破", "MACD金叉", "RSI超卖坑", "均线空头", "震荡蓄势"]
 
+    private var categories: [String] {
+        var out = ["全部"]
+        for s in (store.data?.quant?.signals ?? []) { if !out.contains(s.category) { out.append(s.category) } }
+        return out
+    }
+
     private var rows: [QuantSignalRow] {
         let all = store.data?.quant?.signals ?? []
-        let sub = filterTag == "全部" ? all : all.filter { $0.signalTag == filterTag }
+        let sub = all.filter { r in
+            (filterTag == "全部" || r.signalTag == filterTag) &&
+            (catFilter == "全部" || r.category == catFilter) &&
+            Double(r.trendScore) >= minScore
+        }
         switch sortMode {
         case 1: return sub.sorted { $0.chg20d > $1.chg20d }
         case 2: return sub.sorted { $0.rsi14 < $1.rsi14 }
@@ -56,22 +72,42 @@ struct SignalScannerView: View {
                     }
                 }
 
-                FluidSegmentedBar(
-                    options: [(0, "趋势分"), (1, "20日强"), (2, "RSI低"), (3, "夏普高")],
-                    selection: $sortMode
-                )
+                HStack {
+                    FluidSegmentedBar(
+                        options: [(0, "趋势分"), (1, "20日强"), (2, "RSI低"), (3, "夏普高")],
+                        selection: $sortMode
+                    )
+                    FilterTriggerButton(title: "筛选", activeCount: (catFilter != "全部" ? 1 : 0) + (minScore > 0 ? 1 : 0)) {
+                        showFilterSheet = true
+                    }
+                }
+
+                ActiveFilterChipsBar(
+                    chips: [
+                        catFilter != "全部" ? ActiveFilterChip(id: "c", label: "类别: \(catFilter)") { catFilter = "全部" } : nil,
+                        minScore > 0 ? ActiveFilterChip(id: "s", label: "趋势分 ≥ \(Int(minScore))") { minScore = 0 } : nil
+                    ].compactMap { $0 }
+                ) { filterTag = "全部"; catFilter = "全部"; minScore = 0 }
 
                 Text("实时扫描 \(rows.count) 项跨资产 · 点击任意标的直达 K 线蜡烛图与 MACD/RSI 副图")
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
-                LazyVStack(spacing: 9) {
-                    ForEach(rows) { r in
-                        if let dest = store.asset(for: r.id) {
-                            NavigationLink { AssetDetailView(dest: dest) } label: {
+                if rows.isEmpty {
+                    RadarEmptyStateView(
+                        icon: "dot.radiowaves.left.and.right",
+                        title: "没有符合条件的量化信号",
+                        message: "当前标签或趋势分阈值下暂无命中资产，可重置筛选查看全部 39 项跨资产雷达。",
+                        primaryTitle: "重置信号筛选",
+                        primaryAction: { filterTag = "全部"; catFilter = "全部"; minScore = 0 }
+                    )
+                } else {
+                    LazyVStack(spacing: 9) {
+                        ForEach(rows) { r in
+                            Button {
+                                router.openSmartAsset(id: r.id)
+                            } label: {
                                 signalCard(r)
                             }.buttonStyle(ScalePressStyle())
-                        } else {
-                            signalCard(r)
                         }
                     }
                 }
@@ -84,6 +120,48 @@ struct SignalScannerView: View {
         .navigationTitle("量化信号扫描雷达")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .onAppear { if !didInit { didInit = true; filterTag = initialTag } }
+        .sheet(isPresented: $showFilterSheet) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("资产大类").font(.system(size: 14, weight: .bold))
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                                ForEach(categories, id: \.self) { c in
+                                    let active = catFilter == c
+                                    Button { catFilter = c } label: {
+                                        Text(c).font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                            .background(RoundedRectangle(cornerRadius: 10).fill(active ? theme.accent : theme.cardSecondary))
+                                    }
+                                }
+                            }
+                        }.radarCard()
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack { Text("最低趋势评分").font(.system(size: 13.5, weight: .bold)); Spacer(); Text("≥ \(Int(minScore)) 分").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent) }
+                            Slider(value: $minScore, in: 0...90, step: 10).tint(theme.accent)
+                        }.radarCard()
+                        HStack(spacing: 10) {
+                            Button("重置") { catFilter = "全部"; minScore = 0; filterTag = "全部" }
+                                .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.inkSecondary)
+                                .frame(maxWidth: .infinity).padding(.vertical, 12).background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary))
+                            Button("查看 \(rows.count) 项信号") { showFilterSheet = false }
+                                .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.onAccent)
+                                .frame(maxWidth: .infinity).padding(.vertical, 12).background(RoundedRectangle(cornerRadius: 12).fill(theme.accent))
+                        }
+                    }.padding(16)
+                }
+                .background(AmbientCanvasBackground())
+                .navigationTitle("量化雷达高级筛选")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .environment(\.radarTheme, theme)
+            .preferredColorScheme(theme.colorScheme)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private func signalCard(_ r: QuantSignalRow) -> some View {
@@ -133,13 +211,16 @@ struct SignalScannerView: View {
 
 struct DCASimulatorView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
+    var initialCode: String = "SH000300"
     var hidesDock: Bool = true
 
     @State private var selectedCode: String = "SH000300"
     @State private var monthlyAmount: Double = 3000
     @State private var lowMultiplier: Double = 2.0
     @State private var drillTarget: DrillDownTarget? = nil
+    @State private var didInit: Bool = false
 
     private var availableIndices: [EvaItem] {
         guard let eva = store.data?.eva else { return [] }
@@ -309,11 +390,14 @@ struct DCASimulatorView: View {
         .navigationTitle("指数估值智能定投")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .onAppear { if !didInit { didInit = true; selectedCode = initialCode } }
         .sheet(item: $drillTarget) { target in
             DrillDownSheetView(target: target)
                 .environmentObject(store)
+                .environmentObject(router)
                 .environment(\.radarTheme, theme)
                 .preferredColorScheme(theme.colorScheme)
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -323,11 +407,14 @@ struct DCASimulatorView: View {
 
 struct MacroClockView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
+    var initialRegime: String = ""
     var hidesDock: Bool = true
 
     @State private var selectedRegime: String = ""
     @State private var drillTarget: DrillDownTarget? = nil
+    @State private var didInit: Bool = false
 
     var body: some View {
         ScrollView {
@@ -414,11 +501,14 @@ struct MacroClockView: View {
         .navigationTitle("宏观周期与历史胜率")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .onAppear { if !didInit { didInit = true; selectedRegime = initialRegime } }
         .sheet(item: $drillTarget) { target in
             DrillDownSheetView(target: target)
                 .environmentObject(store)
+                .environmentObject(router)
                 .environment(\.radarTheme, theme)
                 .preferredColorScheme(theme.colorScheme)
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -474,12 +564,14 @@ struct MacroClockView: View {
 
 struct PlaybookView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
+    var initialCat: String = "全部"
     var hidesDock: Bool = true
 
     @State private var selectedCat: String = "全部"
     @State private var query: String = ""
-    @State private var drillTarget: DrillDownTarget? = nil
+    @State private var didInit: Bool = false
 
     private var chapters: [PlaybookChapter] {
         let dbCh = UniverseDB.shared.fetchResearchChapters()
@@ -529,31 +621,40 @@ struct PlaybookView: View {
                     }
                 }
 
-                LazyVStack(spacing: 10) {
-                    ForEach(filtered) { ch in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            drillTarget = .playbookChapter(ch)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text(ch.cat).font(.system(size: 10, weight: .bold)).foregroundStyle(theme.accent)
-                                        .padding(.horizontal, 7).padding(.vertical, 2.5).background(Capsule().fill(theme.accent.opacity(0.15)))
-                                    Spacer()
-                                    Text(ch.id.uppercased()).font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                                    Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
-                                }
-                                Text(ch.title).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
-                                Text(ch.summary).font(.system(size: 13)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
-                                HStack(alignment: .top, spacing: 6) {
-                                    Image(systemName: "lightbulb.fill").font(.system(size: 11.5)).foregroundStyle(theme.accent).padding(.top, 2)
-                                    Text(ch.keyRule).font(.system(size: 12, weight: .semibold)).lineSpacing(3).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
-                                }
-                                .padding(9)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(theme.accent.opacity(0.09)))
-                            }.radarCard(padding: 14)
-                        }.buttonStyle(ScalePressStyle())
+                if filtered.isEmpty {
+                    RadarEmptyStateView(
+                        icon: "book.closed",
+                        title: "没有匹配的投研章节",
+                        message: "可清空搜索关键词或切换至「全部」分类浏览 60 章完整机构投研框架。",
+                        primaryTitle: "查看全部 60 章",
+                        primaryAction: { query = ""; selectedCat = "全部" }
+                    )
+                } else {
+                    LazyVStack(spacing: 10) {
+                        ForEach(filtered) { ch in
+                            Button {
+                                router.push(.playbookDetail(id: ch.id))
+                            } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text(ch.cat).font(.system(size: 10, weight: .bold)).foregroundStyle(theme.accent)
+                                            .padding(.horizontal, 7).padding(.vertical, 2.5).background(Capsule().fill(theme.accent.opacity(0.15)))
+                                        Spacer()
+                                        Text(ch.id.uppercased()).font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
+                                    }
+                                    Text(ch.title).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
+                                    Text(ch.summary).font(.system(size: 13)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading).lineLimit(3)
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Image(systemName: "lightbulb.fill").font(.system(size: 11.5)).foregroundStyle(theme.accent).padding(.top, 2)
+                                        Text(ch.keyRule).font(.system(size: 12, weight: .semibold)).lineSpacing(3).foregroundStyle(theme.ink).multilineTextAlignment(.leading).lineLimit(2)
+                                    }
+                                    .padding(9)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(theme.accent.opacity(0.09)))
+                                }.radarCard(padding: 14)
+                            }.buttonStyle(ScalePressStyle())
+                        }
                     }
                 }
             }
@@ -565,12 +666,6 @@ struct PlaybookView: View {
         .navigationTitle("机构量化投研手册")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
-        .sheet(item: $drillTarget) { target in
-            DrillDownSheetView(target: target)
-                .environmentObject(store)
-                .environment(\.radarTheme, theme)
-                .preferredColorScheme(theme.colorScheme)
-                .presentationDragIndicator(.visible)
-        }
+        .onAppear { if !didInit { didInit = true; selectedCat = initialCat } }
     }
 }

@@ -2,68 +2,59 @@ import SwiftUI
 
 struct CapitalView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
     @State private var segment: Int = 0 // 0=行业概念, 1=个股港通, 2=两融杠杆, 3=ETF份额, 4=筹码公募
-    @State private var sectorMode: Int = 0 // 0=全部50行业, 1=热门30概念
-    @State private var stockDir: Int = 0 // 0=净流入Top20, 1=净流出Top20
-    @State private var chipMode: Int = 0 // 0=最集中Top12, 1=最分散Top8
+    @State private var sectorMode: Int = 0
+    @State private var stockDir: Int = 0
+    @State private var chipMode: Int = 0
     @State private var etfCatFilter: String = "全部"
     @State private var indSort: Int = 0
-    @State private var drillTarget: DrillDownTarget? = nil
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let cap = store.data?.capital {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            FluidSegmentedBar(
-                                options: [(0, "行业概念"), (1, "个股港通"), (2, "两融"), (3, "ETF"), (4, "筹码")],
-                                selection: $segment
-                            )
+        Group {
+            if let cap = store.data?.capital {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        FluidSegmentedBar(
+                            options: [(0, "行业概念"), (1, "个股港通"), (2, "两融"), (3, "ETF"), (4, "筹码")],
+                            selection: $segment
+                        )
 
-                            if segment == 0 {
-                                industriesAndConceptsSection(cap)
-                            } else if segment == 1 {
-                                stockAndSouthboundSection(cap)
-                            } else if segment == 2 {
-                                marginSection(cap.margin)
-                            } else if segment == 3 {
-                                etfSection(cap.etf)
-                            } else {
-                                fundAndChipsSection(cap.chips, cap.fundInd)
-                            }
+                        if segment == 0 {
+                            industriesAndConceptsSection(cap)
+                        } else if segment == 1 {
+                            stockAndSouthboundSection(cap)
+                        } else if segment == 2 {
+                            marginSection(cap.margin)
+                        } else if segment == 3 {
+                            etfSection(cap.etf)
+                        } else {
+                            fundAndChipsSection(cap.chips, cap.fundInd)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 98)
                     }
-                    .refreshable { await store.refreshAll(silent: false) }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 98)
                 }
+                .refreshable { await store.refreshAll(silent: false) }
+            } else {
+                RadarLoadingSkeletonView(rows: 5, message: "加载全市场主力资金与筹码…").padding(16)
             }
-            .background(AmbientCanvasBackground())
-            .navigationTitle("资金与筹码")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    RadarToolbarControls(activeSheet: $activeSheet)
-                }
-            }
-            .sheet(item: $drillTarget) { target in
-                DrillDownSheetView(target: target)
-                    .environmentObject(store)
-                    .environment(\.radarTheme, theme)
-                    .preferredColorScheme(theme.colorScheme)
-                    .presentationDragIndicator(.visible)
+        }
+        .background(AmbientCanvasBackground())
+        .navigationTitle("资金与筹码")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RadarToolbarControls(activeSheet: $activeSheet)
             }
         }
     }
 
-    // MARK: - 1. 全部 50 行业主力热力榜 + 热门 30 概念板块（含领涨龙头股）
+    // MARK: - 1. 全部 50 行业主力热力榜 + 热门 30 概念板块（L1 → L2全屏筛选板 / L3单板块详情 → L4个股K线）
 
     @ViewBuilder
     private func industriesAndConceptsSection(_ cap: CapitalPack) -> some View {
@@ -84,20 +75,22 @@ struct CapitalView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sectorMode == 0 ? "A 股全行业主力资金热力榜" : "A 股热门概念板块资金 Top 30")
                             .font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("按主力净流入额实时降序 · 附板块领涨龙头股 (亿元)")
+                        Text("点任意板块进入 L3 全景与龙头成分股 K 线")
                             .font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                     }
                     Spacer()
-                    Text(tf?.updated ?? cap.sectorFlow.updated)
-                        .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                    Button {
+                        router.push(.sectorList(isConcept: sectorMode == 1))
+                    } label: {
+                        Text("筛选全榜 ›").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+                    }
                 }
 
                 VStack(spacing: 10) {
-                    ForEach(Array(activeRows.enumerated()), id: \.element.id) { idx, r in
+                    ForEach(Array(activeRows.enumerated()), id: \.element.id) { _, r in
                         let col = r.netYi >= 0 ? theme.upRed : theme.downGreen
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            drillTarget = .sector(row: r, isConcept: sectorMode == 1, rank: idx + 1, total: activeRows.count, peers: activeRows)
+                            router.push(.sectorDetail(code: r.code, name: r.name, isConcept: sectorMode == 1))
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 6) {
@@ -123,21 +116,13 @@ struct CapitalView: View {
                 }
             }.radarCard()
         } else {
-            // Fallback to sectorFlow Top 10
-            let rows = cap.sectorFlow.inflow
-            VStack(spacing: 9) {
-                ForEach(rows) { r in
-                    HStack {
-                        Text(r.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                        Spacer()
-                        Text(Fmt.signed(r.netYi, digits: 2, suffix: " 亿")).font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.upRed)
-                    }
-                }
-            }.radarCard()
+            RadarEmptyStateView(icon: "chart.bar.xaxis", title: "行业资金流待同步", message: "下拉刷新或点击立即直连新浪全行业主力资金。", primaryTitle: "立即刷新资金流") {
+                Task { await store.refreshAll(silent: false) }
+            }
         }
     }
 
-    // MARK: - 2. 个股/场内主力资金流 Top 20 流入/流出 + 港股通南向 60 日 & 十大活跃股
+    // MARK: - 2. 个股主力资金流 Top 20 + 港股通南向 60 日 & 十大活跃股
 
     @ViewBuilder
     private func stockAndSouthboundSection(_ cap: CapitalPack) -> some View {
@@ -147,30 +132,27 @@ struct CapitalView: View {
 
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "港股通南向资金每日净买", subtitle: "沪深港股通合并每日净流入流出历史流水（亿元）",
                     series: sb.series, unit: "亿", digits: 2, colorKey: "upRed", isStep: false,
                     refLines: [ChartRefLine(value: 0, label: "0轴", color: theme.inkMuted)],
                     formula: "沪港通南向净买 + 深港通南向净买",
                     insight: "南向资金持续净买入代表内地公募/险资/个人资金系统性增配高股息及科技龙头港股。",
                     linkedAssetId: "hkHSI"
-                ))
+                ))))
             } label: { StatTile(title: "港股通南向单日", value: Fmt.signed(sb.netYi, digits: 2), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .breadthAndSouthbound
+                router.presentSheet(.drillDown(.breadthAndSouthbound))
             } label: { StatTile(title: "港股通近20日累计", value: Fmt.signed(sb.sum20Yi, digits: 1), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
         }
 
-        // 场内/个股实时主力资金 Top 20
         if !stockRows.isEmpty {
             VStack(alignment: .leading, spacing: 11) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("全市场主力资金龙头榜").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("点任意标的看主力占比、成交拆解与同榜对比").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                        Text("点任意标的看主力占比拆解 · 支持一键入 K 线").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                     }
                     Spacer()
                     FluidSegmentedBar(options: [(0, "净流入20"), (1, "净流出20")], selection: $stockDir).frame(width: 146)
@@ -180,8 +162,7 @@ struct CapitalView: View {
                     ForEach(Array(stockRows.enumerated()), id: \.element.id) { idx, s in
                         let col = s.netYi >= 0 ? theme.upRed : theme.downGreen
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            drillTarget = .stockFlow(row: s, isOutflow: stockDir == 1, rank: idx + 1, peers: stockRows)
+                            router.presentSheet(.drillDown(.stockFlow(row: s, isOutflow: stockDir == 1, rank: idx + 1, peers: stockRows)))
                         } label: {
                             HStack(spacing: 10) {
                                 Text("\(idx + 1)").font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -208,7 +189,6 @@ struct CapitalView: View {
             }.radarCard()
         }
 
-        // 港股通十大成交活跃股
         if let hk = tf?.hkTop10, !hk.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -223,8 +203,7 @@ struct CapitalView: View {
                     ForEach(Array(hk.enumerated()), id: \.element.id) { idx, row in
                         let col = row.netBuyYi >= 0 ? theme.upRed : theme.downGreen
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            drillTarget = .hkActive(row: row, rank: idx + 1, allRows: hk)
+                            router.presentSheet(.drillDown(.hkActive(row: row, rank: idx + 1, allRows: hk)))
                         } label: {
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -252,7 +231,6 @@ struct CapitalView: View {
             }.radarCard()
         }
 
-        // 港股通南向 60 日柱状图
         if !sb.series.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -272,50 +250,46 @@ struct CapitalView: View {
         let sum20 = m.net.suffix(20).map(\.value).reduce(0, +)
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "沪深北融资余额", subtitle: "全市场杠杆资金存量（亿元）",
                     series: m.financing, unit: "亿", digits: 0, colorKey: "upRed", isStep: false, refLines: [],
                     formula: "沪市 + 深市 + 北交所融资余额合计",
                     insight: "融资余额趋势上行体现高风险偏好资金积极入场，是中小盘与科技成长行情的重要杠杆推力。",
                     linkedAssetId: "margin"
-                ))
+                ))))
             } label: { StatTile(title: "融资余额", value: Fmt.num(m.financing.last?.value, digits: 0), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "两融单日净买入", subtitle: "每日融资买入额 − 偿还额（亿元）",
                     series: m.net, unit: "亿", digits: 2, colorKey: "gold", isStep: false,
                     refLines: [ChartRefLine(value: 0, label: "0轴", color: theme.inkMuted)],
                     formula: "当日融资余额 − 前一日融资余额",
                     insight: "连续正净买体现杠杆情绪加速升温；大幅单日净流出常见于市场急跌去杠杆阶段。",
                     linkedAssetId: "margin"
-                ))
+                ))))
             } label: { StatTile(title: "单日净买入", value: Fmt.signed(m.net.last?.value, digits: 2), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "近 20 日两融净买入追踪", subtitle: "近一月累计净买入 \(Fmt.signed(sum20, digits: 1, suffix: "亿元"))",
                     series: Array(m.net.suffix(60)), unit: "亿", digits: 2, colorKey: "upRed", isStep: false,
                     refLines: [ChartRefLine(value: 0, label: "0轴", color: theme.inkMuted)],
                     formula: "近 20 个交易日两融日净买入之和",
                     insight: "20 日维度过滤了单日噪声，更准确地刻画杠杆资金的中期扩张或收缩趋势。",
                     linkedAssetId: "margin"
-                ))
+                ))))
             } label: { StatTile(title: "近20日累计净买", value: Fmt.signed(sum20, digits: 1), suffix: "亿元", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "两融占流通市值比例", subtitle: "全市场杠杆拥挤度温度计（%）",
                     series: m.ratio, unit: "%", digits: 2, colorKey: "gold", isStep: false,
                     refLines: [ChartRefLine(value: 2.5, label: "2.5% 活跃线", color: theme.accent)],
                     formula: "两融总余额 ÷ A 股总流通市值 × 100%",
                     insight: "高于 2.5% 反映市场进入高活跃博弈区；处于历史低位往往对应悲观情绪出清。",
                     linkedAssetId: "margin"
-                ))
+                ))))
             } label: { StatTile(title: "占流通市值比", value: Fmt.num(m.ratio.last?.value, digits: 2), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
         }
 
@@ -345,12 +319,18 @@ struct CapitalView: View {
     private func etfSection(_ pack: EtfPack) -> some View {
         if !pack.sectorFlows.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
-                SectionHeaderRow(title: "6 大板块 ETF 近 20 日净流入", trailing: "点入看对应ETF明细")
+                HStack {
+                    Text("6 大板块 ETF 近 20 日净流入").font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Spacer()
+                    Button { router.push(.stockScreener(initialMode: 1, initialPreset: "成交活跃")) } label: {
+                        Text("2,121 基金库 ›").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+                    }
+                }.padding(.horizontal, 2)
+
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
                     ForEach(pack.sectorFlows) { sf in
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            drillTarget = .etfSector(flow: sf, funds: pack.funds)
+                            router.presentSheet(.drillDown(.etfSector(flow: sf, funds: pack.funds)))
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
@@ -390,7 +370,9 @@ struct CapitalView: View {
             ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, fund in
                 let latest = fund.series.last?.value
                 let chg20: Double? = (fund.series.count >= 21 && latest != nil) ? (latest! - fund.series[fund.series.count - 21].value) : nil
-                NavigationLink { EtfDetailView(fund: fund) } label: {
+                Button {
+                    router.push(.etfDetail(code: fund.code))
+                } label: {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(fund.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
@@ -402,7 +384,8 @@ struct CapitalView: View {
                             Text("\(Fmt.num(latest, digits: 2)) 亿份").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
                             if let c = chg20 { DeltaPill(text: "20日 \(Fmt.signed(c, digits: 1))", direction: c > 0 ? 1 : (c < 0 ? -1 : 0)) }
                         }
-                    }.padding(.vertical, 11).padding(.horizontal, 14)
+                        Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted.opacity(0.6))
+                    }.padding(.vertical, 11).padding(.horizontal, 14).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 if idx < filtered.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }
             }
@@ -443,8 +426,7 @@ struct CapitalView: View {
                     let isConc = s.chg < 0
                     let col = isConc ? theme.rawGreen : theme.rawRed
                     Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        drillTarget = .chipStock(row: s, median: chips.median, marketRatio: chips.ratio, totalStocks: chips.total, trend: chips.trend)
+                        router.presentSheet(.drillDown(.chipStock(row: s, median: chips.median, marketRatio: chips.ratio, totalStocks: chips.total, trend: chips.trend)))
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
@@ -487,21 +469,23 @@ struct CapitalView: View {
                 Text("总市值 \(Fmt.num(pack.totalMv, digits: 0)) 亿元").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
             Spacer()
+            Button { router.push(.fundIndustryList) } label: {
+                Text("全屏搜索 ›").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+            }
             Menu {
                 Button("按持仓市值") { indSort = 0 }
                 Button("按同比增速") { indSort = 1 }
                 Button("按 PE 低分位") { indSort = 2 }
             } label: {
-                Label("排序", systemImage: "arrow.up.arrow.down").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.accent)
-                    .padding(.horizontal, 10).padding(.vertical, 6).background(Capsule().fill(theme.cardSecondary))
+                Label("排序", systemImage: "arrow.up.arrow.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.accent)
+                    .padding(.horizontal, 9).padding(.vertical, 5.5).background(Capsule().fill(theme.cardSecondary))
             }
         }.radarCard(padding: 13)
 
         VStack(spacing: 10) {
             ForEach(sortedRows) { row in
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    drillTarget = .fundIndustry(row: row, totalMv: pack.totalMv, reportDate: pack.date, allRows: pack.rows)
+                    router.presentSheet(.drillDown(.fundIndustry(row: row, totalMv: pack.totalMv, reportDate: pack.date, allRows: pack.rows)))
                 } label: {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack {

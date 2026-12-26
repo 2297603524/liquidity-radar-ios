@@ -4,9 +4,11 @@ import Charts
 /// 华尔街 6 合 1 机构级金融计算器套件：DCF估值 / 期权Black-Scholes Greeks / FIRE复利 / 凯利公式 / 债券久期 / 补仓摊薄
 struct WallStreetCalculatorsView: View {
     @Environment(\.radarTheme) private var theme
+    var initialTab: Int = 0
     var hidesDock: Bool = true
 
-    @State private var tab: Int = 0 // 0=DCF, 1=期权BS, 2=复利FIRE, 3=凯利风控, 4=债券久期, 5=补仓摊薄
+    @State private var tab: Int = 0
+    @State private var didInit: Bool = false
 
     // DCF state
     @State private var fcf: Double = 100       // 亿元
@@ -76,6 +78,7 @@ struct WallStreetCalculatorsView: View {
         .navigationTitle("华尔街金融计算器")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .onAppear { if !didInit { didInit = true; tab = initialTab } }
     }
 
     // MARK: - 1. DCF 自由现金流折现 + 3×3 敏感性矩阵

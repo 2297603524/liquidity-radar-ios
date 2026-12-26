@@ -21,8 +21,8 @@ targets:
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 流动性雷达
-        CFBundleShortVersionString: "7.0.0"
-        CFBundleVersion: "2026122510"
+        CFBundleShortVersionString: "8.0.0"
+        CFBundleVersion: "2026122520"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UILaunchScreen:

@@ -1,73 +1,89 @@
 import SwiftUI
 import UIKit
 
-/// Tab 5: 63 指数估值与定投 + 中国实体经济(CPI/PPI/PMI/LPR/ERP) + 美债与美联储35年 + 周期时钟与24章投研手册
+/// Tab 5: 63 指数估值与高级筛选 + 中国实体经济(PMI/CPI/PPI/LPR/SHIBOR/GDP/社融贷款/ERP) + 美债与美联储35年 + 14 大量化投研工作台
 struct MacroView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
-    @State private var segment: Int = 0 // 0=63估值, 1=中国经济, 2=美债联储, 3=周期手册
+    @State private var segment: Int = 0 // 0=63估值, 1=中国经济, 2=美债联储, 3=量化投研
     @State private var evaViewMode: Int = 0
     @State private var evaZone: String = "all"
     @State private var evaSort: Int = 0
     @State private var query: String = ""
-    @State private var drillTarget: DrillDownTarget? = nil
+    // 高级估值筛选面板状态
+    @State private var showEvaFilter: Bool = false
+    @State private var evaMaxPePct: Double = 100
+    @State private var evaMinDiv: Double = 0
+    @State private var evaMinRoe: Double = 0
+    @State private var evaOnlyWithChart: Bool = false
+
+    private var activeEvaFilterCount: Int {
+        (evaZone != "all" ? 1 : 0) + (evaMaxPePct < 99.5 ? 1 : 0) + (evaMinDiv > 0.1 ? 1 : 0) + (evaMinRoe > 0.1 ? 1 : 0) + (evaOnlyWithChart ? 1 : 0)
+    }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let d = store.data {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            FluidSegmentedBar(
-                                options: [(0, "63 估值"), (1, "中国经济"), (2, "美债联储"), (3, "周期手册")],
-                                selection: $segment
-                            )
+        Group {
+            if let d = store.data {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        FluidSegmentedBar(
+                            options: [(0, "63 估值"), (1, "中国经济"), (2, "美债联储"), (3, "投研工坊")],
+                            selection: $segment
+                        )
 
-                            if segment == 0 {
-                                valuationSection(d.eva)
-                            } else if segment == 1 {
-                                chinaEconomySection(d.cnEconomy, d.cnMacro)
-                            } else if segment == 2 {
-                                usRatesAndFedSection(d.usMacro, d.fed)
-                            } else {
-                                quantHubSection(d.quant)
-                            }
+                        if segment == 0 {
+                            valuationSection(d.eva)
+                        } else if segment == 1 {
+                            chinaEconomySection(d.cnEconomy, d.cnMacro)
+                        } else if segment == 2 {
+                            usRatesAndFedSection(d.usMacro, d.fed)
+                        } else {
+                            quantHubSection(d.quant)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 98)
                     }
-                    .refreshable { await store.refreshAll(silent: false) }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 98)
                 }
+                .refreshable { await store.refreshAll(silent: false) }
+            } else {
+                RadarLoadingSkeletonView(rows: 5, message: "加载宏观估值与机构工作台…").padding(16)
             }
-            .background(AmbientCanvasBackground())
-            .navigationTitle("宏观与工坊")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    RadarToolbarControls(activeSheet: $activeSheet)
-                }
+        }
+        .background(AmbientCanvasBackground())
+        .navigationTitle("宏观与投研")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RadarToolbarControls(activeSheet: $activeSheet)
             }
-            .sheet(item: $drillTarget) { target in
-                DrillDownSheetView(target: target)
-                    .environmentObject(store)
-                    .environment(\.radarTheme, theme)
-                    .preferredColorScheme(theme.colorScheme)
-                    .presentationDragIndicator(.visible)
-            }
+        }
+        .sheet(isPresented: $showEvaFilter) {
+            evaFilterSheet
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(theme.colorScheme)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
-    // MARK: - 1. 63 指数估值热力矩阵 + 智能定投入口
+    private func resetEvaFilters() {
+        evaZone = "all"; evaMaxPePct = 100; evaMinDiv = 0; evaMinRoe = 0; evaOnlyWithChart = false; query = ""
+    }
 
-    private func filteredEva(_ items: [EvaItem]) -> [EvaItem] {
+    // MARK: - 1. 63 指数估值热力矩阵 + 高级筛选抽屉 + 空状态
+
+    private func filteredEva(_ eva: EvaPack) -> [EvaItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let base = items.filter { it in
+        let base = eva.items.filter { it in
             (evaZone == "all" || it.zone == evaZone) &&
+            it.pePct <= evaMaxPePct &&
+            it.div >= evaMinDiv &&
+            it.roe >= evaMinRoe &&
+            (!evaOnlyWithChart || eva.peHist[it.code] != nil) &&
             (q.isEmpty || it.name.lowercased().contains(q) || it.code.lowercased().contains(q))
         }
         switch evaSort {
@@ -80,13 +96,12 @@ struct MacroView: View {
 
     @ViewBuilder
     private func valuationSection(_ eva: EvaPack) -> some View {
-        let list = filteredEva(eva.items)
+        let list = filteredEva(eva)
         let lowCnt = eva.items.filter { $0.zone == "low" }.count
         let midCnt = eva.items.filter { $0.zone == "mid" }.count
         let highCnt = eva.items.filter { $0.zone == "high" }.count
 
-        // 一键直达 10 年估值智能定投模拟器
-        NavigationLink { DCASimulatorView() } label: {
+        Button { router.push(.dcaSimulator(initialCode: "SH000300")) } label: {
             HStack(spacing: 11) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.rawGreen.opacity(0.16)).frame(width: 40, height: 40)
@@ -102,13 +117,26 @@ struct MacroView: View {
         }.buttonStyle(ScalePressStyle())
 
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
-            TextField("搜索 63 只指数名称或代码（如 沪深300、红利）", text: $query)
-                .font(.system(size: 13.5)).foregroundStyle(theme.ink).autocorrectionDisabled()
-            if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(theme.inkMuted) } }
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
+                TextField("搜 63 指数（如 沪深300、红利）", text: $query)
+                    .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
+                if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(theme.inkMuted) } }
+            }
+            .padding(.horizontal, 11).padding(.vertical, 9.5)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1)))
+
+            FilterTriggerButton(title: "筛选", activeCount: activeEvaFilterCount) { showEvaFilter = true }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1)))
+
+        ActiveFilterChipsBar(
+            chips: [
+                evaMaxPePct < 99.5 ? ActiveFilterChip(id: "pe", label: "PE分位≤\(Int(evaMaxPePct))%") { evaMaxPePct = 100 } : nil,
+                evaMinDiv > 0.1 ? ActiveFilterChip(id: "div", label: "股息≥\(Fmt.num(evaMinDiv, digits: 1))%") { evaMinDiv = 0 } : nil,
+                evaMinRoe > 0.1 ? ActiveFilterChip(id: "roe", label: "ROE≥\(Int(evaMinRoe))%") { evaMinRoe = 0 } : nil,
+                evaOnlyWithChart ? ActiveFilterChip(id: "ch", label: "仅含10年PE曲线") { evaOnlyWithChart = false } : nil
+            ].compactMap { $0 }
+        ) { resetEvaFilters() }
 
         HStack(spacing: 8) {
             FluidSegmentedBar(options: [(0, "热力矩阵"), (1, "详细列表")], selection: $evaViewMode)
@@ -142,14 +170,22 @@ struct MacroView: View {
             }
         }
 
-        Text("共 \(list.count) 只 · 日期 \(eva.date) · 含折线图标支持 10 年 PE/PB 分位通道")
+        Text("命中 \(list.count) / \(eva.items.count) 只 · 日期 \(eva.date) · 点入看 10 年 PE/PB 分位通道")
             .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
-        if evaViewMode == 0 {
+        if list.isEmpty {
+            RadarEmptyStateView(
+                icon: "gauge.with.dots.needle.0percent",
+                title: "没有符合条件的估值指数",
+                message: "当前估值筛选条件较为严格，可放宽 PE 分位、股息率或 ROE 阈值。",
+                primaryTitle: "重置全部估值筛选",
+                primaryAction: { resetEvaFilters() }
+            )
+        } else if evaViewMode == 0 {
             let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
             LazyVGrid(columns: cols, spacing: 8) {
                 ForEach(list) { item in
-                    NavigationLink { ValuationDetailView(item: item) } label: {
+                    Button { router.push(.valuationDetail(code: item.code)) } label: {
                         let zc = theme.zoneColor(item.zone)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 3) {
@@ -170,7 +206,7 @@ struct MacroView: View {
         } else {
             LazyVStack(spacing: 9) {
                 ForEach(list) { item in
-                    NavigationLink { ValuationDetailView(item: item) } label: {
+                    Button { router.push(.valuationDetail(code: item.code)) } label: {
                         let zc = theme.zoneColor(item.zone)
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
@@ -200,58 +236,116 @@ struct MacroView: View {
         }
     }
 
-    // MARK: - 2. 中国实体经济四连图（PMI / CPI-PPI / LPR）+ 股债 ERP + 中美利差
+    private var evaFilterSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 11) {
+                        VStack(spacing: 3) {
+                            HStack { Text("PE 历史分位上限").font(.system(size: 13, weight: .bold)); Spacer(); Text("≤ \(Int(evaMaxPePct))%").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent) }
+                            Slider(value: $evaMaxPePct, in: 10...100, step: 5).tint(theme.accent)
+                        }
+                        VStack(spacing: 3) {
+                            HStack { Text("最低股息率要求").font(.system(size: 13, weight: .bold)); Spacer(); Text("≥ \(Fmt.num(evaMinDiv, digits: 1))%").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawGreen) }
+                            Slider(value: $evaMinDiv, in: 0...6, step: 0.5).tint(theme.rawGreen)
+                        }
+                        VStack(spacing: 3) {
+                            HStack { Text("最低 ROE 盈利能力").font(.system(size: 13, weight: .bold)); Spacer(); Text("≥ \(Int(evaMinRoe))%").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.blue) }
+                            Slider(value: $evaMinRoe, in: 0...20, step: 2).tint(theme.blue)
+                        }
+                        Toggle("仅显示含 10 年 PE/PB 历史通道曲线的指数", isOn: $evaOnlyWithChart).font(.system(size: 13, weight: .semibold)).tint(theme.accent)
+                    }.radarCard()
+
+                    HStack(spacing: 10) {
+                        Button("重置全部") { resetEvaFilters() }
+                            .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.inkSecondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 12).background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary))
+                        Button("应用筛选") { showEvaFilter = false }
+                            .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.onAccent)
+                            .frame(maxWidth: .infinity).padding(.vertical, 12).background(RoundedRectangle(cornerRadius: 12).fill(theme.accent))
+                    }
+                }.padding(16)
+            }
+            .background(AmbientCanvasBackground())
+            .navigationTitle("63 指数估值高级筛选")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    // MARK: - 2. 中国实体经济（PMI / CPI-PPI / LPR / GDP / SHIBOR / 新增贷款 / 股债ERP / 中美利差）
 
     @ViewBuilder
     private func chinaEconomySection(_ ec: CNEconomyPack?, _ cn: CNMacroPack) -> some View {
         if let ec = ec {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    drillTarget = .metric(MetricDrillData(
+                    router.presentSheet(.drillDown(.metric(MetricDrillData(
                         title: "中国官方制造业 PMI", subtitle: "国家统计局月度采购经理指数（72 个月完整序列）",
                         series: ec.pmiMfg, unit: "", digits: 1, colorKey: "gold", isStep: false,
                         refLines: [ChartRefLine(value: 50.0, label: "50 荣枯线", color: theme.rawRed)],
                         formula: "新订单(30%) + 生产(25%) + 从业(20%) + 配送(15%) + 库存(10%)",
                         insight: "50.0 为景气荣枯线，连续站上 50 代表工业主动补库存与企业盈利预期修复。",
                         linkedAssetId: "hs300"
-                    ))
+                    ))))
                 } label: { StatTile(title: "制造业 PMI", value: Fmt.num(ec.pmiMfg.last?.value, digits: 1), suffix: ((ec.pmiMfg.last?.value ?? 50) >= 50 ? "扩张" : "收缩"), showChevron: true) }.buttonStyle(ScalePressStyle())
 
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    drillTarget = .metric(MetricDrillData(
+                    router.presentSheet(.drillDown(.metric(MetricDrillData(
                         title: "中国 CPI 同比通胀", subtitle: "居民消费价格指数同比涨幅（% · 72 个月）",
                         series: ec.cpiYoy, unit: "%", digits: 1, colorKey: "upRed", isStep: false,
                         refLines: [ChartRefLine(value: 0.0, label: "0% 零线", color: theme.inkMuted)],
                         formula: "国家统计局月度 CPI 同比增速",
-                        insight: "温和通胀（1%–3%）最利于消费与核心资产盈利扩张；低通胀环境则给央行降息降准留足空间。",
+                        insight: "温和通胀（1%–3%）最利于消费与核心资产盈利扩张；低通胀环境给央行留足降息空间。",
                         linkedAssetId: nil
-                    ))
+                    ))))
                 } label: { StatTile(title: "中国 CPI 同比", value: Fmt.signed(ec.cpiYoy.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
 
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    drillTarget = .metric(MetricDrillData(
+                    router.presentSheet(.drillDown(.metric(MetricDrillData(
                         title: "中国 PPI 同比通胀", subtitle: "工业生产者出厂价格同比（% · 72 个月）",
                         series: ec.ppiYoy, unit: "%", digits: 1, colorKey: "teal", isStep: false,
                         refLines: [ChartRefLine(value: 0.0, label: "0% 零线", color: theme.inkMuted)],
                         formula: "国家统计局月度 PPI 同比增速",
                         insight: "PPI 拐头向上通常领先周期股、铜油大宗商品及工业企业利润增速修复。",
                         linkedAssetId: "copper"
-                    ))
+                    ))))
                 } label: { StatTile(title: "中国 PPI 同比", value: Fmt.signed(ec.ppiYoy.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
 
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    drillTarget = .metric(MetricDrillData(
+                    router.presentSheet(.drillDown(.metric(MetricDrillData(
                         title: "中国 5 年期以上 LPR 报价", subtitle: "房贷与中长期企业贷款定价基准（% · 90 期）",
                         series: ec.lpr5y, unit: "%", digits: 2, colorKey: "purple", isStep: true, refLines: [],
                         formula: "全国银行间同业拆借中心每月 20 日公布 LPR",
                         insight: "5Y LPR 下调直接降低居民房贷与企业中长期融资成本，利好地产链、红利与权益估值。",
                         linkedAssetId: "bondCn10"
-                    ))
+                    ))))
                 } label: { StatTile(title: "1Y / 5Y LPR", value: "\(Fmt.num(ec.lpr1y.last?.value, digits: 2))/\(Fmt.num(ec.lpr5y.last?.value, digits: 2))", suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+                if let gdp = ec.gdpYoy, !gdp.isEmpty {
+                    Button {
+                        router.presentSheet(.drillDown(.metric(MetricDrillData(
+                            title: "中国 GDP 累计同比增速", subtitle: "国家统计局季度实际 GDP 同比（% · 48 季）",
+                            series: gdp, unit: "%", digits: 1, colorKey: "blue", isStep: false,
+                            refLines: [ChartRefLine(value: 5.0, label: "5.0% 目标锚", color: theme.accent)],
+                            formula: "国家统计局季度 GDP 同比",
+                            insight: "GDP 增速决定名义盈利中枢与财政货币政策逆周期发力节奏。",
+                            linkedAssetId: "hs300"
+                        ))))
+                    } label: { StatTile(title: "中国 GDP 同比", value: Fmt.num(gdp.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+                }
+
+                if let shib = ec.shiborOn, !shib.isEmpty {
+                    Button {
+                        router.presentSheet(.drillDown(.metric(MetricDrillData(
+                            title: "SHIBOR 隔夜拆借利率", subtitle: "中国银行间同业隔夜拆借利率（% · 200 日）",
+                            series: shib, unit: "%", digits: 3, colorKey: "purple", isStep: false,
+                            refLines: [ChartRefLine(value: 1.5, label: "1.5% 锚", color: theme.rawGreen)],
+                            formula: "全国银行间同业拆借中心 SHIBOR O/N",
+                            insight: "银行间即时资金成本，走低代表央行公开市场呵护充裕。",
+                            linkedAssetId: "bondCn10"
+                        ))))
+                    } label: { StatTile(title: "SHIBOR 隔夜", value: Fmt.num(shib.last?.value, digits: 3), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+                }
             }
 
             if ec.pmiMfg.count >= 4 {
@@ -334,8 +428,7 @@ struct MacroView: View {
                 HStack(spacing: 7) {
                     ForEach(us.tipsCurve) { node in
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            drillTarget = .tipsCurve(selectedTerm: node.term)
+                            router.presentSheet(.drillDown(.tipsCurve(selectedTerm: node.term)))
                         } label: {
                             VStack(spacing: 4) {
                                 Text(node.term).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
@@ -367,14 +460,13 @@ struct MacroView: View {
                 Text("美国联邦总国债规模").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                 Spacer()
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    drillTarget = .metric(MetricDrillData(
+                    router.presentSheet(.drillDown(.metric(MetricDrillData(
                         title: "美国联邦国债年化利息支出", subtitle: "高利率下财政付息压力演进（十亿美元/年）",
                         series: us.interest.series, unit: "B$", digits: 0, colorKey: "upRed", isStep: false, refLines: [],
                         formula: "FRED: A091RC1Q027SBEA 联邦利息支出年化值",
                         insight: "利息支出突破万亿美元大关会形成「财政主导」约束，倒逼长期实际利率上限与美元信用重估（利好黄金）。",
                         linkedAssetId: "gold"
-                    ))
+                    ))))
                 } label: {
                     HStack(spacing: 3) {
                         Text("年化利息 $\(Fmt.num(us.interest.series.last?.value, digits: 0))B")
@@ -406,8 +498,7 @@ struct MacroView: View {
             ForEach(fed.turns.reversed()) { turn in
                 let isCut = turn.change < 0
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    drillTarget = .fedTurn(turn: turn, allTurns: fed.turns)
+                    router.presentSheet(.drillDown(.fedTurn(turn: turn, allTurns: fed.turns)))
                 } label: {
                     HStack(alignment: .top, spacing: 12) {
                         Circle().fill(isCut ? theme.rawGreen : theme.rawRed).frame(width: 10, height: 10).padding(.top, 5)
@@ -427,70 +518,78 @@ struct MacroView: View {
         }
     }
 
-    // MARK: - 4. 量化投研工坊总控台（周期时钟 + 组合回测 + 定投 + 信号雷达 + 24章投研手册）
+    // MARK: - 4. 量化投研工坊总控台（14 大顶级金融工作台，全量 Router 路由直达）
 
     @ViewBuilder
     private func quantHubSection(_ q: QuantPack?) -> some View {
         if let rs = q?.regimeStats {
-            NavigationLink { MacroClockView() } label: {
+            Button { router.push(.macroClock(initialRegime: "")) } label: {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
                         Text("当前宏观象限：\(rs.currentRegime)").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.accent)
                         Spacer()
                         Label("看60日胜率表", systemImage: "chevron.right").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
                     }
-                    Text(rs.advice).font(.system(size: 13)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary)
+                    Text(rs.advice).font(.system(size: 13)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
                 }.radarCard(highlight: true)
             }.buttonStyle(ScalePressStyle())
         }
 
         VStack(spacing: 11) {
-            NavigationLink { StockScreenerView() } label: {
-                hubRow(icon: "line.3.horizontal.decrease.circle.fill", title: "全市场 5,500+ A股与 2,100 基金选股器", desc: "离线 SQLite 毫秒直查：7 大师价值/成长策略筛选，全量支持日 K 线与基本面解剖", color: theme.upRed)
+            Button { router.push(.newsWire(initialCat: "全部")) } label: {
+                hubRow(icon: "newspaper.fill", title: "7×24 全球实时财经电报流", desc: "宏观央行 / A股港股 / 美股 / 大宗外汇秒级电报，支持重磅筛选与一键直达 K 线", color: theme.rawRed)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { GlobalFlagshipsView() } label: {
-                hubRow(icon: "globe.asia.australia.fill", title: "全球 400+ 旗舰龙头 10–16 年 K 线库", desc: "A股160龙头 + 美股130巨头 + 港股50旗舰 + 60ETF + 18商品外汇离线百万根真K线", color: theme.blue)
+            Button { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) } label: {
+                hubRow(icon: "line.3.horizontal.decrease.circle.fill", title: "全市场 5,584 A股与 2,121 基金选股器", desc: "离线 SQLite + 实时盘口叠加：多维筛选抽屉 + 7 大师策略 + 真实日 K 线解剖", color: theme.upRed)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { StrategyBacktestView() } label: {
-                hubRow(icon: "waveform.path.ecg", title: "单标的量化交易策略回测工坊", desc: "双均线 / RSI均值回归 / MACD金叉 / 海龟20-10突破逐日撮合 + 逐笔历史交割单", color: theme.accent)
+            Button { router.push(.globalFlagships(initialMarket: "ALL")) } label: {
+                hubRow(icon: "globe.asia.australia.fill", title: "全球 426 旗舰龙头 10–16 年 K 线库", desc: "A股159 + 美股138 + 港股50 + 60ETF + 19商品外汇加密百万根离线真K线 + 实时尾根缝合", color: theme.blue)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { PortfolioLedgerView() } label: {
-                hubRow(icon: "briefcase.fill", title: "多币种实盘持仓与盈亏记账本", desc: "自由录入中美港 ETF 与个股持仓，按实时离岸汇率自动汇总总市值与盈亏分布", color: theme.rawGreen)
+            Button { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) } label: {
+                hubRow(icon: "waveform.path.ecg", title: "单标的量化交易策略回测工坊", desc: "双均线 / RSI均值回归 / MACD金叉 / 海龟20-10突破逐日撮合 + 逐笔交割单", color: theme.accent)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { WallStreetCalculatorsView() } label: {
+            Button { router.push(.portfolioLedger) } label: {
+                hubRow(icon: "briefcase.fill", title: "多币种实盘持仓与盈亏记账本", desc: "自由录入中美港 ETF 与个股持仓，按实时价格与离岸汇率自动汇总总市值与盈亏", color: theme.rawGreen)
+            }.buttonStyle(ScalePressStyle())
+
+            Button { router.push(.wallStreetCalculators(initialTab: 0)) } label: {
                 hubRow(icon: "function", title: "华尔街 6 合 1 机构金融计算器套件", desc: "DCF 现金流估值敏感性矩阵 · 期权 Black-Scholes 五大 Greeks · 凯利公式 · 债券久期 · FIRE", color: theme.purple)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { CrisisMuseumView() } label: {
-                hubRow(icon: "building.columns.fill", title: "全球 30 大历史金融危机博物馆 (1929–2026)", desc: "复盘大萧条、70s滞胀、08次贷、15股灾、20熔断、22加息与924反转的股债金汇规律", color: theme.rawRed)
+            Button { router.push(.crisisMuseum(initialRegion: "全部")) } label: {
+                hubRow(icon: "building.columns.fill", title: "全球 30 大历史金融危机博物馆 (1929–2026)", desc: "全屏 L3 复盘大萧条、70s滞胀、08次贷、15股灾、20熔断、22加息与924反转", color: theme.rawRed)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { MacroCalendarView() } label: {
+            Button { router.push(.macroCalendar(initialRegion: "全部")) } label: {
                 hubRow(icon: "calendar.day.timeline.left", title: "全球央行与宏观经济重大事件日历", desc: "28 项中美欧日核心宏观催化剂（FOMC/非农/CPI/LPR/PMI/BOJ）解读与资产直连", color: theme.teal)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { PortfolioLabView() } label: {
+            Button { router.push(.portfolioLab) } label: {
                 hubRow(icon: "chart.pie.fill", title: "华尔街组合回测与宏观压力测试", desc: "桥水全天候 / 60-40 / 杠铃策略真实历史净值、水下回撤与 5 大极端宏观冲击测试", color: theme.accent)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { SignalScannerView() } label: {
-                hubRow(icon: "dot.radiowaves.left.and.right", title: "全市场 39 资产量化信号扫描雷达", desc: "自动识别多头突破、MACD金叉、RSI超卖黄金坑，实时排序 20日动量与夏普比率", color: theme.orange)
+            Button { router.push(.signalScanner(initialTag: "全部")) } label: {
+                hubRow(icon: "dot.radiowaves.left.and.right", title: "全市场 39 资产量化信号扫描雷达", desc: "自动识别多头突破、MACD金叉、RSI超卖黄金坑，含多维筛选面板与夏普排序", color: theme.orange)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { DCASimulatorView() } label: {
+            Button { router.push(.dcaSimulator(initialCode: "SH000300")) } label: {
                 hubRow(icon: "calendar.badge.clock", title: "10 年指数估值智能定投模拟器", desc: "基于无未来函数历史 PE 分位，实测低估倍投 vs 普通等额定投的超额复利", color: theme.rawGreen)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { MacroClockView() } label: {
+            Button { router.push(.macroClock(initialRegime: "")) } label: {
                 hubRow(icon: "dial.high.fill", title: "GLI × CLI 流动性四象限周期时钟", desc: "2021–2026 真实历史同象限大类资产未来 60 日平均收益与胜率统计", color: theme.blue)
             }.buttonStyle(ScalePressStyle())
 
-            NavigationLink { PlaybookView() } label: {
-                hubRow(icon: "book.closed.fill", title: "机构宏观与量化投研百科书库（60 章）", desc: "覆盖流动性、股票估值DCF/PB-ROE、市场微观、债券久期、量化策略与行为金融全体系", color: theme.purple)
+            Button { router.push(.playbook(initialCat: "全部")) } label: {
+                hubRow(icon: "book.closed.fill", title: "机构宏观与量化投研百科书库（60 章）", desc: "全屏 L3 精读：覆盖流动性、股票DCF、微观结构、债券久期、量化策略与行为金融", color: theme.purple)
+            }.buttonStyle(ScalePressStyle())
+
+            Button { router.push(.dataHealthCenter) } label: {
+                hubRow(icon: "checkmark.shield.fill", title: "26 路实时数据鲜度与通道诊断中心", desc: "实时审计全站 15 大金融数据集更新日期、延迟毫秒数与一键全量强刷", color: theme.teal)
             }.buttonStyle(ScalePressStyle())
         }
     }
@@ -503,7 +602,7 @@ struct MacroView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                Text(desc).font(.system(size: 11.5)).lineSpacing(2.5).foregroundStyle(theme.inkMuted)
+                Text(desc).font(.system(size: 11.5)).lineSpacing(2.5).foregroundStyle(theme.inkMuted).multilineTextAlignment(.leading)
             }
             Spacer(minLength: 4)
             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkMuted)

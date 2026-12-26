@@ -1,65 +1,55 @@
 import SwiftUI
 
-/// Tab 2: 专属 v2-Institutional 流动性引擎（13 因子 GLI + 四维归因 / 8 因子 CLI + 四维归因 / 华尔街美元净流动性 / M1-M2 与 58 次 RRR）
+/// Tab 2: 专属 v2-Institutional 流动性引擎（13 因子 GLI / 8 因子 CLI / 美元净流动性 / M1-M2、58次RRR 与 SHIBOR 隔夜利率）
 struct LiquidityView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
-    @State private var segment: Int = 0 // 0=GLI全球, 1=CLI中国, 2=净流动性, 3=货币降准
-    @State private var drillTarget: DrillDownTarget? = nil
+    @State private var segment: Int = 0 // 0=GLI全球, 1=CLI中国, 2=净流动性, 3=货币/SHIBOR
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let d = store.data {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            FluidSegmentedBar(
-                                options: [(0, "GLI 全球"), (1, "CLI 中国"), (2, "美元净流动"), (3, "货币/降准")],
-                                selection: $segment
-                            )
+        Group {
+            if let d = store.data {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        FluidSegmentedBar(
+                            options: [(0, "GLI 全球"), (1, "CLI 中国"), (2, "美元净流动"), (3, "货币/SHIBOR")],
+                            selection: $segment
+                        )
 
-                            if segment == 0 {
-                                compositeIndexSection(pack: d.liquidityV2.gli, title: "GLI 全球流动性指数", subtitle: "13 因子四维正交模型 · 750日长周期分位 + 宏观结构锚点", color: theme.purple)
-                            } else if segment == 1 {
-                                compositeIndexSection(pack: d.liquidityV2.cli, title: "CLI 中国流动性指数", subtitle: "8 因子四维模型 · 货币活化 + 利率斜率 + 汇率 + 两融/ETF", color: theme.accent)
-                            } else if segment == 2 {
-                                netLiquiditySection(d.netLiquidity)
-                            } else {
-                                chinaMoneySection(d.cnMacro)
-                            }
+                        if segment == 0 {
+                            compositeIndexSection(pack: d.liquidityV2.gli, title: "GLI 全球流动性指数", subtitle: "13 因子四维正交模型 · 750日长周期分位 + 宏观结构锚点", color: theme.purple)
+                        } else if segment == 1 {
+                            compositeIndexSection(pack: d.liquidityV2.cli, title: "CLI 中国流动性指数", subtitle: "8 因子四维模型 · 货币活化 + 利率斜率 + 汇率 + 两融/ETF", color: theme.accent)
+                        } else if segment == 2 {
+                            netLiquiditySection(d.netLiquidity)
+                        } else {
+                            chinaMoneySection(d.cnMacro, ec: d.cnEconomy)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 98)
                     }
-                    .refreshable { await store.refreshAll(silent: false) }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 98)
                 }
+                .refreshable { await store.refreshAll(silent: false) }
+            } else {
+                RadarLoadingSkeletonView(rows: 5, message: "加载流动性四维模型…").padding(16)
             }
-            .background(AmbientCanvasBackground())
-            .navigationTitle("流动性引擎")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    RadarToolbarControls(activeSheet: $activeSheet)
-                }
-            }
-            .sheet(item: $drillTarget) { target in
-                DrillDownSheetView(target: target)
-                    .environmentObject(store)
-                    .environment(\.radarTheme, theme)
-                    .preferredColorScheme(theme.colorScheme)
-                    .presentationDragIndicator(.visible)
+        }
+        .background(AmbientCanvasBackground())
+        .navigationTitle("流动性引擎")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RadarToolbarControls(activeSheet: $activeSheet)
             }
         }
     }
 
     @ViewBuilder
     private func compositeIndexSection(pack: CompositeIndexPack, title: String, subtitle: String, color: Color) -> some View {
-        // 1. 走势主图 + 四维支柱归因卡
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -72,21 +62,23 @@ struct LiquidityView: View {
                 }
                 Spacer()
                 let rCol = pack.score >= 55 ? theme.rawGreen : (pack.score < 35 ? theme.rawRed : theme.accent)
-                Text(pack.regime)
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(rCol)
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(Capsule().fill(rCol.opacity(0.16)))
+                Button {
+                    router.push(.macroClock(initialRegime: ""))
+                } label: {
+                    Text(pack.regime)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(rCol)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Capsule().fill(rCol.opacity(0.16)))
+                }.buttonStyle(.plain)
             }
 
-            // 四维支柱归因网格（2×2 · 全部可点入拆解该支柱底层因子）
             if let pillars = pack.pillars, !pillars.isEmpty {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(pillars) { p in
                         let pCol = p.avgEase >= 55 ? theme.rawGreen : (p.avgEase <= 35 ? theme.rawRed : theme.accent)
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            drillTarget = .pillar(indexTitle: title, pillar: p, allFactors: pack.factors)
+                            router.presentSheet(.drillDown(.pillar(indexTitle: title, pillar: p, allFactors: pack.factors)))
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 4) {
@@ -129,23 +121,19 @@ struct LiquidityView: View {
         }
         .radarCard(highlight: true)
 
-        // 2. 透明因子权重拆解列表（100% 全部因子可点击查看细分数据）
         SectionHeaderRow(title: "透明因子权重拆解（\(pack.factorCount)/\(pack.totalFactors) · 覆盖 \(Fmt.num(pack.coverage, digits: 0))%）", trailing: "全因子可点入详情")
 
         VStack(spacing: 9) {
             ForEach(pack.factors) { f in
-                if let aid = assetIdForFactor(f.key), let dest = store.asset(for: aid) {
-                    NavigationLink { AssetDetailView(dest: dest) } label: {
-                        factorCardBody(f, linked: true)
-                    }.buttonStyle(ScalePressStyle())
-                } else {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        drillTarget = .factor(factor: f, indexName: title)
-                    } label: {
-                        factorCardBody(f, linked: true)
-                    }.buttonStyle(ScalePressStyle())
-                }
+                Button {
+                    if let aid = assetIdForFactor(f.key) {
+                        router.push(.assetDetail(id: aid))
+                    } else {
+                        router.presentSheet(.drillDown(.factor(factor: f, indexName: title)))
+                    }
+                } label: {
+                    factorCardBody(f, linked: true)
+                }.buttonStyle(ScalePressStyle())
             }
         }
     }
@@ -207,47 +195,43 @@ struct LiquidityView: View {
     private func netLiquiditySection(_ nl: NetLiquidityPack) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "华尔街美元净流动性", subtitle: "真正流入全球银行体系与风险资产的美元净储备（万亿美元）",
                     series: nl.net, unit: "T$", digits: 2, colorKey: "gold", isStep: false, refLines: [],
                     formula: "Net Liquidity = Fed SOMA 总资产 − 财政部 TGA − 隔夜逆回购 ON RRP",
                     insight: "美元净流动性扩张往往直接推升纳指、黄金与加密资产估值；TGA 抽水或 Fed 缩表则会收紧美元水龙头。",
                     linkedAssetId: "netLiq"
-                ))
+                ))))
             } label: { StatTile(title: "美元净流动性", value: "$\(Fmt.num(nl.latest, digits: 2))", suffix: "万亿", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "美联储 SOMA 资产表规模", subtitle: "美联储每周公布总资产余额 WALCL（万亿美元）",
                     series: nl.fed, unit: "T$", digits: 2, colorKey: "blue", isStep: false, refLines: [],
                     formula: "Fed Total Assets (FRED: WALCL)",
                     insight: "QE 扩表直接向金融体系注入基础美元储备；QT 缩表则持续回收存量流动性。",
                     linkedAssetId: "netLiq"
-                ))
+                ))))
             } label: { StatTile(title: "Fed SOMA 资产表", value: "$\(Fmt.num(nl.latestFed, digits: 2))", suffix: "万亿", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "美国财政部 TGA 一般账户", subtitle: "财政部在美联储的现金存款余额 WTREGEN（万亿美元）",
                     series: nl.tga, unit: "T$", digits: 2, colorKey: "upRed", isStep: false, refLines: [],
                     formula: "Treasury General Account (FRED: WTREGEN)",
                     insight: "TGA 余额上升（发债收税）等于从市场抽走美元流动性；财政部花钱释放 TGA 等于向市场注入活水。",
                     linkedAssetId: "netLiq"
-                ))
+                ))))
             } label: { StatTile(title: "财政部 TGA 账户", value: "$\(Fmt.num(nl.latestTga, digits: 2))", suffix: "万亿", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "美联储隔夜逆回购 ON RRP", subtitle: "货币市场基金停泊在美联储的冗余现金（万亿美元）",
                     series: nl.rrp, unit: "T$", digits: 3, colorKey: "teal", isStep: false, refLines: [],
                     formula: "Overnight Reverse Repo (FRED: RRPONTSYD)",
                     insight: "ON RRP 下降代表货币基金资金回流至国债与风险市场（隐性放水）；耗尽后财政发债将更直接冲击银行准备金。",
                     linkedAssetId: "netLiq"
-                ))
+                ))))
             } label: { StatTile(title: "隔夜逆回购 RRP", value: "$\(Fmt.num(nl.latestRrp, digits: 3))", suffix: "万亿", showChevron: true) }.buttonStyle(ScalePressStyle())
         }
 
@@ -278,56 +262,86 @@ struct LiquidityView: View {
     }
 
     @ViewBuilder
-    private func chinaMoneySection(_ cn: CNMacroPack) -> some View {
+    private func chinaMoneySection(_ cn: CNMacroPack, ec: CNEconomyPack?) -> some View {
         let m1 = cn.m1yoy.last?.value, m2 = cn.m2yoy.last?.value
         let scVal: Double? = (m1 != nil && m2 != nil) ? (m1! - m2!) : nil
         let scSeries = computeScissor(cn.m1yoy, cn.m2yoy)
+        let shibor = ec?.shiborOn ?? []
+        let loans = ec?.newLoans ?? []
 
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "中国狭义货币 M1 同比", subtitle: "流通中现金 + 活期存款同比增速（% · 月度）",
                     series: cn.m1yoy, unit: "%", digits: 1, colorKey: "upRed", isStep: false, refLines: [],
                     formula: "人民银行月度 M1 同比增速",
                     insight: "M1 反映企业活期经营与投资意愿，是 A 股盈利周期和顺周期资产最领先的货币活化指标。",
                     linkedAssetId: nil
-                ))
+                ))))
             } label: { StatTile(title: "中国 M1 同比", value: Fmt.num(m1, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
                     title: "中国广义货币 M2 同比", subtitle: "全社会货币供应总量同比增速（% · 月度）",
                     series: cn.m2yoy, unit: "%", digits: 1, colorKey: "blue", isStep: false, refLines: [],
                     formula: "人民银行月度 M2 同比增速",
                     insight: "M2 衡量宏观货币投放总闸门，稳健增长为股债资产提供基础信用底座。",
                     linkedAssetId: nil
-                ))
+                ))))
             } label: { StatTile(title: "中国 M2 同比", value: Fmt.num(m2, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
-                    title: "M1 − M2 货币剪刀差", subtitle: "资金活化度指标（百分点 · 越高代表资金脱虚向实越快）",
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
+                    title: "M1 − M2 货币剪刀差", subtitle: "资金活化度指标（百分点）",
                     series: scSeries, unit: "pct", digits: 1, colorKey: "gold", isStep: false,
                     refLines: [ChartRefLine(value: 0, label: "0 零轴", color: theme.inkMuted)],
                     formula: "剪刀差 = M1 同比(%) − M2 同比(%)",
                     insight: "剪刀差自底部回升往往领先 A 股核心蓝筹与大宗商品拐点 3–6 个月，是 CLI 模型核心权重因子。",
                     linkedAssetId: nil
-                ))
+                ))))
             } label: { StatTile(title: "M1 − M2 剪刀差", value: Fmt.signed(scVal, digits: 1), suffix: "pct", showChevron: true) }.buttonStyle(ScalePressStyle())
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .metric(MetricDrillData(
-                    title: "大型机构存款准备金率 RRR", subtitle: "人民银行历次降准/升准阶梯轨迹（% · 共 \(cn.rrr.count) 次调整）",
+                router.presentSheet(.drillDown(.metric(MetricDrillData(
+                    title: "大型机构存款准备金率 RRR", subtitle: "人民银行历次降准阶梯轨迹（% · 共 \(cn.rrr.count) 次调整）",
                     series: cn.rrr, unit: "%", digits: 2, colorKey: "teal", isStep: true, refLines: [],
                     formula: "中国人民银行大型存款类金融机构法定 RRR",
                     insight: "每次下调准备金率 25bp 约释放 5,000 亿元长期低成本银行资金，直接缓释流动性压力。",
                     linkedAssetId: nil
-                ))
+                ))))
             } label: { StatTile(title: "法定准备金率 RRR", value: Fmt.num(cn.rrr.last?.value, digits: 2), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+
+            if !shibor.isEmpty {
+                Button {
+                    router.presentSheet(.drillDown(.metric(MetricDrillData(
+                        title: "SHIBOR 隔夜拆借利率", subtitle: "中国银行间同业资金即时松紧温度计（% · 日频）",
+                        series: shibor, unit: "%", digits: 3, colorKey: "purple", isStep: false,
+                        refLines: [ChartRefLine(value: 1.5, label: "1.5% 宽松锚", color: theme.rawGreen)],
+                        formula: "全国银行间同业拆借中心 SHIBOR O/N",
+                        insight: "隔夜利率长期运行在 1.3%-1.6% 代表银行间流动性充裕，跨季飙升则提示短端资金收敛。",
+                        linkedAssetId: "bondCn10"
+                    ))))
+                } label: { StatTile(title: "SHIBOR 隔夜利率", value: Fmt.num(shibor.last?.value, digits: 3), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+            }
+
+            if !loans.isEmpty {
+                Button {
+                    router.presentSheet(.drillDown(.metric(MetricDrillData(
+                        title: "中国月度新增人民币贷款", subtitle: "实体经济信用扩张与信贷脉冲（亿元 · 72 个月）",
+                        series: loans, unit: "亿", digits: 0, colorKey: "orange", isStep: false, refLines: [],
+                        formula: "中国人民银行月度金融统计数据",
+                        insight: "信贷脉冲与社融总量决定宽货币向宽信用传导的实际成效。",
+                        linkedAssetId: "hs300"
+                    ))))
+                } label: { StatTile(title: "月度新增贷款", value: Fmt.num(loans.last?.value, digits: 0), suffix: "亿", showChevron: true) }.buttonStyle(ScalePressStyle())
+            }
+        }
+
+        if !shibor.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("中国银行间 SHIBOR 隔夜利率走势 (日频)").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                InteractiveSeriesChart(points: shibor, accentColor: theme.purple, unit: "%", digits: 3, defaultRange: .y1, referenceLines: [ChartRefLine(value: 1.5, label: "1.5%", color: theme.rawGreen)], height: 185, chartTitle: "SHIBOR O/N")
+            }.radarCard()
         }
 
         VStack(alignment: .leading, spacing: 10) {

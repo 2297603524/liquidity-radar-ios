@@ -486,6 +486,25 @@ struct CNEconomyPack: Codable {
     var pmiNonMfg: [TimePoint]
     var lpr1y: [TimePoint]
     var lpr5y: [TimePoint]
+    var shiborOn: [TimePoint]?
+    var gdpYoy: [TimePoint]?
+    var newLoans: [TimePoint]?
+}
+
+struct NewsWireItem: Identifiable, Hashable, Codable {
+    let id: String
+    let time: String
+    let title: String
+    let body: String
+    let category: String
+    let important: Bool
+    let linkedAsset: String
+}
+
+struct LiveQuotePatch: Hashable {
+    let price: Double
+    let pct: Double
+    let updatedAt: Date
 }
 
 struct TitanFlowPack: Codable {
@@ -732,6 +751,8 @@ struct BreadthPack: Codable {
     var up: Int
     var down: Int
     var flat: Int
+    var limitUp: Int?
+    var limitDown: Int?
     var upRatio: Double
     var indices: [BreadthIndexRow]
     var updated: String

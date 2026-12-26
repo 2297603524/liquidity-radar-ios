@@ -3,6 +3,7 @@ import UIKit
 
 struct AssetDetailView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
 
     let dest: AssetDestination
@@ -10,8 +11,6 @@ struct AssetDetailView: View {
     var isStep: Bool = false
     var hidesDock: Bool = true
 
-    @State private var showCreateAlert: Bool = false
-    @State private var showCompare: Bool = false
     @State private var chartStyle: Int = 0 // 0=蜡烛K线(若支持), 1=专业折线
 
     private var series: [TimePoint] { store.series(for: dest.id) }
@@ -45,7 +44,7 @@ struct AssetDetailView: View {
     }
 
     private var shareSummary: String {
-        "【流动性雷达 v6.1 TITAN】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
+        "【流动性雷达 v8.0 APEX】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
     }
 
     var body: some View {
@@ -78,15 +77,18 @@ struct AssetDetailView: View {
                 }
                 .radarCard()
 
-                HStack(spacing: 10) {
-                    quickBtn(icon: isWatched ? "star.fill" : "star", title: isWatched ? "已在自选" : "加自选", tint: isWatched ? theme.accent : theme.inkSecondary) {
+                HStack(spacing: 8) {
+                    quickBtn(icon: isWatched ? "star.fill" : "star", title: isWatched ? "已自选" : "加自选", tint: isWatched ? theme.accent : theme.inkSecondary) {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred(); store.toggleWatchlist(dest.id)
                     }
                     quickBtn(icon: "bell.badge.plus", title: "设预警", tint: theme.rawRed) {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred(); showCreateAlert = true
+                        router.presentSheet(.createAlert(assetId: dest.id))
                     }
-                    quickBtn(icon: "arrow.left.arrow.right", title: "叠加对比", tint: theme.blue) {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred(); showCompare = true
+                    quickBtn(icon: "arrow.left.arrow.right", title: "对比", tint: theme.blue) {
+                        router.presentModal(.compareLab(lhs: dest.id, rhs: defaultComparePeer))
+                    }
+                    quickBtn(icon: "arrow.up.left.and.arrow.down.right", title: "全屏", tint: theme.purple) {
+                        router.presentModal(.fullscreenChart(assetId: dest.id))
                     }
                 }
 
@@ -144,12 +146,6 @@ struct AssetDetailView: View {
                     ShareLink(item: shareSummary) { Image(systemName: "square.and.arrow.up").foregroundStyle(theme.inkSecondary) }
                 }
             }
-        }
-        .sheet(isPresented: $showCreateAlert) {
-            CreateAlertSheet(initialAssetId: dest.id).environmentObject(store).environment(\.radarTheme, theme).preferredColorScheme(theme.colorScheme)
-        }
-        .sheet(isPresented: $showCompare) {
-            CompareLabSheet(initialLhs: dest.id, initialRhs: defaultComparePeer).environmentObject(store).environment(\.radarTheme, theme).preferredColorScheme(theme.colorScheme)
         }
     }
 

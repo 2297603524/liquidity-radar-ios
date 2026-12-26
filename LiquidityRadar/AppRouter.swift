@@ -1,0 +1,323 @@
+import SwiftUI
+import UIKit
+
+// MARK: - 流动性雷达 v8.0 APEX 全局多级信息架构与强类型路由系统
+// 页面容器形态严格分层：
+//   1. Push 全屏右滑入栈 (NavigationStack + AppRoute)：L2 列表/工作台 → L3 个股/危机/板块/章节深度页 → L4 策略回测/对比
+//   2. Bottom Sheet 底部抽屉 (.sheet + presentationDetents)：筛选面板、单因子/指标剖析、快速记账、自选管理、快讯速览
+//   3. Full-Screen Modal 全屏模态 (.fullScreenCover)：全库 Omni-Search、彭博叠加实验室、机构晨报、预警中心、终端设置、全屏K线
+
+enum RootTab: Int, CaseIterable, Identifiable {
+    case overview = 0
+    case liquidity = 1
+    case capital = 2
+    case markets = 3
+    case macro = 4
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview:  return "总览"
+        case .liquidity: return "流动性"
+        case .capital:   return "资金面"
+        case .markets:   return "跨资产"
+        case .macro:     return "宏观投研"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .overview:  return "waveform.path.ecg"
+        case .liquidity: return "drop.fill"
+        case .capital:   return "chart.bar.xaxis"
+        case .markets:   return "chart.xyaxis.line"
+        case .macro:     return "square.grid.2x2.fill"
+        }
+    }
+}
+
+/// 全部 24 条 L2 / L3 / L4 全屏 Push 强类型路由（0 死链 · 0 TODO · 全链路互跳）
+enum AppRoute: Hashable {
+    case assetDetail(id: String, defaultRangeRaw: String = "1Y", isStep: Bool = false)
+    case universeStockDetail(symbol: String, title: String, subtitle: String, market: String, currency: String, price: Double, pct: Double)
+    case etfDetail(code: String)
+    case valuationDetail(code: String)
+    case stockScreener(initialMode: Int = 0, initialPreset: String = "成交活跃")
+    case globalFlagships(initialMarket: String = "ALL")
+    case strategyBacktest(symbol: String, name: String)
+    case portfolioLedger
+    case portfolioLab
+    case wallStreetCalculators(initialTab: Int = 0)
+    case signalScanner(initialTag: String = "全部")
+    case dcaSimulator(initialCode: String = "SH000300")
+    case macroClock(initialRegime: String = "")
+    case crisisMuseum(initialRegion: String = "全部")
+    case crisisDetail(id: String)
+    case macroCalendar(initialRegion: String = "全部")
+    case playbook(initialCat: String = "全部")
+    case playbookDetail(id: String)
+    case newsWire(initialCat: String = "全部")
+    case sectorList(isConcept: Bool = false)
+    case sectorDetail(code: String, name: String, isConcept: Bool)
+    case fundIndustryList
+    case globalQuotesBoard(initialRegion: String = "全部")
+    case dataHealthCenter
+}
+
+/// 底部抽屉容器（Bottom Sheet · .sheet + .presentationDetents([.medium, .large])）
+enum AppBottomSheet: Identifiable {
+    case drillDown(DrillDownTarget)
+    case watchlistManager
+    case createAlert(assetId: String)
+    case addPosition(symbol: String?)
+    case newsDetail(NewsWireItem)
+
+    var id: String {
+        switch self {
+        case .drillDown(let t): return "dd_\(t.id)"
+        case .watchlistManager: return "watchlist_mgr"
+        case .createAlert(let aid): return "create_alert_\(aid)"
+        case .addPosition(let s): return "add_pos_\(s ?? "any")"
+        case .newsDetail(let n): return "news_\(n.id)"
+        }
+    }
+}
+
+/// 全屏模态弹窗容器（Full-Screen Modal · .fullScreenCover）
+enum AppFullModal: Identifiable {
+    case globalSearch
+    case compareLab(lhs: String, rhs: String)
+    case dailyBrief
+    case alertCenter
+    case proSettings
+    case fullscreenChart(assetId: String)
+
+    var id: String {
+        switch self {
+        case .globalSearch: return "modal_search"
+        case .compareLab(let a, let b): return "modal_cmp_\(a)_\(b)"
+        case .dailyBrief: return "modal_brief"
+        case .alertCenter: return "modal_alerts"
+        case .proSettings: return "modal_settings"
+        case .fullscreenChart(let a): return "modal_fschart_\(a)"
+        }
+    }
+}
+
+@MainActor
+final class AppRouter: ObservableObject {
+    @Published var selectedTab: RootTab = .overview
+
+    // 5 个主 Tab 各自维护独立 NavigationPath，切 Tab 永不丢失多级下钻栈
+    @Published var pathOverview = NavigationPath()
+    @Published var pathLiquidity = NavigationPath()
+    @Published var pathCapital = NavigationPath()
+    @Published var pathMarkets = NavigationPath()
+    @Published var pathMacro = NavigationPath()
+
+    // 统一容器调度：Bottom Sheet vs Full-Screen Modal
+    @Published var activeSheet: AppBottomSheet? = nil
+    @Published var activeModal: AppFullModal? = nil
+
+    var currentDepth: Int {
+        switch selectedTab {
+        case .overview:  return pathOverview.count
+        case .liquidity: return pathLiquidity.count
+        case .capital:   return pathCapital.count
+        case .markets:   return pathMarkets.count
+        case .macro:     return pathMacro.count
+        }
+    }
+
+    var shouldHideDock: Bool { currentDepth > 0 }
+
+    func bindingForTab(_ tab: RootTab) -> Binding<NavigationPath> {
+        switch tab {
+        case .overview:  return Binding(get: { self.pathOverview }, set: { self.pathOverview = $0 })
+        case .liquidity: return Binding(get: { self.pathLiquidity }, set: { self.pathLiquidity = $0 })
+        case .capital:   return Binding(get: { self.pathCapital }, set: { self.pathCapital = $0 })
+        case .markets:   return Binding(get: { self.pathMarkets }, set: { self.pathMarkets = $0 })
+        case .macro:     return Binding(get: { self.pathMacro }, set: { self.pathMacro = $0 })
+        }
+    }
+
+    func push(_ route: AppRoute) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        switch selectedTab {
+        case .overview:  pathOverview.append(route)
+        case .liquidity: pathLiquidity.append(route)
+        case .capital:   pathCapital.append(route)
+        case .markets:   pathMarkets.append(route)
+        case .macro:     pathMacro.append(route)
+        }
+    }
+
+    /// 跨 Tab 直达多级页面（自动关闭当前弹窗/抽屉，切 Tab 后流畅推入目标页）
+    func switchTabAndPush(_ tab: RootTab, _ route: AppRoute? = nil) {
+        activeSheet = nil
+        activeModal = nil
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+            selectedTab = tab
+        }
+        if let route = route {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                self.push(route)
+            }
+        }
+    }
+
+    /// 关闭全屏弹窗或底部抽屉，并在当前 Tab 栈顶推入目标页面
+    func dismissOverlaysAndPush(_ route: AppRoute) {
+        activeSheet = nil
+        activeModal = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            self.push(route)
+        }
+    }
+
+    func popToRoot(tab: RootTab? = nil) {
+        let target = tab ?? selectedTab
+        switch target {
+        case .overview:  pathOverview = NavigationPath()
+        case .liquidity: pathLiquidity = NavigationPath()
+        case .capital:   pathCapital = NavigationPath()
+        case .markets:   pathMarkets = NavigationPath()
+        case .macro:     pathMacro = NavigationPath()
+        }
+    }
+
+    func presentSheet(_ sheet: AppBottomSheet) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        activeSheet = sheet
+    }
+
+    func presentModal(_ modal: AppFullModal) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        activeModal = modal
+    }
+
+    /// 根据资产 ID 智能路由（优先匹配 45 宏观/宽基，其次匹配 SQLite 全球旗舰/A股/ETF）
+    func openSmartAsset(id: String) {
+        if MarketStore.catalog.contains(where: { $0.id == id }) {
+            push(.assetDetail(id: id))
+            return
+        }
+        if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: id).first(where: { $0.symbol.caseInsensitiveCompare(id) == .orderedSame }) {
+            let cur = u.market == "US" ? "$" : (u.market == "HK" ? "HK$" : (u.market == "FUT" ? "" : "¥"))
+            push(.universeStockDetail(symbol: u.symbol, title: u.name, subtitle: "\(u.market) · \(u.sector) · \(u.barsCount)日K", market: u.market, currency: cur, price: u.price, pct: u.pct1d))
+            return
+        }
+        if let st = UniverseDB.shared.queryCNStocks(query: id, preset: .hotAmount, sort: .amountDesc, limit: 3).first {
+            push(.universeStockDetail(symbol: st.symbol, title: st.name, subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿", market: "CN", currency: "¥", price: st.price, pct: st.pct))
+            return
+        }
+        push(.stockScreener(initialMode: 0, initialPreset: "成交活跃"))
+    }
+}
+
+// MARK: - 全局 Push 路由目标解析器（100% 实页渲染，0 死链、0 TODO 占位）
+
+struct AppRouteDestinationView: View {
+    @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
+    let route: AppRoute
+
+    var body: some View {
+        switch route {
+        case .assetDetail(let id, let rngRaw, let isStep):
+            if let dest = store.asset(for: id) {
+                AssetDetailView(dest: dest, defaultRange: TimeRange(rawValue: rngRaw) ?? .y1, isStep: isStep, hidesDock: false)
+            } else {
+                RadarEmptyStateView(icon: "exclamationmark.triangle", title: "未找到该资产", message: "标的 ID (\(id)) 不在当前目录中，请返回或使用全库秒搜。", primaryTitle: "打开全库秒搜") {
+                    router.presentModal(.globalSearch)
+                }
+            }
+
+        case .universeStockDetail(let sym, let title, let sub, let market, let cur, let px, let pct):
+            UniverseStockDetailView(
+                symbol: sym, title: title, subtitle: sub, market: market, currency: cur,
+                price: px, pct: pct, extraMeta: UniverseDB.shared.buildMetaForSymbol(sym, market: market, fallbackPrice: px)
+            )
+
+        case .etfDetail(let code):
+            if let fund = store.data?.capital.etf.funds.first(where: { $0.code == code }) {
+                EtfDetailView(fund: fund, hidesDock: false)
+            } else {
+                RadarEmptyStateView(icon: "chart.bar.doc.horizontal", title: "未找到该 ETF", message: "代码 \(code) 暂未同步，可下拉刷新或前往 2,100+ 场内基金库查询。", primaryTitle: "前往场内基金库") {
+                    router.push(.stockScreener(initialMode: 1, initialPreset: "成交活跃"))
+                }
+            }
+
+        case .valuationDetail(let code):
+            if let item = store.data?.eva.items.first(where: { $0.code == code }) {
+                ValuationDetailView(item: item, hidesDock: false)
+            } else {
+                RadarEmptyStateView(icon: "gauge.medium", title: "未找到该估值指数", message: "指数代码 \(code) 不存在，请从 63 只估值矩阵中选择。", primaryTitle: "返回估值矩阵") {
+                    router.popToRoot()
+                }
+            }
+
+        case .stockScreener(let mode, let presetName):
+            StockScreenerView(initialMode: mode, initialPresetRaw: presetName, hidesDock: false)
+
+        case .globalFlagships(let market):
+            GlobalFlagshipsView(initialMarket: market, hidesDock: false)
+
+        case .strategyBacktest(let sym, let name):
+            StrategyBacktestView(initialSymbol: sym, initialName: name, hidesDock: false)
+
+        case .portfolioLedger:
+            PortfolioLedgerView(hidesDock: false)
+
+        case .portfolioLab:
+            PortfolioLabView(hidesDock: false)
+
+        case .wallStreetCalculators(let tab):
+            WallStreetCalculatorsView(initialTab: tab, hidesDock: false)
+
+        case .signalScanner(let tag):
+            SignalScannerView(initialTag: tag, hidesDock: false)
+
+        case .dcaSimulator(let code):
+            DCASimulatorView(initialCode: code, hidesDock: false)
+
+        case .macroClock(let reg):
+            MacroClockView(initialRegime: reg, hidesDock: false)
+
+        case .crisisMuseum(let reg):
+            CrisisMuseumView(initialRegion: reg, hidesDock: false)
+
+        case .crisisDetail(let id):
+            CrisisDetailView(crisisId: id)
+
+        case .macroCalendar(let reg):
+            MacroCalendarView(initialRegion: reg, hidesDock: false)
+
+        case .playbook(let cat):
+            PlaybookView(initialCat: cat, hidesDock: false)
+
+        case .playbookDetail(let id):
+            PlaybookDetailView(chapterId: id)
+
+        case .newsWire(let cat):
+            NewsWireView(initialCat: cat)
+
+        case .sectorList(let isConcept):
+            SectorBoardView(initialIsConcept: isConcept)
+
+        case .sectorDetail(let code, let name, let isConcept):
+            SectorDetailView(sectorCode: code, sectorName: name, isConcept: isConcept)
+
+        case .fundIndustryList:
+            FundIndustryBoardView()
+
+        case .globalQuotesBoard(let reg):
+            GlobalQuotesBoardView(initialRegion: reg)
+
+        case .dataHealthCenter:
+            DataHealthCenterView()
+        }
+    }
+}

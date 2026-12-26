@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 1. 悬浮毛玻璃 5-Tab 底部导航 Dock + 自动隐藏 + 顶部同步提示 + 全局弹窗协调器
+// MARK: - 1. 悬浮毛玻璃 5-Tab 底部导航 + 独立多级路由栈 + 严格区分 Bottom Sheet / Full-Screen Modal 容器
 
 enum ActiveProSheet: String, Identifiable {
     case search, alerts, brief, compare, settings
@@ -10,57 +10,77 @@ enum ActiveProSheet: String, Identifiable {
 
 struct RootTabView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Binding var themeRaw: String
     @Binding var intlColors: Bool
 
     @StateObject private var dockState = DockVisibilityState()
-    @State private var selectedTab: Int = 0
-    @State private var activeSheet: ActiveProSheet? = nil
     @Namespace private var dockNS
 
-    private let tabs: [(idx: Int, title: String, icon: String)] = [
-        (0, "总览", "waveform.path.ecg"),
-        (1, "流动性", "drop.fill"),
-        (2, "资金面", "chart.bar.xaxis"),
-        (3, "跨资产", "chart.xyaxis.line"),
-        (4, "宏观估值", "square.grid.2x2.fill")
-    ]
+    /// 兼容旧子视图传递的 Binding，统一转发至 AppRouter 的 Full-Screen Modal 容器
+    private var legacySheetBinding: Binding<ActiveProSheet?> {
+        Binding(
+            get: { nil },
+            set: { val in
+                guard let val = val else { return }
+                switch val {
+                case .search:   router.presentModal(.globalSearch)
+                case .alerts:   router.presentModal(.alertCenter)
+                case .brief:    router.presentModal(.dailyBrief)
+                case .compare:  router.presentModal(.compareLab(lhs: "gold", rhs: "realYield"))
+                case .settings: router.presentModal(.proSettings)
+                }
+            }
+        )
+    }
+
+    private var legacyTabBinding: Binding<Int> {
+        Binding(
+            get: { router.selectedTab.rawValue },
+            set: { idx in
+                if let tab = RootTab(rawValue: idx) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                        router.selectedTab = tab
+                    }
+                }
+            }
+        )
+    }
+
+    private var dockHidden: Bool { router.shouldHideDock || dockState.isHidden }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 保留每个 Tab 独立的 NavigationStack 状态与滚动位置
+            // 5 个主 Tab 各自保有独立 NavigationStack(path:) 多级下钻栈与滚动位置
             ZStack {
-                OverviewView(activeSheet: $activeSheet, selectedTab: $selectedTab)
-                    .opacity(selectedTab == 0 ? 1 : 0)
-                    .allowsHitTesting(selectedTab == 0)
-
-                LiquidityView(activeSheet: $activeSheet)
-                    .opacity(selectedTab == 1 ? 1 : 0)
-                    .allowsHitTesting(selectedTab == 1)
-
-                CapitalView(activeSheet: $activeSheet)
-                    .opacity(selectedTab == 2 ? 1 : 0)
-                    .allowsHitTesting(selectedTab == 2)
-
-                MarketsView(activeSheet: $activeSheet)
-                    .opacity(selectedTab == 3 ? 1 : 0)
-                    .allowsHitTesting(selectedTab == 3)
-
-                MacroView(activeSheet: $activeSheet)
-                    .opacity(selectedTab == 4 ? 1 : 0)
-                    .allowsHitTesting(selectedTab == 4)
+                tabShell(.overview) {
+                    OverviewView(activeSheet: legacySheetBinding, selectedTab: legacyTabBinding)
+                }
+                tabShell(.liquidity) {
+                    LiquidityView(activeSheet: legacySheetBinding)
+                }
+                tabShell(.capital) {
+                    CapitalView(activeSheet: legacySheetBinding)
+                }
+                tabShell(.markets) {
+                    MarketsView(activeSheet: legacySheetBinding)
+                }
+                tabShell(.macro) {
+                    MacroView(activeSheet: legacySheetBinding)
+                }
             }
             .environmentObject(dockState)
-            .animation(.easeOut(duration: 0.18), value: selectedTab)
+            .animation(.easeOut(duration: 0.16), value: router.selectedTab)
 
-            // 奢华悬浮毛玻璃底部 Dock（进入详情页自动流畅滑出，返回平滑回归）
+            // 奢华悬浮毛玻璃底部 Dock（Push 二级/三级页时自动丝滑退场，返回 L1 顺滑回归）
             floatingGlassDock
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
-                .offset(y: dockState.isHidden ? 130 : 0)
-                .opacity(dockState.isHidden ? 0 : 1)
-                .allowsHitTesting(!dockState.isHidden)
+                .offset(y: dockHidden ? 130 : 0)
+                .opacity(dockHidden ? 0 : 1)
+                .allowsHitTesting(!dockHidden)
+                .animation(.spring(response: 0.32, dampingFraction: 0.84), value: dockHidden)
         }
         .overlay(alignment: .top) {
             if let msg = store.toastMessage {
@@ -78,7 +98,7 @@ struct RootTabView: View {
                 .background(
                     Capsule()
                         .fill(.ultraThinMaterial)
-                        .overlay(Capsule().fill(theme.card.opacity(0.82)))
+                        .overlay(Capsule().fill(theme.card.opacity(0.84)))
                         .overlay(Capsule().strokeBorder(theme.accent.opacity(0.55), lineWidth: 1))
                         .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
                 )
@@ -86,42 +106,90 @@ struct RootTabView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .sheet(item: $activeSheet, onDismiss: { dockState.reset() }) { sheet in
+        // 容器形态 2：Bottom Sheet 底部抽屉（半屏/全屏两段拖拽，用于剖析/速览/筛选/快捷表单）
+        .sheet(item: $router.activeSheet) { sheet in
             Group {
                 switch sheet {
-                case .search:   GlobalSearchSheet()
-                case .alerts:   AlertCenterSheet()
-                case .brief:    DailyBriefSheet()
-                case .compare:  CompareLabSheet()
-                case .settings: ProSettingsSheet(themeRaw: $themeRaw, intlColors: $intlColors)
+                case .drillDown(let target):
+                    DrillDownSheetView(target: target)
+                case .watchlistManager:
+                    WatchlistManagerSheet()
+                case .createAlert(let aid):
+                    CreateAlertSheet(initialAssetId: aid)
+                case .addPosition(let sym):
+                    AddPositionSheet(initialSymbol: sym)
+                case .newsDetail(let item):
+                    NewsDetailBottomSheet(item: item)
                 }
             }
             .environmentObject(store)
+            .environmentObject(router)
             .environmentObject(dockState)
             .environment(\.radarTheme, theme)
             .preferredColorScheme(theme.colorScheme)
+            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        // 容器形态 3：Full-Screen Modal 全屏模态弹窗（沉浸式全库搜索 / 对比实验室 / 机构晨报 / 预警中心 / 终端设置 / 全屏K线）
+        .fullScreenCover(item: $router.activeModal) { modal in
+            Group {
+                switch modal {
+                case .globalSearch:
+                    GlobalSearchSheet()
+                case .compareLab(let lhs, let rhs):
+                    CompareLabSheet(initialLhs: lhs, initialRhs: rhs)
+                case .dailyBrief:
+                    DailyBriefSheet()
+                case .alertCenter:
+                    AlertCenterSheet()
+                case .proSettings:
+                    ProSettingsSheet(themeRaw: $themeRaw, intlColors: $intlColors)
+                case .fullscreenChart(let aid):
+                    FullscreenChartModal(assetId: aid)
+                }
+            }
+            .environmentObject(store)
+            .environmentObject(router)
+            .environmentObject(dockState)
+            .environment(\.radarTheme, theme)
+            .preferredColorScheme(theme.colorScheme)
+        }
+    }
+
+    @ViewBuilder
+    private func tabShell<Content: View>(_ tab: RootTab, @ViewBuilder content: () -> Content) -> some View {
+        NavigationStack(path: router.bindingForTab(tab)) {
+            content()
+                .navigationDestination(for: AppRoute.self) { route in
+                    AppRouteDestinationView(route: route)
+                }
+        }
+        .opacity(router.selectedTab == tab ? 1 : 0)
+        .allowsHitTesting(router.selectedTab == tab)
     }
 
     private var floatingGlassDock: some View {
         HStack(spacing: 4) {
-            ForEach(tabs, id: \.idx) { t in
-                let active = selectedTab == t.idx
+            ForEach(RootTab.allCases) { tab in
+                let active = router.selectedTab == tab
                 Button {
-                    if selectedTab != t.idx {
+                    if router.selectedTab != tab {
                         UISelectionFeedbackGenerator().selectionChanged()
                         dockState.reset()
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
-                            selectedTab = t.idx
+                            router.selectedTab = tab
                         }
+                    } else {
+                        // 再次点击当前 Tab：一键返回该 Tab 根目录（顶级金融 App 标准交互）
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        router.popToRoot(tab: tab)
                     }
                 } label: {
                     VStack(spacing: 3.5) {
-                        Image(systemName: t.icon)
+                        Image(systemName: tab.icon)
                             .font(.system(size: 16.5, weight: active ? .bold : .medium))
                             .scaleEffect(active ? 1.08 : 1.0)
-                        Text(t.title)
+                        Text(tab.title)
                             .font(.system(size: 10, weight: active ? .bold : .medium))
                             .lineLimit(1)
                     }
@@ -160,10 +228,11 @@ struct RootTabView: View {
     }
 }
 
-// MARK: - 通用右上角工具栏（全库秒搜 + 预警红点 + 设置中心）
+// MARK: - 通用右上角工具栏（全库秒搜 Modal + 预警红点 Modal + 设置/数据健康 Modal）
 
 struct RadarToolbarControls: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
@@ -173,8 +242,7 @@ struct RadarToolbarControls: View {
     var body: some View {
         HStack(spacing: 8) {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                activeSheet = .search
+                router.presentModal(.globalSearch)
             } label: {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 13.5, weight: .semibold))
@@ -184,8 +252,7 @@ struct RadarToolbarControls: View {
             }
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                activeSheet = .alerts
+                router.presentModal(.alertCenter)
             } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: alertHits > 0 ? "bell.badge.fill" : "bell")
@@ -206,8 +273,7 @@ struct RadarToolbarControls: View {
             }
 
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                activeSheet = .settings
+                router.presentModal(.proSettings)
             } label: {
                 ZStack(alignment: .bottomTrailing) {
                     if store.isSyncing {

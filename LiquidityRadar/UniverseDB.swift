@@ -405,7 +405,105 @@ final class UniverseDB {
         return out
     }
 
-    /// 对未预装离线长历史 K 线的 5,400+ 只 A 股/ETF，实时按需直连拉取最近 360 日真实 OHLCV 日K线
+    /// 按代码自动拼装完整基本面/量化指标元信息（供全局 Router 跳转 UniverseStockDetailView 使用）
+    func buildMetaForSymbol(_ symbol: String, market: String, fallbackPrice: Double) -> [(String, String)] {
+        let u = queryUniverseAssets(market: "ALL", query: symbol)
+        if let hit = u.first(where: { $0.symbol.caseInsensitiveCompare(symbol) == .orderedSame }) {
+            return [
+                ("趋势评分", "\(hit.trendScore)分 (\(hit.signalTag))"),
+                ("RSI(14)", Fmt.num(hit.rsi14, digits: 1)),
+                ("近1年回报", Fmt.signed(hit.ret1y, digits: 1, suffix: "%")),
+                ("近3年回报", Fmt.signed(hit.ret3y, digits: 1, suffix: "%")),
+                ("距52W高回撤", "\(Fmt.num(hit.dd52w, digits: 1))%"),
+                ("年化夏普", Fmt.num(hit.sharpe, digits: 2))
+            ]
+        }
+        let st = queryCNStocks(query: symbol, preset: .hotAmount, sort: .amountDesc, limit: 3)
+        if let s = st.first(where: { $0.symbol == symbol || $0.code == symbol }) {
+            return [
+                ("市盈率 PE", s.pe > 0 ? Fmt.num(s.pe, digits: 1) : "亏损"),
+                ("市净率 PB", Fmt.num(s.pb, digits: 2)),
+                ("总市值", "\(Fmt.num(s.mktcapYi, digits: 1))亿"),
+                ("流通市值", "\(Fmt.num(s.nmcYi, digits: 1))亿"),
+                ("成交额", "\(Fmt.num(s.amountYi, digits: 2))亿"),
+                ("换手率", "\(Fmt.num(s.turnover, digits: 2))%")
+            ]
+        }
+        let f = queryCNFunds(query: symbol, limit: 3)
+        if let fn = f.first(where: { $0.symbol == symbol || $0.code == symbol }) {
+            return [
+                ("基金类型", fn.fundType),
+                ("最新价", "¥\(Fmt.num(fn.price, digits: 4))"),
+                ("成交额", "\(Fmt.num(fn.amountYi, digits: 2))亿"),
+                ("换手率", "\(Fmt.num(fn.turnover, digits: 2))%")
+            ]
+        }
+        return [("代码", symbol), ("市场", market), ("参考价", Fmt.num(fallbackPrice, digits: 2))]
+    }
+
+    /// 永不停更实时日 K 线尾根缝合器：支持 A股/ETF（新浪）、港股/美股（腾讯）、主流加密（Bitstamp）
+    static func fetchLiveKlineTail(symbol: String, market: String) async -> [OHLCVBar] {
+        if symbol.hasPrefix("sh") || symbol.hasPrefix("sz") || symbol.hasPrefix("bj") {
+            return await fetchLiveCNKline(symbol: symbol)
+        }
+        if symbol.hasPrefix("hk") {
+            guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(symbol),day,,,20,qfq") else { return [] }
+            var req = URLRequest(url: url); req.timeoutInterval = 6
+            req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
+            if let (data, _) = try? await URLSession.shared.data(for: req),
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let node = (root["data"] as? [String: Any])?[symbol] as? [String: Any],
+               let rows = (node["qfqday"] as? [[Any]]) ?? (node["day"] as? [[Any]]) {
+                return rows.compactMap { r in
+                    guard r.count >= 5, let dt = r[0] as? String,
+                          let o = Double("\(r[1])"), let c = Double("\(r[2])"),
+                          let h = Double("\(r[3])"), let l = Double("\(r[4])"), c > 0 else { return nil }
+                    let v = r.count > 5 ? (Double("\(r[5])") ?? 0) : 0
+                    return OHLCVBar(dateStr: String(dt.prefix(10)), open: o, high: h, low: l, close: c, volume: v)
+                }
+            }
+            return []
+        }
+        if symbol == "BTC-USD" || symbol == "ETH-USD" || symbol == "SOL-USD" {
+            let pair = symbol == "BTC-USD" ? "btcusd" : (symbol == "ETH-USD" ? "ethusd" : "solusd")
+            guard let url = URL(string: "https://www.bitstamp.net/api/v2/ohlc/\(pair)/?step=86400&limit=15") else { return [] }
+            var req = URLRequest(url: url); req.timeoutInterval = 6
+            if let (data, _) = try? await URLSession.shared.data(for: req),
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let ohlc = (root["data"] as? [String: Any])?["ohlc"] as? [[String: Any]] {
+                let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = TimeZone(secondsFromGMT: 0)
+                return ohlc.compactMap { x in
+                    guard let ts = Double("\(x["timestamp"] ?? "")"),
+                          let o = Double("\(x["open"] ?? "")"), let h = Double("\(x["high"] ?? "")"),
+                          let l = Double("\(x["low"] ?? "")"), let c = Double("\(x["close"] ?? "")"), c > 0 else { return nil }
+                    let v = Double("\(x["volume"] ?? "0")") ?? 0
+                    return OHLCVBar(dateStr: df.string(from: Date(timeIntervalSince1970: ts)), open: o, high: h, low: l, close: c, volume: v)
+                }
+            }
+            return []
+        }
+        if market == "US" || (symbol.first?.isLetter == true && !symbol.contains("_") && !symbol.contains("-")) {
+            let txSym = "us\(symbol)"
+            guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param=\(txSym),day,,,20,qfq") else { return [] }
+            var req = URLRequest(url: url); req.timeoutInterval = 6
+            req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
+            if let (data, _) = try? await URLSession.shared.data(for: req),
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let node = (root["data"] as? [String: Any])?[txSym] as? [String: Any],
+               let rows = (node["qfqday"] as? [[Any]]) ?? (node["day"] as? [[Any]]) {
+                return rows.compactMap { r in
+                    guard r.count >= 5, let dt = r[0] as? String,
+                          let o = Double("\(r[1])"), let c = Double("\(r[2])"),
+                          let h = Double("\(r[3])"), let l = Double("\(r[4])"), c > 0 else { return nil }
+                    let v = r.count > 5 ? (Double("\(r[5])") ?? 0) : 0
+                    return OHLCVBar(dateStr: String(dt.prefix(10)), open: o, high: h, low: l, close: c, volume: v)
+                }
+            }
+        }
+        return []
+    }
+
+    /// 对未预装离线长历史 K 线的 5,500+ 只 A 股/ETF，实时按需直连拉取最近 480 日真实 OHLCV 日K线
     static func fetchLiveCNKline(symbol: String) async -> [OHLCVBar] {
         guard let url = URL(string: "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=\(symbol)&scale=240&ma=no&datalen=480") else { return [] }
         var req = URLRequest(url: url)

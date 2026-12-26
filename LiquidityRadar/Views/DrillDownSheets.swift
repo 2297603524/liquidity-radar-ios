@@ -86,6 +86,7 @@ enum DrillDownTarget: Identifiable {
 
 struct DrillDownSheetView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
@@ -708,6 +709,18 @@ struct DrillDownSheetView: View {
                 StatTile(title: "总成交额", value: Fmt.num(row.amountYi, digits: 2), suffix: "亿元")
                 StatTile(title: "其余成交估算", value: Fmt.num(otherAmt, digits: 2), suffix: "亿元")
             }
+
+            Button {
+                let sym = row.code.hasPrefix("sh") || row.code.hasPrefix("sz") ? row.code : ((row.code.hasPrefix("6") ? "sh" : "sz") + row.code)
+                router.dismissOverlaysAndPush(.universeStockDetail(symbol: sym, title: row.name, subtitle: "A股主力榜 \(row.code)", market: "CN", currency: "¥", price: row.price, pct: row.pct))
+            } label: {
+                HStack {
+                    Image(systemName: "chart.xyaxis.line").foregroundStyle(theme.onAccent)
+                    Text("进入全屏真 K 线与策略回测").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.onAccent)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 10.5)
+                .background(RoundedRectangle(cornerRadius: 11).fill(theme.accent))
+            }.buttonStyle(ScalePressStyle())
         }.radarCard(highlight: true)
 
         VStack(alignment: .leading, spacing: 8) {
@@ -760,6 +773,19 @@ struct DrillDownSheetView: View {
                 StatTile(title: "南向总成交额", value: Fmt.num(row.dealYi, digits: 2), suffix: "亿港元")
                 StatTile(title: "收盘参考价", value: Fmt.num(row.price, digits: 2), suffix: "HK$")
             }
+
+            Button {
+                let padCode = row.code.count < 5 ? String(repeating: "0", count: 5 - row.code.count) + row.code : row.code
+                let sym = padCode.hasPrefix("hk") ? padCode : "hk" + padCode
+                router.dismissOverlaysAndPush(.universeStockDetail(symbol: sym, title: row.name, subtitle: "港股通活跃 \(padCode)", market: "HK", currency: "HK$", price: row.price, pct: row.pct))
+            } label: {
+                HStack {
+                    Image(systemName: "chart.xyaxis.line").foregroundStyle(theme.onAccent)
+                    Text("进入全屏港股 K 线与策略回测").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.onAccent)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 10.5)
+                .background(RoundedRectangle(cornerRadius: 11).fill(theme.accent))
+            }.buttonStyle(ScalePressStyle())
         }.radarCard(highlight: true)
 
         VStack(alignment: .leading, spacing: 8) {
@@ -847,6 +873,18 @@ struct DrillDownSheetView: View {
             }
             Text(isConc ? "股东户数大幅减少代表筹码从散户向机构/大资金集中，通常具备较强中线锁仓特征；需结合业绩与估值交叉验证。" : "股东户数短期大幅增加代表筹码趋于分散，上方套牢或获利派发压力可能增大。")
                 .font(.system(size: 12.5)).lineSpacing(3).foregroundStyle(theme.inkSecondary)
+
+            Button {
+                let sym = (row.code.hasPrefix("6") ? "sh" : "sz") + row.code
+                router.dismissOverlaysAndPush(.universeStockDetail(symbol: sym, title: row.name, subtitle: "筹码集中度 \(row.code)", market: "CN", currency: "¥", price: row.price ?? 0, pct: 0))
+            } label: {
+                HStack {
+                    Image(systemName: "chart.xyaxis.line").foregroundStyle(theme.onAccent)
+                    Text("打开 \(row.name) 全屏日 K 线").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.onAccent)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 10.5)
+                .background(RoundedRectangle(cornerRadius: 11).fill(theme.accent))
+            }.buttonStyle(ScalePressStyle())
         }.radarCard(highlight: true)
 
         if trend.count >= 2 {

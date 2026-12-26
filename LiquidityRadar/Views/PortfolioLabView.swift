@@ -5,6 +5,7 @@ import UIKit
 /// 华尔街级：多资产组合真实历史回测引擎 + 水下回撤曲线 + 宏观情景压力测试实验室
 struct PortfolioLabView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
 
     var hidesDock: Bool = true
@@ -355,8 +356,10 @@ struct PortfolioLabView: View {
         .sheet(item: $drillTarget) { target in
             DrillDownSheetView(target: target)
                 .environmentObject(store)
+                .environmentObject(router)
                 .environment(\.radarTheme, theme)
                 .preferredColorScheme(theme.colorScheme)
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
     }

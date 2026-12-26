@@ -1,15 +1,18 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 1. 全球 30 大历史金融危机与牛熊周期实证博物馆 (1929–2026)
+// MARK: - 1. L2 全屏 Push：全球 30 大历史金融危机与牛熊周期实证博物馆 → 点击 Push 至 L3 CrisisDetailView
 
 struct CrisisMuseumView: View {
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
+
+    var initialRegion: String = "全部"
     var hidesDock: Bool = true
 
     @State private var query: String = ""
     @State private var regionFilter: String = "全部"
-    @State private var selectedCrisis: CrisisCaseItem? = nil
+    @State private var didInit: Bool = false
 
     private var allCrises: [CrisisCaseItem] { UniverseDB.shared.fetchCrises() }
 
@@ -49,32 +52,41 @@ struct CrisisMuseumView: View {
                     }
                 }
 
-                Text("共收录 \(filtered.count) 场百年真实金融周期全案 · 点击任意案件看股债金汇表现与风控铁律")
+                Text("共收录 \(filtered.count) 场百年真实金融周期全案 · 点击进入 L3 全屏深度复盘与关联实时资产")
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
-                LazyVStack(spacing: 10) {
-                    ForEach(filtered) { c in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            selectedCrisis = c
-                        } label: {
-                            VStack(alignment: .leading, spacing: 7) {
-                                HStack {
-                                    Text(c.period).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
-                                        .padding(.horizontal, 8).padding(.vertical, 2.5).background(Capsule().fill(theme.accent.opacity(0.16)))
-                                    Text(c.region).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
-                                }
-                                Text(c.title).font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
-                                Text(c.peakStats).font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.rawRed)
-                                HStack(spacing: 6) {
-                                    impactChip("股", c.stocksImpact)
-                                    impactChip("金", c.goldImpact)
-                                    impactChip("债", c.bondImpact)
-                                }
-                            }.radarCard(padding: 13)
-                        }.buttonStyle(ScalePressStyle())
+                if filtered.isEmpty {
+                    RadarEmptyStateView(
+                        icon: "building.columns",
+                        title: "没有匹配的历史危机案例",
+                        message: "可清空搜索词或切换回「全部」地区查看全部 30 场百年金融周期复盘。",
+                        primaryTitle: "查看全部 30 场危机",
+                        primaryAction: { query = ""; regionFilter = "全部" }
+                    )
+                } else {
+                    LazyVStack(spacing: 10) {
+                        ForEach(filtered) { c in
+                            Button {
+                                router.push(.crisisDetail(id: c.id))
+                            } label: {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    HStack {
+                                        Text(c.period).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                                            .padding(.horizontal, 8).padding(.vertical, 2.5).background(Capsule().fill(theme.accent.opacity(0.16)))
+                                        Text(c.region).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
+                                    }
+                                    Text(c.title).font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
+                                    Text(c.peakStats).font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.rawRed)
+                                    HStack(spacing: 6) {
+                                        impactChip("股", c.stocksImpact)
+                                        impactChip("金", c.goldImpact)
+                                        impactChip("债", c.bondImpact)
+                                    }
+                                }.radarCard(padding: 13)
+                            }.buttonStyle(ScalePressStyle())
+                        }
                     }
                 }
             }
@@ -86,48 +98,7 @@ struct CrisisMuseumView: View {
         .navigationTitle("百年金融危机博物馆")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
-        .sheet(item: $selectedCrisis) { c in
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 9) {
-                            HStack {
-                                Text(c.period).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
-                                    .padding(.horizontal, 9).padding(.vertical, 3.5).background(Capsule().fill(theme.accent.opacity(0.16)))
-                                Text(c.region).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkMuted)
-                                Spacer()
-                            }
-                            Text(c.title).font(.system(size: 20, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("极端峰值：\(c.peakStats)").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
-                        }.radarCard(highlight: true)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("危机导火索与传导机制", systemImage: "flame.fill").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.orange)
-                            Text(c.triggerCause).font(.system(size: 14)).lineSpacing(4).foregroundStyle(theme.inkSecondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading).radarCard()
-
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
-                            StatTile(title: "权益股票表现", value: c.stocksImpact, suffix: "")
-                            StatTile(title: "黄金贵金属表现", value: c.goldImpact, suffix: "")
-                            StatTile(title: "国债利率债表现", value: c.bondImpact, suffix: "")
-                            StatTile(title: "汇率 / 商品表现", value: c.fxImpact, suffix: "")
-                        }
-
-                        VStack(alignment: .leading, spacing: 7) {
-                            Label("穿越周期的机构风控铁律", systemImage: "lightbulb.fill").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
-                            Text(c.lesson).font(.system(size: 14, weight: .semibold)).lineSpacing(4).foregroundStyle(theme.ink)
-                        }.frame(maxWidth: .infinity, alignment: .leading).radarCard(highlight: true)
-                    }.padding(16)
-                }
-                .background(AmbientCanvasBackground())
-                .navigationTitle("历史大案复盘 · \(c.id)")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { selectedCrisis = nil }.foregroundStyle(theme.accent) } }
-            }
-            .environment(\.radarTheme, theme)
-            .preferredColorScheme(theme.colorScheme)
-            .presentationDragIndicator(.visible)
-        }
+        .onAppear { if !didInit { didInit = true; regionFilter = initialRegion } }
     }
 
     private func impactChip(_ k: String, _ v: String) -> some View {
@@ -140,24 +111,56 @@ struct CrisisMuseumView: View {
     }
 }
 
-// MARK: - 2. 全球央行与宏观经济重大事件日历 (28项核心指标 + 资产联动)
+// MARK: - 2. L2 全屏 Push：全球央行与宏观经济重大事件日历 + 搜索/重要度筛选 + 空状态 + 底部抽屉详情 + L3 关联资产直达
 
 struct MacroCalendarView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
+
+    var initialRegion: String = "全部"
     var hidesDock: Bool = true
 
     @State private var region: String = "全部"
+    @State private var query: String = ""
+    @State private var onlyFiveStar: Bool = false
     @State private var selectedEvent: MacroCalendarEvent? = nil
+    @State private var didInit: Bool = false
 
     private var events: [MacroCalendarEvent] {
         let all = UniverseDB.shared.fetchMacroCalendar()
-        return region == "全部" ? all : all.filter { $0.region == region }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return all.filter { ev in
+            (region == "全部" || ev.region == region) &&
+            (!onlyFiveStar || ev.importance >= 5) &&
+            (q.isEmpty || ev.title.lowercased().contains(q) || ev.description.lowercased().contains(q) || ev.schedule.lowercased().contains(q))
+        }
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
+                        TextField("搜索 FOMC、非农、CPI、LPR、BOJ…", text: $query)
+                            .font(.system(size: 13)).foregroundStyle(theme.ink)
+                        if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
+                    }
+                    .padding(.horizontal, 11).padding(.vertical, 9.5)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 1)))
+
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        onlyFiveStar.toggle()
+                    } label: {
+                        Text("仅5★").font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(onlyFiveStar ? .white : theme.rawRed)
+                            .padding(.horizontal, 11).padding(.vertical, 9.5)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(onlyFiveStar ? theme.rawRed : theme.rawRed.opacity(0.14)))
+                    }
+                }
+
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
                         ForEach(["全部", "美国", "中国", "日本", "欧洲", "全球", "美股"], id: \.self) { r in
@@ -172,27 +175,37 @@ struct MacroCalendarView: View {
                     }
                 }
 
-                Text("共 \(events.count) 项全球顶级宏观催化剂 · 点击直达交易逻辑与关联资产 K 线")
+                Text("命中 \(events.count) 项全球顶级宏观催化剂 · 点击弹出底部抽屉并直达关联资产 K 线")
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
-                LazyVStack(spacing: 9) {
-                    ForEach(events) { ev in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            selectedEvent = ev
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(ev.region).font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.accent)
-                                        .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(theme.accent.opacity(0.15)))
-                                    Text(String(repeating: "★", count: ev.importance)).font(.system(size: 10.5)).foregroundStyle(ev.importance == 5 ? theme.rawRed : theme.accent)
-                                    Spacer()
-                                    Text(ev.schedule).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                                }
-                                Text(ev.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
-                                Text(ev.description).font(.system(size: 12)).lineSpacing(3).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading).lineLimit(2)
-                            }.radarCard(padding: 13)
-                        }.buttonStyle(ScalePressStyle())
+                if events.isEmpty {
+                    RadarEmptyStateView(
+                        icon: "calendar.badge.exclamationmark",
+                        title: "没有匹配的宏观事件",
+                        message: "请放宽地区或 5 星重要度筛选，查看全球 28 项核心央行与经济日历。",
+                        primaryTitle: "重置日历筛选",
+                        primaryAction: { region = "全部"; query = ""; onlyFiveStar = false }
+                    )
+                } else {
+                    LazyVStack(spacing: 9) {
+                        ForEach(events) { ev in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                selectedEvent = ev
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(ev.region).font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.accent)
+                                            .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(theme.accent.opacity(0.15)))
+                                        Text(String(repeating: "★", count: ev.importance)).font(.system(size: 10.5)).foregroundStyle(ev.importance == 5 ? theme.rawRed : theme.accent)
+                                        Spacer()
+                                        Text(ev.schedule).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                    }
+                                    Text(ev.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink).multilineTextAlignment(.leading)
+                                    Text(ev.description).font(.system(size: 12)).lineSpacing(3).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading).lineLimit(2)
+                                }.radarCard(padding: 13)
+                            }.buttonStyle(ScalePressStyle())
+                        }
                     }
                 }
             }
@@ -204,6 +217,7 @@ struct MacroCalendarView: View {
         .navigationTitle("全球央行与宏观日历")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .onAppear { if !didInit { didInit = true; region = initialRegion } }
         .sheet(item: $selectedEvent) { ev in
             NavigationStack {
                 ScrollView {
@@ -221,7 +235,12 @@ struct MacroCalendarView: View {
                         }.radarCard(highlight: true)
 
                         if let dest = store.asset(for: ev.linkedAsset) {
-                            NavigationLink { AssetDetailView(dest: dest, hidesDock: false) } label: {
+                            Button {
+                                selectedEvent = nil
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                                    router.push(.assetDetail(id: dest.id))
+                                }
+                            } label: {
                                 HStack {
                                     Image(systemName: "chart.xyaxis.line").foregroundStyle(theme.accent)
                                     Text("查看核心联动指标：\(dest.title)").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
@@ -238,8 +257,10 @@ struct MacroCalendarView: View {
                 .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { selectedEvent = nil }.foregroundStyle(theme.accent) } }
             }
             .environmentObject(store)
+            .environmentObject(router)
             .environment(\.radarTheme, theme)
             .preferredColorScheme(theme.colorScheme)
+            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
     }

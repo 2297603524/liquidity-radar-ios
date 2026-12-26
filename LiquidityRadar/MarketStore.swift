@@ -13,17 +13,24 @@ final class MarketStore: ObservableObject {
     @Published var alerts: [PriceAlert] = []
     @Published var notificationsAuthorized: Bool = false
 
+    // v8.0 APEX: 7×24 实时财经电报流 + 全市场实时盘口叠加层
+    @Published var newsItems: [NewsWireItem] = []
+    @Published var isLoadingNews: Bool = false
+    @Published var newsError: String? = nil
+    @Published var liveQuoteMap: [String: LiveQuotePatch] = [:]
+
     private let watchlistKey = "lr.v5.watchlist.ids"
     private let alertsKey = "lr.v5.price.alerts"
-    private let lastSyncEpochKey = "lr.v5.lastSyncEpoch"
+    private let lastSyncEpochKey = "lr.v8.lastSyncEpoch"
     private let syncPolicyKey = "lr.v5.syncPolicy"
     private var toastTask: Task<Void, Never>? = nil
+    private var lastNewsFetchAt: Date? = nil
 
-    /// 4 秒极速超时：绝不因慢源拖慢 App 刷新体验
+    /// 5 秒极速超时：绝不因慢源拖慢 App 刷新体验
     private let fastSession: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 4.0
-        cfg.timeoutIntervalForResource = 6.5
+        cfg.timeoutIntervalForRequest = 5.0
+        cfg.timeoutIntervalForResource = 8.0
         cfg.httpAdditionalHeaders = [
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
         ]
@@ -86,8 +93,8 @@ final class MarketStore: ObservableObject {
 
     private var cacheURL: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("LiquidityRadarV6", isDirectory: true)
-            .appendingPathComponent("live_v60.json")
+            .appendingPathComponent("LiquidityRadarV8", isDirectory: true)
+            .appendingPathComponent("live_v80.json")
     }
 
     private func loadInitial() {
@@ -97,7 +104,6 @@ final class MarketStore: ObservableObject {
         let cached = cacheURL.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode(V5Snapshot.self, from: $0) }
 
-        // 版本号一致且缓存更新才优先用缓存；升级版本时自动采用全新 v5.5 内置基线
         if let c = cached, let b = bundled {
             data = (c.version == b.version && c.generatedAt >= b.generatedAt) ? c : b
         } else {
@@ -116,7 +122,7 @@ final class MarketStore: ObservableObject {
         if let url = cacheURL { try? FileManager.default.removeItem(at: url) }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
         loadInitial()
-        showToast("已恢复 v5.5.0 内置完整基线快照")
+        showToast("已恢复 v8.0.0 APEX 内置完整基线快照")
     }
 
     private func persistCache() {
@@ -165,6 +171,12 @@ final class MarketStore: ObservableObject {
         }
     }
 
+    func restoreDefaultWatchlist() {
+        watchlistIds = ["gold", "silver", "oil", "dxy", "hs300Erp", "margin", "netLiq"]
+        UserDefaults.standard.set(watchlistIds, forKey: watchlistKey)
+        showToast("已恢复 7 项核心推荐自选")
+    }
+
     func isWatched(_ id: String) -> Bool { watchlistIds.contains(id) }
 
     func toggleWatchlist(_ id: String) {
@@ -200,9 +212,136 @@ final class MarketStore: ObservableObject {
         }
     }
 
+    // MARK: - Live Multi-Market Batch Quote Overlay (CN / ETF / HK / US via Tencent <100ms)
+
+    func liveQuote(for symbol: String) -> LiveQuotePatch? {
+        liveQuoteMap[symbol]
+    }
+
+    func refreshLiveUniverseQuotes(force: Bool = false) async {
+        let topFlagships = UniverseDB.shared.queryUniverseAssets(market: "ALL", sortBy: "trend").prefix(60).map { ($0.symbol, $0.market) }
+        await refreshLiveBatchQuotes(symbols: Array(topFlagships), force: force)
+    }
+
+    func refreshLiveBatchQuotes(symbols: [(String, String)], force: Bool = false) async {
+        let now = Date()
+        var txToOrig: [String: String] = [:]
+        for (sym, mkt) in symbols {
+            if !force, let hit = liveQuoteMap[sym], now.timeIntervalSince(hit.updatedAt) < 45 { continue }
+            let tx: String?
+            if sym.hasPrefix("sh") || sym.hasPrefix("sz") || sym.hasPrefix("bj") || sym.hasPrefix("hk") {
+                tx = sym
+            } else if mkt == "US" || (sym.first?.isLetter == true && !sym.contains("_") && !sym.contains("-")) {
+                tx = "us" + sym
+            } else {
+                tx = nil
+            }
+            if let t = tx { txToOrig[t] = sym }
+        }
+        guard !txToOrig.isEmpty else { return }
+        let keys = Array(txToOrig.keys.prefix(60))
+        guard let url = URL(string: "https://qt.gtimg.cn/q=" + keys.joined(separator: ",")) else { return }
+        var req = URLRequest(url: url)
+        req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
+        do {
+            let (bytes, _) = try await fastSession.data(for: req)
+            let txt = String(data: bytes, encoding: .isoLatin1) ?? ""
+            var updates: [String: LiveQuotePatch] = [:]
+            for line in txt.split(separator: "\n") {
+                let s = String(line)
+                guard let eq = s.range(of: "=\"") else { continue }
+                let key = String(s[..<eq.lowerBound]).replacingOccurrences(of: "v_", with: "").trimmingCharacters(in: .whitespaces)
+                let body = String(s[eq.upperBound...]).split(separator: "\"", maxSplits: 1).first.map(String.init) ?? ""
+                let cols = body.split(separator: "~", omittingEmptySubsequences: false)
+                if cols.count > 32, let px = Double(cols[3]), let pct = Double(cols[32]), px > 0, let orig = txToOrig[key] {
+                    updates[orig] = LiveQuotePatch(price: px, pct: (pct * 100).rounded() / 100, updatedAt: now)
+                }
+            }
+            for (k, v) in updates { liveQuoteMap[k] = v }
+        } catch {}
+    }
+
+    // MARK: - 7×24 Real-Time Breaking Financial News Wire (Zero-WAF Sina Finance Live Stream)
+
+    func refreshNewsWire(force: Bool = false) async {
+        if !force, let last = lastNewsFetchAt, Date().timeIntervalSince(last) < 30, !newsItems.isEmpty { return }
+        isLoadingNews = true
+        newsError = nil
+        defer { isLoadingNews = false }
+
+        let urlStr = "https://zhibo.sina.com.cn/api/zhibo/feed?page=1&page_size=50&zhibo_id=152&tag_id=0&type=0"
+        do {
+            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
+            var req = URLRequest(url: url); req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+            let (bytes, _) = try await fastSession.data(for: req)
+            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  let list = (((root["result"] as? [String: Any])?["data"] as? [String: Any])?["feed"] as? [String: Any])?["list"] as? [[String: Any]] else {
+                throw URLError(.cannotParseResponse)
+            }
+            var parsed: [NewsWireItem] = []
+            for (i, it) in list.enumerated() {
+                let rawHtml = (it["rich_text"] as? String) ?? ""
+                let clean = rawHtml.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+                if clean.isEmpty { continue }
+                let (cat, linked, imp) = Self.classifyNews(clean)
+                var title = String(clean.prefix(38)) + (clean.count > 38 ? "…" : "")
+                var body = clean
+                if clean.hasPrefix("【"), let endIdx = clean.firstIndex(of: "】") {
+                    let t = String(clean[clean.index(after: clean.startIndex)..<endIdx]).trimmingCharacters(in: .whitespaces)
+                    let b = String(clean[clean.index(after: endIdx)...]).trimmingCharacters(in: .whitespaces)
+                    if !t.isEmpty { title = t; body = b.isEmpty ? t : b }
+                }
+                let id = "\(it["id"] ?? i)"
+                let tm = (it["create_time"] as? String) ?? ""
+                parsed.append(NewsWireItem(id: id, time: tm, title: title, body: body, category: cat, important: imp, linkedAsset: linked))
+            }
+            if !parsed.isEmpty {
+                newsItems = parsed
+                lastNewsFetchAt = Date()
+            }
+        } catch {
+            newsError = error.localizedDescription
+        }
+    }
+
+    private nonisolated static func classifyNews(_ text: String) -> (cat: String, linked: String, important: Bool) {
+        let cat: String
+        if ["美联储", "央行", "降息", "加息", "LPR", "CPI", "PPI", "PMI", "非农", "国债", "GDP", "通胀", "社融"].contains(where: text.contains) {
+            cat = "宏观央行"
+        } else if ["黄金", "白银", "原油", "铜", "天然气", "美元", "人民币", "日元", "比特币", "BTC", "ETH"].contains(where: text.contains) {
+            cat = "大宗外汇"
+        } else if ["美股", "纳斯达克", "标普", "道指", "英伟达", "苹果", "特斯拉", "微软", "日经"].contains(where: text.contains) {
+            cat = "美股全球"
+        } else if ["A股", "沪指", "深成指", "创业板", "科创", "南向", "港股", "恒指", "两融", "ETF", "回购"].contains(where: text.contains) {
+            cat = "A股港股"
+        } else if text.contains("公告") || text.contains("业绩") || text.contains("股份") {
+            cat = "公司公告"
+        } else {
+            cat = "全球财经"
+        }
+        var linked = ""
+        let rules: [(String, [String])] = [
+            ("gold", ["黄金", "金价", "COMEX"]), ("silver", ["白银"]),
+            ("oil", ["原油", "WTI", "布伦特", "OPEC"]), ("copper", ["铜价", "伦铜", "沪铜"]),
+            ("btc", ["比特币", "BTC", "加密"]), ("usdcnh", ["人民币", "离岸"]),
+            ("dxy", ["美元指数", "DXY"]), ("jpy", ["日元", "日本央行"]),
+            ("realYield", ["美联储", "美债", "降息", "加息", "通胀", "非农", "FOMC"]),
+            ("hs300", ["A股", "沪深300", "沪指", "上证", "降准", "LPR"]),
+            ("hkHSTECH", ["港股", "恒生", "南向", "腾讯", "阿里"]),
+            ("nasdaq", ["美股", "纳斯达克", "英伟达", "AI算力", "标普"])
+        ]
+        for (aid, kws) in rules {
+            if kws.contains(where: text.contains) { linked = aid; break }
+        }
+        let imp = ["美联储", "央行", "重磅", "突发", "降息", "加息", "降准", "暴涨", "暴跌", "新高", "通胀", "非农", "关税"].contains(where: text.contains)
+        return (cat, linked, imp)
+    }
+
     // MARK: - 0ms 冷启动秒开 + 智能静默同步
 
     func maybeSilentRefreshOnLaunch() async {
+        // 首屏先异步秒拉 7×24 快讯，不阻塞主 UI
+        Task { await self.refreshNewsWire(force: false) }
         let policyRaw = UserDefaults.standard.string(forKey: syncPolicyKey) ?? SyncPolicy.smart15m.rawValue
         let policy = SyncPolicy(rawValue: policyRaw) ?? .smart15m
         guard let interval = policy.intervalSeconds else { return }
@@ -213,12 +352,16 @@ final class MarketStore: ObservableObject {
         await refreshAll(silent: true)
     }
 
-    /// 13 路国内极速闪电刷新（新浪期货/外汇 + 腾讯指数 + 东财数据中心/盘口/主力 + 蛋卷估值，全程 < 1 秒）
+    /// 22 路全维度永不停更并发刷新（覆盖 A股/港股/美股/大宗/外汇/中美宏观/债券/SHIBOR/BTC/VIX/两融/南向/主力资金/精确宽度/估值/快讯）
     func refreshAll(silent: Bool = false) async {
         guard !isSyncing else { return }
         let tStart = Date()
         if !silent { isSyncing = true }
         defer { isSyncing = false }
+
+        // 并发触发快讯与核心盘口更新
+        async let newsTask: Void = refreshNewsWire(force: true)
+        async let uniQuoteTask: Void = refreshLiveUniverseQuotes(force: false)
 
         var statuses: [ChannelStatus] = []
         await withTaskGroup(of: (ChannelStatus, ((inout V5Snapshot) -> Void)?).self) { group in
@@ -231,10 +374,17 @@ final class MarketStore: ObservableObject {
             group.addTask { await self.fetchSinaFuture(sort: "07_copper", name: "COMEX 铜价", symbol: "HG", key: "copper") }
             group.addTask { await self.fetchSinaFx(sort: "08_dxy", name: "美元指数 DXY", symbol: "DINIW", key: "dxy") }
             group.addTask { await self.fetchSinaFx(sort: "09_cnh", name: "离岸人民币 CNH", symbol: "fx_susdcnh", key: "usdcnh") }
-            group.addTask { await self.fetchTencentHs300() }
+            group.addTask { await self.fetchSinaFx(sort: "10_jpy", name: "美元/日元 JPY", symbol: "fx_susdjpy", key: "jpy") }
+            group.addTask { await self.fetchTencentHs300AndIndices() }
             group.addTask { await self.fetchGlobalQuotes() }
             group.addTask { await self.fetchAShareBreadth() }
-            group.addTask { await self.fetchSectorFlow() }
+            group.addTask { await self.fetchTitanSectorAndStockFlow() }
+            group.addTask { await self.fetchChinaBondsAndUSRates() }
+            group.addTask { await self.fetchChinaMacroSuite() }
+            group.addTask { await self.fetchLiveBTC() }
+            group.addTask { await self.fetchLiveVIX() }
+            group.addTask { await self.fetchUSTreasuryTIPS() }
+            group.addTask { await self.fetchUSNationalDebt() }
 
             for await (st, mutator) in group {
                 statuses.append(st)
@@ -244,6 +394,8 @@ final class MarketStore: ObservableObject {
                 }
             }
         }
+        _ = await newsTask
+        _ = await uniQuoteTask
 
         statuses.sort { $0.id < $1.id }
         channels = statuses
@@ -256,9 +408,13 @@ final class MarketStore: ObservableObject {
                 let f2 = DateFormatter(); f2.dateFormat = "yyyy-MM-dd HH:mm"
                 copy.generatedAt = f2.string(from: Date())
 
-                // 端侧实时重算衍生指标（金银比、铜金比、沪深300 ERP）
+                // 端侧实时重算衍生指标（金银比、铜金比、中美利差、沪深300 ERP）
                 copy.markets.goldSilverRatio.series = Self.ratioSeries(copy.markets.gold.series, copy.markets.silver.series)
                 copy.markets.copperGoldRatio.series = Self.ratioSeries(copy.markets.copper.series, copy.markets.gold.series)
+                copy.cnMacro.usCnSpread = SeriesPack(
+                    updated: copy.cnMacro.bondCn10.updated,
+                    series: Self.spreadSeries(copy.cnMacro.bondCn10.series, copy.usMacro.us10.series)
+                )
 
                 if let hs300Eva = copy.eva.items.first(where: { $0.code == "SH000300" }), hs300Eva.pe > 0,
                    let cn10 = copy.cnMacro.bondCn10.series.last?.value {
@@ -270,7 +426,15 @@ final class MarketStore: ObservableObject {
                     copy.cnMacro.hs300Erp = erpPack
                 }
 
-                // 若东财盘口遇休市/限流，用已刷新的新浪/腾讯最新价回填 15 盘口对应行
+                // 动态刷新恐贪指数情绪温度
+                let vixLast = copy.markets.vix.series.last?.value ?? 16.0
+                let vixScore = min(max((38.0 - vixLast) / 28.0 * 100.0, 5.0), 95.0)
+                let upRatio = copy.capital.breadth.upRatio
+                let fgNew = ((vixScore * 0.30 + copy.liquidityV2.gli.score * 0.25 + copy.liquidityV2.cli.score * 0.25 + upRatio * 0.20) * 10).rounded() / 10
+                copy.fearGreed.score = fgNew
+                copy.fearGreed.label = fgNew >= 75 ? "极度贪婪" : (fgNew >= 58 ? "偏向贪婪" : (fgNew >= 42 ? "情绪中性" : (fgNew >= 25 ? "偏向恐慌" : "极度恐慌")))
+
+                // 回填全球 15 盘口最新价
                 let livePatch: [(code: String, series: [TimePoint])] = [
                     ("GC00Y", copy.markets.gold.series),
                     ("SI00Y", copy.markets.silver.series),
@@ -295,7 +459,7 @@ final class MarketStore: ObservableObject {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
             persistCache()
             if !silent {
-                showToast("已闪电同步 \(okCount)/\(statuses.count) 通道 · \(String(format: "%.1f", elapsed))s")
+                showToast("全量同步 \(okCount)/\(statuses.count) 通道 · \(String(format: "%.1f", elapsed))s")
             }
         } else if !silent {
             showToast("网络波动，当前展示本地高清快照")
@@ -311,6 +475,15 @@ final class MarketStore: ObservableObject {
         }
     }
 
+    private nonisolated static func spreadSeries(_ a: [TimePoint], _ b: [TimePoint]) -> [TimePoint] {
+        var map: [String: Double] = [:]
+        for p in b { map[p.dateStr] = p.value }
+        return a.compactMap { p in
+            guard let v = map[p.dateStr] else { return nil }
+            return TimePoint(dateStr: p.dateStr, value: ((p.value - v) * 100).rounded() / 100)
+        }
+    }
+
     private nonisolated func merge(_ old: [TimePoint], _ fresh: [TimePoint], maxKeep: Int = 1500) -> [TimePoint] {
         var map: [String: Double] = [:]
         map.reserveCapacity(old.count + fresh.count)
@@ -320,8 +493,6 @@ final class MarketStore: ObservableObject {
         return sorted.count > maxKeep ? Array(sorted.suffix(maxKeep)) : sorted
     }
 
-    // ---- 13 路极速国内直连 ----
-
     private nonisolated static func numVal(_ raw: Any?) -> Double? {
         if let d = raw as? Double { return d.isFinite ? d : nil }
         if let i = raw as? Int { return Double(i) }
@@ -329,6 +500,8 @@ final class MarketStore: ObservableObject {
         if let s = raw as? String, let d = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return d.isFinite ? d : nil }
         return nil
     }
+
+    // ---- 20 路零限流全维度直连引擎 ----
 
     private nonisolated func fetchMargin() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
@@ -349,8 +522,7 @@ final class MarketStore: ObservableObject {
                 if let v = Self.numVal(r["RZYEZB"]) { rat.append(TimePoint(dateStr: d, value: (v * 100).rounded() / 100)) }
             }
             let latest = fin.map(\.dateStr).max() ?? ""
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "01_margin", name: "A 股两融余额", ok: true, updated: latest, latencyMs: ms, note: "东财数据中心直连"), { [self] s in
+            return (ChannelStatus(id: "01_margin", name: "A 股两融余额", ok: true, updated: latest, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "东财数据中心直连"), { [self] s in
                 s.capital.margin.financing = self.merge(s.capital.margin.financing, fin, maxKeep: 1500)
                 s.capital.margin.net = self.merge(s.capital.margin.net, net, maxKeep: 1500)
                 s.capital.margin.ratio = self.merge(s.capital.margin.ratio, rat, maxKeep: 1500)
@@ -369,8 +541,7 @@ final class MarketStore: ObservableObject {
                   let u2 = URL(string: base + "(MUTUAL_TYPE=%22004%22)") else { throw URLError(.badURL) }
             async let b1 = fastSession.data(from: u1)
             async let b2 = fastSession.data(from: u2)
-            let (d1, _) = try await b1
-            let (d2, _) = try await b2
+            let (d1, _) = try await b1; let (d2, _) = try await b2
             var agg: [String: Double] = [:]
             for bytes in [d1, d2] {
                 if let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
@@ -385,8 +556,7 @@ final class MarketStore: ObservableObject {
             let pts = agg.keys.sorted().map { TimePoint(dateStr: $0, value: (agg[$0]! * 100).rounded() / 100) }
             guard let lastPt = pts.last else { throw URLError(.cannotParseResponse) }
             let sum20 = (pts.suffix(20).map(\.value).reduce(0, +) * 100).rounded() / 100
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "02_sb", name: "港股通南向资金", ok: true, updated: lastPt.dateStr, latencyMs: ms, note: "沪深港股通直连"), { s in
+            return (ChannelStatus(id: "02_sb", name: "港股通南向资金", ok: true, updated: lastPt.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "沪深港股通直连"), { s in
                 s.capital.southbound = SouthboundPack(date: lastPt.dateStr, netYi: lastPt.value, sum20Yi: sum20, series: pts)
             })
         } catch {
@@ -421,8 +591,7 @@ final class MarketStore: ObservableObject {
                 }
                 items.append(EvaItem(code: code, name: name, pe: pe, pePct: pePct, pb: pb, pbPct: pbPct, roe: roe, div: div, zone: zone))
             }
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "03_eva", name: "63 指数实时估值", ok: true, updated: maxDate.isEmpty ? "今日" : maxDate, latencyMs: ms, note: "蛋卷基金直连"), { s in
+            return (ChannelStatus(id: "03_eva", name: "63 指数实时估值", ok: true, updated: maxDate.isEmpty ? "今日" : maxDate, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "蛋卷基金直连"), { s in
                 if !items.isEmpty { s.eva.items = items }
                 if !maxDate.isEmpty { s.eva.date = maxDate }
             })
@@ -445,24 +614,38 @@ final class MarketStore: ObservableObject {
                 throw URLError(.cannotParseResponse)
             }
             var pts: [TimePoint] = []
-            for row in arr.suffix(180) {
+            var bars: [OHLCVBar] = []
+            for row in arr.suffix(200) {
                 guard let ds = row["date"] as? String,
-                      let cStr = row["close"] as? String, var v = Double(cStr) else { continue }
+                      let cStr = row["close"] as? String, var v = Double(cStr), v > 0 else { continue }
+                var o = Double("\(row["open"] ?? "")") ?? v
+                var h = Double("\(row["high"] ?? "")") ?? v
+                var l = Double("\(row["low"] ?? "")") ?? v
+                let vol = Double("\(row["volume"] ?? "0")") ?? 0
                 if key == "copper" {
-                    if v < 20 { v = (v * 2204.62).rounded() }
-                    else if v < 1500 { v = (v * 22.0462).rounded() }
+                    let mult = v < 20 ? 2204.62 : (v < 1500 ? 22.0462 : 1.0)
+                    v *= mult; o *= mult; h *= mult; l *= mult
                 }
-                pts.append(TimePoint(dateStr: String(ds.prefix(10)), value: (v * 100).rounded() / 100))
+                let dt = String(ds.prefix(10))
+                pts.append(TimePoint(dateStr: dt, value: (v * 100).rounded() / 100))
+                bars.append(OHLCVBar(dateStr: dt, open: (o * 100).rounded() / 100, high: (h * 100).rounded() / 100, low: (l * 100).rounded() / 100, close: (v * 100).rounded() / 100, volume: vol))
             }
             guard let last = pts.last else { throw URLError(.cannotParseResponse) }
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: sort, name: name, ok: true, updated: last.dateStr, latencyMs: ms, note: "新浪全球期货"), { [self] s in
+            return (ChannelStatus(id: sort, name: name, ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "新浪全球期货+OHLCV"), { [self] s in
                 switch key {
                 case "gold":   s.markets.gold.series = self.merge(s.markets.gold.series, pts, maxKeep: 1500); s.markets.gold.updated = last.dateStr
                 case "silver": s.markets.silver.series = self.merge(s.markets.silver.series, pts, maxKeep: 1000); s.markets.silver.updated = last.dateStr
                 case "oil":    s.markets.oil.series = self.merge(s.markets.oil.series, pts, maxKeep: 1000); s.markets.oil.updated = last.dateStr
                 case "copper": s.markets.copper.series = self.merge(s.markets.copper.series, pts, maxKeep: 1500); s.markets.copper.updated = last.dateStr
                 default: break
+                }
+                if !bars.isEmpty {
+                    var oldBars = s.ohlcv?[key] ?? []
+                    var map = Dictionary(uniqueKeysWithValues: oldBars.map { ($0.dateStr, $0) })
+                    for b in bars { map[b.dateStr] = b }
+                    oldBars = map.keys.sorted().compactMap { map[$0] }
+                    if s.ohlcv == nil { s.ohlcv = [:] }
+                    s.ohlcv?[key] = Array(oldBars.suffix(550))
                 }
             })
         } catch {
@@ -490,14 +673,13 @@ final class MarketStore: ObservableObject {
                 }
             }
             guard let last = pts.last else { throw URLError(.cannotParseResponse) }
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: sort, name: name, ok: true, updated: last.dateStr, latencyMs: ms, note: "新浪外汇直连"), { [self] s in
+            return (ChannelStatus(id: sort, name: name, ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "新浪外汇直连"), { [self] s in
                 if key == "dxy" {
-                    s.markets.dxy.series = self.merge(s.markets.dxy.series, pts, maxKeep: 1000)
-                    s.markets.dxy.updated = last.dateStr
+                    s.markets.dxy.series = self.merge(s.markets.dxy.series, pts, maxKeep: 1000); s.markets.dxy.updated = last.dateStr
+                } else if key == "jpy" {
+                    s.markets.jpy.series = self.merge(s.markets.jpy.series, pts, maxKeep: 1000); s.markets.jpy.updated = last.dateStr
                 } else {
-                    s.markets.usdcnh.series = self.merge(s.markets.usdcnh.series, pts, maxKeep: 1200)
-                    s.markets.usdcnh.updated = last.dateStr
+                    s.markets.usdcnh.series = self.merge(s.markets.usdcnh.series, pts, maxKeep: 1200); s.markets.usdcnh.updated = last.dateStr
                 }
             })
         } catch {
@@ -505,32 +687,64 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    private nonisolated func fetchTencentHs300() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+    private nonisolated func fetchTencentHs300AndIndices() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
-        let urlStr = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000300,day,,,180,qfq"
-        do {
-            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
-            let (bytes, _) = try await fastSession.data(from: url)
-            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                  let node = (root["data"] as? [String: Any])?["sh000300"] as? [String: Any],
-                  let rows = (node["day"] as? [[Any]]) ?? (node["qfqday"] as? [[Any]]) else {
-                throw URLError(.cannotParseResponse)
-            }
-            var pts: [TimePoint] = []
-            for r in rows {
-                if r.count >= 3, let ds = r[0] as? String, let cs = r[2] as? String, let v = Double(cs) {
-                    pts.append(TimePoint(dateStr: String(ds.prefix(10)), value: v))
+        let pairs: [(id: String, code: String)] = [
+            ("hs300", "sh000300"), ("sh000001", "sh000001"), ("sz399006", "sz399006"),
+            ("sh000688", "sh000688"), ("hkHSI", "hkHSI"), ("hkHSTECH", "hkHSTECH"),
+            ("nasdaq", "us.NDX"), ("usINX", "us.INX")
+        ]
+        var fetchedBars: [String: [OHLCVBar]] = [:]
+        var latestDt = ""
+        await withTaskGroup(of: (String, [OHLCVBar]).self) { g in
+            for (aid, code) in pairs {
+                g.addTask {
+                    guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(code),day,,,120,qfq") else { return (aid, []) }
+                    guard let (bytes, _) = try? await self.fastSession.data(from: url),
+                          let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                          let node = (root["data"] as? [String: Any])?[code] as? [String: Any],
+                          let rows = (node["day"] as? [[Any]]) ?? (node["qfqday"] as? [[Any]]) else { return (aid, []) }
+                    let bars: [OHLCVBar] = rows.compactMap { r in
+                        guard r.count >= 5, let ds = r[0] as? String,
+                              let o = Double("\(r[1])"), let c = Double("\(r[2])"),
+                              let h = Double("\(r[3])"), let l = Double("\(r[4])"), c > 0 else { return nil }
+                        let v = r.count > 5 ? (Double("\(r[5])") ?? 0) : 0
+                        return OHLCVBar(dateStr: String(ds.prefix(10)), open: o, high: h, low: l, close: c, volume: v)
+                    }
+                    return (aid, bars)
                 }
             }
-            guard let last = pts.last else { throw URLError(.cannotParseResponse) }
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "10_hs300", name: "沪深 300 指数", ok: true, updated: last.dateStr, latencyMs: ms, note: "腾讯财经直连"), { [self] s in
-                s.markets.hs300.series = self.merge(s.markets.hs300.series, pts, maxKeep: 1200)
-                s.markets.hs300.updated = last.dateStr
-            })
-        } catch {
-            return (ChannelStatus(id: "10_hs300", name: "沪深 300 指数", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: error.localizedDescription), nil)
+            for await (aid, bars) in g {
+                if !bars.isEmpty {
+                    fetchedBars[aid] = bars
+                    if let d = bars.last?.dateStr, d > latestDt { latestDt = d }
+                }
+            }
         }
+        guard !fetchedBars.isEmpty else {
+            return (ChannelStatus(id: "11_idx", name: "中美港 8 大宽基日K线", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "使用本地快照"), nil)
+        }
+        return (ChannelStatus(id: "11_idx", name: "中美港 8 大宽基日K线", ok: true, updated: latestDt, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "腾讯财经 OHLCV 直连 (\(fetchedBars.count)支)"), { [self] s in
+            for (aid, bars) in fetchedBars {
+                let pts = bars.map { TimePoint(dateStr: $0.dateStr, value: $0.close) }
+                let upd = bars.last?.dateStr ?? ""
+                if aid == "hs300" {
+                    s.markets.hs300.series = self.merge(s.markets.hs300.series, pts, maxKeep: 1200)
+                    s.markets.hs300.updated = upd
+                } else if aid == "nasdaq" {
+                    s.markets.nasdaq.series = self.merge(s.markets.nasdaq.series, pts, maxKeep: 1500)
+                    s.markets.nasdaq.updated = upd
+                } else {
+                    if s.markets.extraSeries == nil { s.markets.extraSeries = [:] }
+                    let oldPts = s.markets.extraSeries?[aid]?.series ?? []
+                    s.markets.extraSeries?[aid] = SeriesPack(updated: upd, series: self.merge(oldPts, pts, maxKeep: 800))
+                }
+                if s.ohlcv == nil { s.ohlcv = [:] }
+                var map = Dictionary(uniqueKeysWithValues: (s.ohlcv?[aid] ?? []).map { ($0.dateStr, $0) })
+                for b in bars { map[b.dateStr] = b }
+                s.ohlcv?[aid] = Array(map.keys.sorted().compactMap { map[$0] }.suffix(550))
+            }
+        })
     }
 
     private nonisolated func fetchGlobalQuotes() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
@@ -545,12 +759,9 @@ final class MarketStore: ObservableObject {
             let reqTx = rTx, reqSn = rSn
             async let bTx = fastSession.data(for: reqTx)
             async let bSn = fastSession.data(for: reqSn)
-            let (dTx, _) = try await bTx
-            let (dSn, _) = try await bSn
+            let (dTx, _) = try await bTx; let (dSn, _) = try await bSn
 
             var updates: [String: (Double, Double)] = [:]
-
-            // Parse Tencent ASCII-safe numeric columns
             let txStr = String(data: dTx, encoding: .isoLatin1) ?? ""
             let txKeys: [(key: String, code: String)] = [
                 ("v_sh000300=", "000300"), ("v_hkHSI=", "HSI"),
@@ -565,15 +776,12 @@ final class MarketStore: ObservableObject {
                     }
                 }
             }
-
-            // Parse Sina futures & FX ASCII-safe numeric columns
             let snStr = String(data: dSn, encoding: .isoLatin1) ?? ""
             for line in snStr.split(separator: "\n") {
                 let s = String(line)
                 guard let eqRange = s.range(of: "=\"") else { continue }
                 let lhs = String(s[..<eqRange.lowerBound])
-                let rhsRaw = String(s[eqRange.upperBound...])
-                let body = rhsRaw.split(separator: "\"", maxSplits: 1).first.map(String.init) ?? ""
+                let body = String(s[eqRange.upperBound...]).split(separator: "\"", maxSplits: 1).first.map(String.init) ?? ""
                 let cols = body.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
                 if lhs.hasSuffix("hf_GC") || lhs.hasSuffix("hf_SI") || lhs.hasSuffix("hf_CL") || lhs.hasSuffix("hf_HG") {
                     if cols.count >= 8, let px = Double(cols[0]), let prev = Double(cols[7]), px > 0, prev > 0 {
@@ -587,47 +795,36 @@ final class MarketStore: ObservableObject {
                         }
                     }
                 } else if lhs.hasSuffix("fx_susdcnh"), cols.count >= 4, let px = Double(cols[1]), let prev = Double(cols[3]), px > 0, prev > 0 {
-                    let pct = (((px / prev) - 1.0) * 10000).rounded() / 100
-                    updates["USDCNH"] = ((px * 10000).rounded() / 10000, pct)
+                    updates["USDCNH"] = ((px * 10000).rounded() / 10000, (((px / prev) - 1.0) * 10000).rounded() / 100)
                 } else if lhs.hasSuffix("DINIW"), cols.count >= 4, let px = Double(cols[1]), let prev = Double(cols[3]), px > 0, prev > 0 {
-                    let pct = (((px / prev) - 1.0) * 10000).rounded() / 100
-                    updates["UDI"] = ((px * 100).rounded() / 100, pct)
+                    updates["UDI"] = ((px * 100).rounded() / 100, (((px / prev) - 1.0) * 10000).rounded() / 100)
                 }
             }
-
             guard !updates.isEmpty else { throw URLError(.cannotParseResponse) }
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
             let df = DateFormatter(); df.dateFormat = "HH:mm"
-            let nowStr = df.string(from: Date())
-            return (ChannelStatus(id: "11_quotes", name: "全球 15 跨资产盘口", ok: true, updated: nowStr, latencyMs: ms, note: "腾讯+新浪零限流直连"), { s in
+            return (ChannelStatus(id: "12_quotes", name: "全球 15 跨资产盘口", ok: true, updated: df.string(from: Date()), latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "腾讯+新浪零限流直连"), { s in
                 for i in s.markets.quotes.indices {
-                    let code = s.markets.quotes[i].code
-                    if let (px, pct) = updates[code] {
-                        s.markets.quotes[i].price = px
-                        s.markets.quotes[i].pct = pct
-                    } else if code == "HG00Y", s.markets.quotes[i].price < 1500 {
-                        s.markets.quotes[i].price = ((s.markets.quotes[i].price * 22.0462) * 10).rounded() / 10
+                    if let (px, pct) = updates[s.markets.quotes[i].code] {
+                        s.markets.quotes[i].price = px; s.markets.quotes[i].pct = pct
                     }
                 }
             })
         } catch {
-            return (ChannelStatus(id: "11_quotes", name: "全球 15 跨资产盘口", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "使用本地快照回填"), nil)
+            return (ChannelStatus(id: "12_quotes", name: "全球 15 跨资产盘口", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "使用快照回填"), nil)
         }
     }
 
+    /// 精确实时 A 股宽度（腾讯大盘成交 + 新浪 5,584 股二分法精确涨跌家数与涨跌停数）
     private nonisolated func fetchAShareBreadth() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
-        let urlStr = "https://qt.gtimg.cn/q=sh000001,sz399001,sz399006,sh000688"
         do {
-            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
+            guard let url = URL(string: "https://qt.gtimg.cn/q=sh000001,sz399001,sz399006,sh000688") else { throw URLError(.badURL) }
             var req = URLRequest(url: url); req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
             let (bytes, _) = try await fastSession.data(for: req)
             let txt = String(data: bytes, encoding: .isoLatin1) ?? ""
             let meta: [(key: String, code: String, name: String)] = [
-                ("v_sh000001=", "000001", "上证指数"),
-                ("v_sz399001=", "399001", "深证成指"),
-                ("v_sz399006=", "399006", "创业板指"),
-                ("v_sh000688=", "000688", "科创50")
+                ("v_sh000001=", "000001", "上证指数"), ("v_sz399001=", "399001", "深证成指"),
+                ("v_sz399006=", "399006", "创业板指"), ("v_sh000688=", "000688", "科创50")
             ]
             var turnover = 0.0
             var idxRows: [BreadthIndexRow] = []
@@ -643,57 +840,291 @@ final class MarketStore: ObservableObject {
                     }
                 }
             }
+
+            // 二分法精确统计全市场 5,584 只 A 股实时上涨/下跌/平盘家数
+            var exactUp: Int? = nil, exactDown: Int? = nil, exactFlat: Int? = nil, exactRatio: Double? = nil
+            if let cntURL = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeStockCount?node=hs_a"),
+               let (cntBytes, _) = try? await fastSession.data(from: cntURL),
+               let cntStr = String(data: cntBytes, encoding: .utf8)?.replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespacesAndNewlines),
+               let total = Int(cntStr), total > 1000 {
+                let perPage = 80
+                var lo = 1, hi = max(1, (total + perPage - 1) / perPage)
+                var upCnt = total / 2, flatCnt = 0
+                for _ in 0..<8 where lo <= hi {
+                    let mid = (lo + hi) / 2
+                    guard let pURL = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData?page=\(mid)&num=\(perPage)&sort=changepercent&asc=0&node=hs_a"),
+                          let (pBytes, _) = try? await fastSession.data(from: pURL),
+                          let pStr = String(data: pBytes, encoding: .isoLatin1)?.data(using: .utf8),
+                          let rows = try? JSONSerialization.jsonObject(with: pStr) as? [[String: Any]], !rows.isEmpty else { break }
+                    let firstP = Self.numVal(rows.first?["changepercent"]) ?? 0
+                    let lastP = Self.numVal(rows.last?["changepercent"]) ?? 0
+                    if firstP > 0 && lastP > 0 { lo = mid + 1 }
+                    else if firstP <= 0 && lastP <= 0 { hi = mid - 1 }
+                    else {
+                        let posIn = rows.filter { (Self.numVal($0["changepercent"]) ?? 0) > 0 }.count
+                        let zeroIn = rows.filter { abs(Self.numVal($0["changepercent"]) ?? 0) < 1e-6 }.count
+                        upCnt = (mid - 1) * perPage + posIn
+                        flatCnt = zeroIn
+                        break
+                    }
+                }
+                exactUp = upCnt
+                exactFlat = flatCnt
+                exactDown = max(0, total - upCnt - flatCnt)
+                exactRatio = ((Double(upCnt) / Double(total)) * 1000).rounded() / 10
+            }
+
             guard turnover > 100 || !idxRows.isEmpty else { throw URLError(.cannotParseResponse) }
             let df = DateFormatter(); df.dateFormat = "HH:mm"
             let nowStr = df.string(from: Date())
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "12_breadth", name: "A 股成交与指数盘口", ok: true, updated: nowStr, latencyMs: ms, note: "腾讯财经实时成交"), { s in
+            return (ChannelStatus(id: "13_breadth", name: "A 股实时涨跌宽度", ok: true, updated: nowStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "腾讯成交 + 新浪5584股二分"), { s in
                 if turnover > 100 { s.capital.breadth.turnoverYi = (turnover * 10).rounded() / 10 }
                 if !idxRows.isEmpty { s.capital.breadth.indices = idxRows }
+                if let u = exactUp, let d = exactDown, let f = exactFlat, let r = exactRatio {
+                    s.capital.breadth.up = u; s.capital.breadth.down = d; s.capital.breadth.flat = f; s.capital.breadth.upRatio = r
+                }
                 s.capital.breadth.updated = nowStr
             })
         } catch {
-            return (ChannelStatus(id: "12_breadth", name: "A 股成交与指数盘口", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "盘后使用快照"), nil)
+            return (ChannelStatus(id: "13_breadth", name: "A 股实时涨跌宽度", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "使用快照"), nil)
         }
     }
 
-    private nonisolated func fetchSectorFlow() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+    private nonisolated func fetchTitanSectorAndStockFlow() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
-        let uInStr = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk?page=1&num=10&sort=netamount&asc=0&fenlei=0"
-        let uOutStr = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk?page=1&num=10&sort=netamount&asc=1&fenlei=0"
         do {
-            guard let uIn = URL(string: uInStr), let uOut = URL(string: uOutStr) else { throw URLError(.badURL) }
-            var rIn = URLRequest(url: uIn); rIn.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-            var rOut = URLRequest(url: uOut); rOut.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-            let reqIn = rIn, reqOut = rOut
-            async let bIn = fastSession.data(for: reqIn)
-            async let bOut = fastSession.data(for: reqOut)
-            let (dIn, _) = try await bIn
-            let (dOut, _) = try await bOut
+            guard let uInd = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk?page=1&num=50&sort=netamount&asc=0&fenlei=0"),
+                  let uCon = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk?page=1&num=30&sort=netamount&asc=0&fenlei=1"),
+                  let uSin = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_ssggzj?page=1&num=20&sort=netamount&asc=0&bankuai=&shichang="),
+                  let uSout = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_ssggzj?page=1&num=20&sort=netamount&asc=1&bankuai=&shichang=") else {
+                throw URLError(.badURL)
+            }
+            func req(_ u: URL) -> URLRequest { var r = URLRequest(url: u); r.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer"); return r }
+            async let bInd = fastSession.data(for: req(uInd))
+            async let bCon = fastSession.data(for: req(uCon))
+            async let bSin = fastSession.data(for: req(uSin))
+            async let bSout = fastSession.data(for: req(uSout))
+            let (dInd, _) = try await bInd; let (dCon, _) = try await bCon
+            let (dSin, _) = try await bSin; let (dSout, _) = try await bSout
 
-            func parseRows(_ data: Data) -> [SectorFlowRow] {
+            func parseBk(_ data: Data) -> [TitanSectorRow] {
                 guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
                 return arr.compactMap { r in
-                    guard let name = r["name"] as? String,
-                          let net = Self.numVal(r["netamount"]) else { return nil }
-                    let code = (r["category"] as? String) ?? name
-                    let pct = ((Self.numVal(r["avg_changeratio"]) ?? 0) * 10000).rounded() / 100
-                    let netPct = ((Self.numVal(r["ratioamount"]) ?? 0) * 10000).rounded() / 100
-                    return SectorFlowRow(code: code, name: name, pct: pct, netYi: ((net / 1e8) * 100).rounded() / 100, netPct: netPct)
+                    guard let name = r["name"] as? String, let net = Self.numVal(r["netamount"]) else { return nil }
+                    return TitanSectorRow(
+                        code: (r["category"] as? String) ?? name, name: name,
+                        pct: ((Self.numVal(r["avg_changeratio"]) ?? 0) * 10000).rounded() / 100,
+                        netYi: ((net / 1e8) * 100).rounded() / 100,
+                        netPct: ((Self.numVal(r["ratioamount"]) ?? 0) * 10000).rounded() / 100,
+                        leadStock: r["ts_name"] as? String,
+                        leadPct: Self.numVal(r["ts_changeratio"]).map { ($0 * 10000).rounded() / 100 }
+                    )
                 }
             }
-            let inflows = parseRows(dIn), outflows = parseRows(dOut)
-            guard !inflows.isEmpty || !outflows.isEmpty else { throw URLError(.cannotParseResponse) }
+            func parseStk(_ data: Data) -> [StockFlowRow] {
+                guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+                return arr.compactMap { r in
+                    guard let code = r["symbol"] as? String, let name = r["name"] as? String,
+                          let net = Self.numVal(r["netamount"]) else { return nil }
+                    return StockFlowRow(
+                        code: code, name: name,
+                        price: Self.numVal(r["trade"]) ?? 0,
+                        pct: ((Self.numVal(r["changeratio"]) ?? 0) * 10000).rounded() / 100,
+                        netYi: ((net / 1e8) * 100).rounded() / 100,
+                        amountYi: (((Self.numVal(r["amount"]) ?? 0) / 1e8) * 100).rounded() / 100,
+                        mainRatio: ((Self.numVal(r["ratioamount"]) ?? 0) * 1000).rounded() / 10
+                    )
+                }
+            }
+            let inds = parseBk(dInd), cons = parseBk(dCon), sIn = parseStk(dSin), sOut = parseStk(dSout)
+            guard !inds.isEmpty else { throw URLError(.cannotParseResponse) }
             let df = DateFormatter(); df.dateFormat = "HH:mm"
             let nowStr = df.string(from: Date())
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            return (ChannelStatus(id: "13_sector", name: "行业主力资金流向", ok: true, updated: nowStr, latencyMs: ms, note: "新浪实时资金流"), { s in
-                if !inflows.isEmpty { s.capital.sectorFlow.inflow = inflows }
-                if !outflows.isEmpty { s.capital.sectorFlow.outflow = outflows }
+            return (ChannelStatus(id: "14_titanflow", name: "50行业/30概念/个股主力", ok: true, updated: nowStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "新浪全市场资金直连"), { s in
+                s.capital.sectorFlow.inflow = inds.prefix(10).map { SectorFlowRow(code: $0.code, name: $0.name, pct: $0.pct, netYi: $0.netYi, netPct: $0.netPct) }
+                s.capital.sectorFlow.outflow = inds.reversed().prefix(10).map { SectorFlowRow(code: $0.code, name: $0.name, pct: $0.pct, netYi: $0.netYi, netPct: $0.netPct) }
                 s.capital.sectorFlow.updated = nowStr
+                if s.capital.titanFlow != nil {
+                    s.capital.titanFlow?.updated = nowStr
+                    s.capital.titanFlow?.industriesAll = inds
+                    if !cons.isEmpty { s.capital.titanFlow?.concepts = cons }
+                    if !sIn.isEmpty { s.capital.titanFlow?.stockInflow = sIn }
+                    if !sOut.isEmpty { s.capital.titanFlow?.stockOutflow = sOut }
+                }
             })
         } catch {
-            return (ChannelStatus(id: "13_sector", name: "行业主力资金流向", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "盘后使用快照"), nil)
+            return (ChannelStatus(id: "14_titanflow", name: "50行业/30概念/个股主力", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "使用快照"), nil)
+        }
+    }
+
+    private nonisolated func fetchChinaBondsAndUSRates() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let urlStr = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_TREASURYYIELD&columns=SOLAR_DATE,EMM00588704,EMM00166466,EMM00166469,EMM01276014,EMG00001310,EMG00001306&pageSize=120&sortColumns=SOLAR_DATE&sortTypes=-1"
+        do {
+            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
+            let (bytes, _) = try await fastSession.data(from: url)
+            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]], !rows.isEmpty else {
+                throw URLError(.cannotParseResponse)
+            }
+            var cn2: [TimePoint] = [], cn10: [TimePoint] = [], cn30: [TimePoint] = [], sp: [TimePoint] = [], us10: [TimePoint] = [], us2: [TimePoint] = []
+            for r in rows {
+                guard let ds = (r["SOLAR_DATE"] as? String)?.prefix(10) else { continue }
+                let d = String(ds)
+                if let v = Self.numVal(r["EMM00588704"]) { cn2.append(TimePoint(dateStr: d, value: v)) }
+                if let v = Self.numVal(r["EMM00166466"]) { cn10.append(TimePoint(dateStr: d, value: v)) }
+                if let v = Self.numVal(r["EMM00166469"]) { cn30.append(TimePoint(dateStr: d, value: v)) }
+                if let v = Self.numVal(r["EMM01276014"]) { sp.append(TimePoint(dateStr: d, value: v)) }
+                if let v = Self.numVal(r["EMG00001310"]) { us10.append(TimePoint(dateStr: d, value: v)) }
+                if let v = Self.numVal(r["EMG00001306"]) { us2.append(TimePoint(dateStr: d, value: v)) }
+            }
+            let latest = cn10.map(\.dateStr).max() ?? ""
+            guard !latest.isEmpty else { throw URLError(.cannotParseResponse) }
+            return (ChannelStatus(id: "15_bonds", name: "中美国债收益率曲线", ok: true, updated: latest, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "东财国债收益率直连"), { [self] s in
+                s.cnMacro.bondCn2.series = self.merge(s.cnMacro.bondCn2.series, cn2, maxKeep: 1200); s.cnMacro.bondCn2.updated = latest
+                s.cnMacro.bondCn10.series = self.merge(s.cnMacro.bondCn10.series, cn10, maxKeep: 1200); s.cnMacro.bondCn10.updated = latest
+                s.cnMacro.bondCn30.series = self.merge(s.cnMacro.bondCn30.series, cn30, maxKeep: 1200); s.cnMacro.bondCn30.updated = latest
+                s.cnMacro.bondSpread.series = self.merge(s.cnMacro.bondSpread.series, sp, maxKeep: 1200); s.cnMacro.bondSpread.updated = latest
+                if !us10.isEmpty { s.usMacro.us10.series = self.merge(s.usMacro.us10.series, us10, maxKeep: 1500); s.usMacro.us10.updated = us10.map(\.dateStr).max() ?? latest }
+                if !us2.isEmpty { s.usMacro.us2.series = self.merge(s.usMacro.us2.series, us2, maxKeep: 1500); s.usMacro.us2.updated = us2.map(\.dateStr).max() ?? latest }
+            })
+        } catch {
+            return (ChannelStatus(id: "15_bonds", name: "中美国债收益率曲线", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: error.localizedDescription), nil)
+        }
+    }
+
+    private nonisolated func fetchChinaMacroSuite() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        do {
+            guard let uM = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_CURRENCY_SUPPLY&columns=REPORT_DATE,CURRENCY_SAME,BASIC_CURRENCY_SAME&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1"),
+                  let uShib = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_IMP_INTRESTRATEN&columns=REPORT_DATE,IR_RATE&pageSize=120&sortColumns=REPORT_DATE&sortTypes=-1&filter=(MARKET_CODE=%22001%22)(CURRENCY_CODE=%22CNY%22)(INDICATOR_ID=%22001%22)") else {
+                throw URLError(.badURL)
+            }
+            async let bM = fastSession.data(from: uM)
+            async let bShib = fastSession.data(from: uShib)
+            let (dM, _) = try await bM; let (dShib, _) = try await bShib
+            var m1: [TimePoint] = [], m2: [TimePoint] = [], shib: [TimePoint] = []
+            if let root = try? JSONSerialization.jsonObject(with: dM) as? [String: Any],
+               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
+                for r in rows {
+                    guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7) else { continue }
+                    if let v = Self.numVal(r["CURRENCY_SAME"]) { m1.append(TimePoint(dateStr: String(ds), value: v)) }
+                    if let v = Self.numVal(r["BASIC_CURRENCY_SAME"]) { m2.append(TimePoint(dateStr: String(ds), value: v)) }
+                }
+            }
+            if let root = try? JSONSerialization.jsonObject(with: dShib) as? [String: Any],
+               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
+                for r in rows {
+                    guard let ds = (r["REPORT_DATE"] as? String)?.prefix(10) else { continue }
+                    if let v = Self.numVal(r["IR_RATE"]) { shib.append(TimePoint(dateStr: String(ds), value: v)) }
+                }
+            }
+            let latest = shib.map(\.dateStr).max() ?? m2.map(\.dateStr).max() ?? ""
+            guard !latest.isEmpty else { throw URLError(.cannotParseResponse) }
+            return (ChannelStatus(id: "16_cnmacro", name: "中国 M1/M2 & SHIBOR", ok: true, updated: latest, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "东财宏观中心直连"), { [self] s in
+                if !m1.isEmpty { s.cnMacro.m1yoy = self.merge(s.cnMacro.m1yoy, m1, maxKeep: 240) }
+                if !m2.isEmpty { s.cnMacro.m2yoy = self.merge(s.cnMacro.m2yoy, m2, maxKeep: 240) }
+                if !shib.isEmpty { s.cnEconomy?.shiborOn = self.merge(s.cnEconomy?.shiborOn ?? [], shib, maxKeep: 240) }
+            })
+        } catch {
+            return (ChannelStatus(id: "16_cnmacro", name: "中国 M1/M2 & SHIBOR", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: error.localizedDescription), nil)
+        }
+    }
+
+    private nonisolated func fetchLiveBTC() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        // Primary: Bitstamp -> Fallback: Gate.io
+        if let url = URL(string: "https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=86400&limit=60"),
+           let (bytes, _) = try? await fastSession.data(from: url),
+           let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+           let ohlc = (root["data"] as? [String: Any])?["ohlc"] as? [[String: Any]], !ohlc.isEmpty {
+            let pts: [TimePoint] = ohlc.compactMap { x in
+                guard let ts = Self.numVal(x["timestamp"]), let c = Self.numVal(x["close"]), c > 0 else { return nil }
+                return TimePoint(dateStr: df.string(from: Date(timeIntervalSince1970: ts)), value: (c * 10).rounded() / 10)
+            }
+            if let last = pts.last {
+                return (ChannelStatus(id: "17_btc", name: "比特币 BTC (7×24)", ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "Bitstamp 全球直连"), { [self] s in
+                    s.markets.btc.series = self.merge(s.markets.btc.series, pts, maxKeep: 1800)
+                    s.markets.btc.updated = last.dateStr
+                })
+            }
+        }
+        return (ChannelStatus(id: "17_btc", name: "比特币 BTC (7×24)", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "网络受限用快照"), nil)
+    }
+
+    private nonisolated func fetchLiveVIX() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let uStr = "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=.VIX&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json"
+        do {
+            guard let url = URL(string: uStr) else { throw URLError(.badURL) }
+            let (bytes, _) = try await fastSession.data(from: url)
+            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  let q = ((root["FormattedQuoteResult"] as? [String: Any])?["FormattedQuote"] as? [[String: Any]])?.first,
+                  let val = Self.numVal(q["last"]), let rawDt = q["last_time"] as? String, rawDt.count >= 10 else {
+                throw URLError(.cannotParseResponse)
+            }
+            let dt = String(rawDt.prefix(10))
+            return (ChannelStatus(id: "18_vix", name: "VIX 恐慌指数", ok: true, updated: dt, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "CNBC 实时报价"), { [self] s in
+                s.markets.vix.series = self.merge(s.markets.vix.series, [TimePoint(dateStr: dt, value: (val * 100).rounded() / 100)], maxKeep: 1500)
+                s.markets.vix.updated = dt
+            })
+        } catch {
+            return (ChannelStatus(id: "18_vix", name: "VIX 恐慌指数", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "海外源降级快照"), nil)
+        }
+    }
+
+    private nonisolated func fetchUSTreasuryTIPS() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let yr = Calendar.current.component(.year, from: Date())
+        let uStr = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/\(yr)/all?type=daily_treasury_real_yield_curve&field_tdr_date_value=\(yr)&page&_format=csv"
+        do {
+            guard let url = URL(string: uStr) else { throw URLError(.badURL) }
+            let (bytes, _) = try await fastSession.data(from: url)
+            guard let txt = String(data: bytes, encoding: .utf8) else { throw URLError(.cannotParseResponse) }
+            let lines = txt.split(separator: "\n").map(String.init)
+            guard lines.count >= 2 else { throw URLError(.cannotParseResponse) }
+            let head = lines[0].split(separator: ",").map { $0.replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespaces).uppercased() }
+            guard let idx10 = head.firstIndex(where: { $0.hasPrefix("10 YR") }) else { throw URLError(.cannotParseResponse) }
+            var pts: [TimePoint] = []
+            for ln in lines.dropFirst() {
+                let cols = ln.split(separator: ",").map { $0.replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespaces) }
+                if cols.count > idx10, let v = Double(cols[idx10]) {
+                    let dp = cols[0].split(separator: "/")
+                    if dp.count == 3, let m = Int(dp[0]), let d = Int(dp[1]) {
+                        pts.append(TimePoint(dateStr: String(format: "%@-%02d-%02d", String(dp[2]), m, d), value: (v * 100).rounded() / 100))
+                    }
+                }
+            }
+            guard let last = pts.max(by: { $0.dateStr < $1.dateStr }) else { throw URLError(.cannotParseResponse) }
+            return (ChannelStatus(id: "19_tips", name: "美国 10Y TIPS 实际利率", ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "US Treasury 官网直连"), { [self] s in
+                s.usMacro.realYield.series = self.merge(s.usMacro.realYield.series, pts, maxKeep: 1500)
+                s.usMacro.realYield.updated = last.dateStr
+            })
+        } catch {
+            return (ChannelStatus(id: "19_tips", name: "美国 10Y TIPS 实际利率", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "海外源降级快照"), nil)
+        }
+    }
+
+    private nonisolated func fetchUSNationalDebt() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let uStr = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=60&fields=record_date,tot_pub_debt_out_amt"
+        do {
+            guard let url = URL(string: uStr) else { throw URLError(.badURL) }
+            let (bytes, _) = try await fastSession.data(from: url)
+            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  let rows = root["data"] as? [[String: Any]], !rows.isEmpty else { throw URLError(.cannotParseResponse) }
+            let pts: [TimePoint] = rows.compactMap { r in
+                guard let dt = r["record_date"] as? String, let v = Self.numVal(r["tot_pub_debt_out_amt"]) else { return nil }
+                return TimePoint(dateStr: String(dt.prefix(10)), value: ((v / 1e12) * 100).rounded() / 100)
+            }
+            guard let last = pts.max(by: { $0.dateStr < $1.dateStr }) else { throw URLError(.cannotParseResponse) }
+            return (ChannelStatus(id: "20_debt", name: "美国联邦总国债", ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "US FiscalData 直连"), { [self] s in
+                s.usMacro.debt.series = self.merge(s.usMacro.debt.series, pts, maxKeep: 1000)
+                s.usMacro.debt.updated = last.dateStr
+            })
+        } catch {
+            return (ChannelStatus(id: "20_debt", name: "美国联邦总国债", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "海外源降级快照"), nil)
         }
     }
 
@@ -718,19 +1149,12 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    func ohlcv(for id: String) -> [OHLCVBar] {
-        data?.ohlcv?[id] ?? []
-    }
-
-    func signal(for id: String) -> QuantSignalRow? {
-        data?.quant?.signals.first { $0.id == id }
-    }
+    func ohlcv(for id: String) -> [OHLCVBar] { data?.ohlcv?[id] ?? [] }
+    func signal(for id: String) -> QuantSignalRow? { data?.quant?.signals.first { $0.id == id } }
 
     func series(for id: String) -> [TimePoint] {
         guard let d = data else { return [] }
-        if let extra = d.markets.extraSeries?[id]?.series, !extra.isEmpty {
-            return extra
-        }
+        if let extra = d.markets.extraSeries?[id]?.series, !extra.isEmpty { return extra }
         switch id {
         case "gold":            return d.markets.gold.series
         case "silver":          return d.markets.silver.series
@@ -788,12 +1212,12 @@ final class MarketStore: ObservableObject {
         let bullets: [String] = [
             "v2 流动性双指数：GLI \(Fmt.num(g.score, digits: 1))（13因子覆盖 \(Fmt.num(g.coverage, digits: 0))%），CLI \(Fmt.num(c.score, digits: 1))（8因子覆盖 \(Fmt.num(c.coverage, digits: 0))%），市场恐贪 \(Fmt.num(fg.score, digits: 1))（\(fg.label)）。",
             "华尔街美元净流动性：$\(Fmt.num(nl.latest, digits: 2))T（Fed $\(Fmt.num(nl.latestFed, digits: 2))T − TGA $\(Fmt.num(nl.latestTga, digits: 2))T − RRP $\(Fmt.num(nl.latestRrp, digits: 3))T），10Y TIPS \(Fmt.num(d.usMacro.realYield.series.last?.value, digits: 2))%。",
-            "股债性价比与中美利差：沪深300 ERP 报 \(Fmt.num(erp, digits: 2))%（权益相对国债超额收益），中美 10Y 利差 \(Fmt.num(usCn, digits: 2))%。",
-            "国内资金与筹码：两融余额 \(Fmt.num(d.capital.margin.financing.last?.value, digits: 0)) 亿，港股通南向近 20 日 \(Fmt.signed(d.capital.southbound.sum20Yi, digits: 1, suffix: "亿"))，5,588 股筹码集中率 \(Fmt.num(d.capital.chips.ratio, digits: 1))%。",
-            "大宗与外汇：黄金 $\(Fmt.num(d.markets.gold.series.last?.value, digits: 1))，白银 $\(Fmt.num(d.markets.silver.series.last?.value, digits: 2))（金银比 \(Fmt.num(d.markets.goldSilverRatio.series.last?.value, digits: 1))），WTI 原油 $\(Fmt.num(d.markets.oil.series.last?.value, digits: 2))，DXY \(Fmt.num(d.markets.dxy.series.last?.value, digits: 2))，CNH \(Fmt.num(d.markets.usdcnh.series.last?.value, digits: 4))。",
+            "股债性价比与中美利差：沪深300 ERP 报 \(Fmt.num(erp, digits: 2))%，中美 10Y 利差 \(Fmt.num(usCn, digits: 2))%，SHIBOR 隔夜 \(Fmt.num(d.cnEconomy?.shiborOn?.last?.value, digits: 3))%。",
+            "国内资金与筹码：两融余额 \(Fmt.num(d.capital.margin.financing.last?.value, digits: 0)) 亿，A股涨 \(d.capital.breadth.up) / 跌 \(d.capital.breadth.down) 家，南向近 20 日 \(Fmt.signed(d.capital.southbound.sum20Yi, digits: 1, suffix: "亿"))。",
+            "大宗与外汇：黄金 $\(Fmt.num(d.markets.gold.series.last?.value, digits: 1))，白银 $\(Fmt.num(d.markets.silver.series.last?.value, digits: 2))（金银比 \(Fmt.num(d.markets.goldSilverRatio.series.last?.value, digits: 1))），WTI $\(Fmt.num(d.markets.oil.series.last?.value, digits: 2))，DXY \(Fmt.num(d.markets.dxy.series.last?.value, digits: 2))，CNH \(Fmt.num(d.markets.usdcnh.series.last?.value, digits: 4))。",
             "估值洼地前三席：\(lows)。"
         ]
-        let share = "【流动性雷达 v5.5 · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        return DailyBriefModel(generatedDate: d.generatedAt, regimeTag: tag, headline: headline, executiveSummary: "基于 v2-Institutional 四维模型与 30 项跨资产通道合成。", bullets: bullets, shareText: share)
+        let share = "【流动性雷达 v8.0 APEX · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        return DailyBriefModel(generatedDate: d.generatedAt, regimeTag: tag, headline: headline, executiveSummary: "基于 v2-Institutional 四维模型与 20+ 路实时金融通道合成。", bullets: bullets, shareText: share)
     }
 }

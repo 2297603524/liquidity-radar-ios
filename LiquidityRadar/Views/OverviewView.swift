@@ -3,86 +3,87 @@ import UIKit
 
 struct OverviewView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
     @Binding var selectedTab: Int
-    @State private var drillTarget: DrillDownTarget? = nil
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let d = store.data {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 15) {
-                            marketSessionsStrip
-                            liveTickerStrip
-                            regimeHeroCard(d).staggeredAppear(0.02)
-                            titanWorkstationGrid.staggeredAppear(0.04)
-                            watchlistQuickStrip.staggeredAppear(0.06)
-                            coreBentoSection(d).staggeredAppear(0.09)
-                            macroRatiosSection(d).staggeredAppear(0.13)
-                            breadthAndSouthboundCard(d).staggeredAppear(0.16)
-                            globalQuotesCard(d).staggeredAppear(0.20)
-                            undervaluedSpotlightCard(d).staggeredAppear(0.24)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-                        .padding(.bottom, 98)
+        Group {
+            if let d = store.data {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 15) {
+                        marketSessionsStrip
+                        liveTickerStrip
+                        breakingNewsStripCard.staggeredAppear(0.01)
+                        regimeHeroCard(d).staggeredAppear(0.03)
+                        titanWorkstationGrid.staggeredAppear(0.05)
+                        watchlistQuickStrip.staggeredAppear(0.07)
+                        coreBentoSection(d).staggeredAppear(0.10)
+                        macroRatiosSection(d).staggeredAppear(0.13)
+                        breadthAndSouthboundCard(d).staggeredAppear(0.16)
+                        globalQuotesCard(d).staggeredAppear(0.20)
+                        undervaluedSpotlightCard(d).staggeredAppear(0.24)
                     }
-                    .refreshable {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        await store.refreshAll(silent: false)
-                    }
-                } else {
-                    ProgressView("加载机构快照…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 98)
                 }
-            }
-            .background(AmbientCanvasBackground())
-            .navigationTitle("流动性雷达")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    RadarToolbarControls(activeSheet: $activeSheet)
+                .refreshable {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    await store.refreshAll(silent: false)
                 }
+            } else {
+                RadarLoadingSkeletonView(rows: 6, message: "加载 v8.0 APEX 全市场机构终端…")
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .sheet(item: $drillTarget) { target in
-                DrillDownSheetView(target: target)
-                    .environmentObject(store)
-                    .environment(\.radarTheme, theme)
-                    .preferredColorScheme(theme.colorScheme)
-                    .presentationDragIndicator(.visible)
+        }
+        .background(AmbientCanvasBackground())
+        .navigationTitle("流动性雷达")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RadarToolbarControls(activeSheet: $activeSheet)
             }
         }
     }
 
     private var marketSessionsStrip: some View {
         let sessions = MarketSessionStatus.currentSessions()
-        return Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            drillTarget = .marketSessions
-        } label: {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    ForEach(sessions) { s in
-                        HStack(spacing: 5) {
-                            Circle().fill(s.isOpen ? theme.rawGreen : theme.inkMuted.opacity(0.45)).frame(width: 6.5, height: 6.5)
-                            Text(s.name).font(.system(size: 11, weight: .bold)).foregroundStyle(theme.ink)
-                            Text(s.statusText).font(.system(size: 10.5, weight: .medium)).foregroundStyle(s.isOpen ? theme.rawGreen : theme.inkMuted)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                Button {
+                    router.presentSheet(.drillDown(.marketSessions))
+                } label: {
+                    HStack(spacing: 7) {
+                        ForEach(sessions) { s in
+                            HStack(spacing: 5) {
+                                Circle().fill(s.isOpen ? theme.rawGreen : theme.inkMuted.opacity(0.45)).frame(width: 6.5, height: 6.5)
+                                Text(s.name).font(.system(size: 11, weight: .bold)).foregroundStyle(theme.ink)
+                                Text(s.statusText).font(.system(size: 10.5, weight: .medium)).foregroundStyle(s.isOpen ? theme.rawGreen : theme.inkMuted)
+                            }
+                            .padding(.horizontal, 9).padding(.vertical, 4.5)
+                            .background(Capsule().fill(theme.card).overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.8)))
                         }
-                        .padding(.horizontal, 9).padding(.vertical, 4.5)
-                        .background(Capsule().fill(theme.card).overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.8)))
                     }
+                }.buttonStyle(.plain)
+
+                Button {
+                    router.push(.dataHealthCenter)
+                } label: {
                     HStack(spacing: 4) {
+                        Circle().fill(theme.rawGreen).frame(width: 6, height: 6)
                         Text(store.lastSyncText)
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(theme.inkMuted)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(theme.inkSecondary)
                         Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.accent)
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 4.5)
-                    .background(Capsule().fill(theme.cardSecondary.opacity(0.75)))
-                }
+                    .padding(.horizontal, 9).padding(.vertical, 4.5)
+                    .background(Capsule().fill(theme.cardSecondary.opacity(0.85)))
+                }.buttonStyle(.plain)
             }
-        }.buttonStyle(.plain)
+        }
     }
 
     private var liveTickerStrip: some View {
@@ -95,7 +96,9 @@ struct OverviewView: View {
                         let pct = s.dayPct
                         let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
                         let fg = dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.inkMuted)
-                        NavigationLink { AssetDetailView(dest: asset) } label: {
+                        Button {
+                            router.push(.assetDetail(id: asset.id))
+                        } label: {
                             HStack(spacing: 6) {
                                 Text(asset.title.replacingOccurrences(of: "COMEX ", with: "").replacingOccurrences(of: "沪深300 ", with: "").replacingOccurrences(of: "指数", with: ""))
                                     .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.ink)
@@ -114,6 +117,67 @@ struct OverviewView: View {
         }
     }
 
+    // 7×24 实时财经电报快讯卡（点标题开底部抽屉，点更多 Push L2 全量快讯页）
+    private var breakingNewsStripCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                HStack(spacing: 6) {
+                    Circle().fill(theme.rawRed).frame(width: 7, height: 7)
+                    Text("7×24 实时财经电报").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("LIVE").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
+                        .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.rawRed.opacity(0.15)))
+                }
+                Spacer()
+                Button {
+                    router.push(.newsWire(initialCat: "全部"))
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("全部电报")
+                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .bold))
+                    }.font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+                }
+            }
+
+            if store.newsItems.isEmpty {
+                Button {
+                    router.push(.newsWire(initialCat: "全部"))
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "newspaper.fill").foregroundStyle(theme.accent)
+                        Text(store.isLoadingNews ? "正在直连 7×24 全球财经电报流…" : "点击查看实时宏观央行、A股与全球大宗 7×24 电报")
+                            .font(.system(size: 12)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+                    }
+                }.buttonStyle(.plain)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(Array(store.newsItems.prefix(2))) { item in
+                        Button {
+                            router.presentSheet(.newsDetail(item))
+                        } label: {
+                            HStack(alignment: .top, spacing: 7) {
+                                Text(String(item.time.suffix(8).prefix(5)))
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(item.important ? theme.rawRed : theme.accent)
+                                    .padding(.top, 1.5)
+                                Text(item.title)
+                                    .font(.system(size: 12.5, weight: item.important ? .bold : .medium))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(theme.inkMuted.opacity(0.6)).padding(.top, 3)
+                            }
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .radarCard(padding: 12)
+    }
+
     @ViewBuilder
     private func regimeHeroCard(_ d: V5Snapshot) -> some View {
         let g = d.liquidityV2.gli, c = d.liquidityV2.cli, fg = d.fearGreed
@@ -127,14 +191,23 @@ struct OverviewView: View {
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                HStack(spacing: 6) {
-                    Circle().fill(theme.accent).frame(width: 7.5, height: 7.5)
-                    Text(badge).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.accent)
-                }
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Capsule().fill(theme.accent.opacity(0.15)))
+                Button {
+                    router.push(.macroClock(initialRegime: ""))
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(theme.accent).frame(width: 7.5, height: 7.5)
+                        Text(badge).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.accent)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.accent.opacity(0.7))
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Capsule().fill(theme.accent.opacity(0.15)))
+                }.buttonStyle(.plain)
                 Spacer()
-                Text("v7.0 OMEGA").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Button {
+                    router.push(.dataHealthCenter)
+                } label: {
+                    Text("v8.0 APEX").font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                }
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -145,32 +218,29 @@ struct OverviewView: View {
             // 3 个弹簧动画环形表盘
             HStack(spacing: 8) {
                 Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { selectedTab = 1 }
+                    router.switchTabAndPush(.liquidity)
                 } label: {
                     RadialLiquidityGauge(title: "GLI 全球", value: g.score, tag: g.regime)
                 }.buttonStyle(ScalePressStyle())
 
                 Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { selectedTab = 1 }
+                    router.switchTabAndPush(.liquidity)
                 } label: {
                     RadialLiquidityGauge(title: "CLI 中国", value: c.score, tag: c.regime)
                 }.buttonStyle(ScalePressStyle())
 
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    drillTarget = .fearGreed
+                    router.presentSheet(.drillDown(.fearGreed))
                 } label: {
                     RadialLiquidityGauge(title: "市场恐贪", value: fg.score, tag: fg.label, customColor: theme.blue)
                 }.buttonStyle(ScalePressStyle())
             }
 
             HStack(spacing: 8) {
-                quickDock("doc.plaintext.fill", "机构晨报", theme.accent) { activeSheet = .brief }
-                quickDock("arrow.left.arrow.right", "叠加对比", theme.blue) { activeSheet = .compare }
-                quickDock("bell.badge.fill", "智能预警", theme.rawRed) { activeSheet = .alerts }
-                quickDock("magnifyingglass", "全库秒搜", theme.teal) { activeSheet = .search }
+                quickDock("doc.plaintext.fill", "机构晨报", theme.accent) { router.presentModal(.dailyBrief) }
+                quickDock("arrow.left.arrow.right", "叠加对比", theme.blue) { router.presentModal(.compareLab(lhs: "gold", rhs: "realYield")) }
+                quickDock("bell.badge.fill", "智能预警", theme.rawRed) { router.presentModal(.alertCenter) }
+                quickDock("magnifyingglass", "全库秒搜", theme.teal) { router.presentModal(.globalSearch) }
             }
         }
         .radarCard(highlight: true)
@@ -193,43 +263,43 @@ struct OverviewView: View {
     private var titanWorkstationGrid: some View {
         let dbStats = UniverseDB.shared.fetchStats()
         return VStack(alignment: .leading, spacing: 9) {
-            SectionHeaderRow(title: "机构量化投研终端 · v7.0 OMEGA", trailing: "5,500股 · 400+十年K线 · 策略回测")
+            SectionHeaderRow(title: "机构量化投研终端 · v8.0 APEX", trailing: "全链路多级下钻")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                NavigationLink { StockScreenerView() } label: {
-                    workstationTile(icon: "line.3.horizontal.decrease.circle.fill", title: "5,500+ 选股终端", sub: "A股+2100基金 · 7大师策略", color: theme.upRed)
+                Button { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) } label: {
+                    workstationTile(icon: "line.3.horizontal.decrease.circle.fill", title: "5,584 选股终端", sub: "A股+2121基金 · 高级筛选", color: theme.upRed)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { GlobalFlagshipsView() } label: {
-                    workstationTile(icon: "globe.asia.australia.fill", title: "全球 \(dbStats.universeCount > 0 ? "\(dbStats.universeCount)" : "400+") 旗舰池", sub: "中美港ETF · 10–16年离线K线", color: theme.blue)
+                Button { router.push(.globalFlagships(initialMarket: "ALL")) } label: {
+                    workstationTile(icon: "globe.asia.australia.fill", title: "全球 \(dbStats.universeCount > 0 ? "\(dbStats.universeCount)" : "426") 旗舰池", sub: "中美港50+ETF · 实时叠加", color: theme.blue)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { StrategyBacktestView() } label: {
+                Button { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) } label: {
                     workstationTile(icon: "waveform.path.ecg", title: "量化策略回测工坊", sub: "双均线/RSI/MACD/海龟逐笔", color: theme.accent)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { PortfolioLedgerView() } label: {
+                Button { router.push(.portfolioLedger) } label: {
                     workstationTile(icon: "briefcase.fill", title: "实盘持仓盈亏账本", sub: "中美港多币种净值实时折算", color: theme.rawGreen)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { PortfolioLabView() } label: {
+                Button { router.push(.portfolioLab) } label: {
                     workstationTile(icon: "chart.pie.fill", title: "全天候组合与压测", sub: "水下回撤 · 5情景压力测试", color: theme.teal)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { WallStreetCalculatorsView() } label: {
+                Button { router.push(.wallStreetCalculators(initialTab: 0)) } label: {
                     workstationTile(icon: "function", title: "华尔街6合1计算器", sub: "DCF/期权Greeks/凯利/久期", color: theme.purple)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { SignalScannerView() } label: {
+                Button { router.push(.signalScanner(initialTag: "全部")) } label: {
                     workstationTile(icon: "dot.radiowaves.left.and.right", title: "39资产信号雷达", sub: "RSI超卖 · MACD金叉扫描", color: theme.orange)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { CrisisMuseumView() } label: {
-                    workstationTile(icon: "building.columns.fill", title: "百年30大危机馆", sub: "1929–2026 股债金汇全案", color: theme.rawRed)
+                Button { router.push(.crisisMuseum(initialRegion: "全部")) } label: {
+                    workstationTile(icon: "building.columns.fill", title: "百年30大危机馆", sub: "1929–2026 L3 深度复盘", color: theme.rawRed)
                 }.buttonStyle(ScalePressStyle())
             }
 
             HStack(spacing: 10) {
-                NavigationLink { DCASimulatorView() } label: {
+                Button { router.push(.dcaSimulator(initialCode: "SH000300")) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar.badge.clock").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.rawGreen)
                         VStack(alignment: .leading, spacing: 1) {
@@ -240,7 +310,7 @@ struct OverviewView: View {
                     }.radarCard(padding: 11)
                 }.buttonStyle(ScalePressStyle())
 
-                NavigationLink { MacroCalendarView() } label: {
+                Button { router.push(.macroCalendar(initialRegion: "全部")) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar.day.timeline.left").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.blue)
                         VStack(alignment: .leading, spacing: 1) {
@@ -252,7 +322,7 @@ struct OverviewView: View {
                 }.buttonStyle(ScalePressStyle())
             }
 
-            NavigationLink { PlaybookView() } label: {
+            Button { router.push(.playbook(initialCat: "全部")) } label: {
                 HStack(spacing: 11) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.purple.opacity(0.16)).frame(width: 38, height: 38)
@@ -289,16 +359,36 @@ struct OverviewView: View {
     @ViewBuilder
     private var watchlistQuickStrip: some View {
         let watched = store.watchlistIds.compactMap { store.asset(for: $0) }
-        if !watched.isEmpty {
-            VStack(alignment: .leading, spacing: 9) {
-                SectionHeaderRow(title: "我的自选", trailing: "星标同步 · \(watched.count) 项")
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("我的自选 (\(watched.count))").font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
+                Spacer()
+                Button {
+                    router.presentSheet(.watchlistManager)
+                } label: {
+                    Text("管理自选 ›").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+                }
+            }.padding(.horizontal, 2)
+
+            if watched.isEmpty {
+                Button { router.presentSheet(.watchlistManager) } label: {
+                    HStack {
+                        Image(systemName: "star.circle.fill").foregroundStyle(theme.accent)
+                        Text("暂无自选资产，点击添加 45 项宏观与 K 线标的").font(.system(size: 13)).foregroundStyle(theme.inkSecondary)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                    }.radarCard(padding: 13)
+                }.buttonStyle(ScalePressStyle())
+            } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(watched) { asset in
                             let s = store.series(for: asset.id)
                             let pct = s.dayPct
                             let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
-                            NavigationLink { AssetDetailView(dest: asset) } label: {
+                            Button {
+                                router.push(.assetDetail(id: asset.id))
+                            } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 4) {
                                         Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(theme.accent)
@@ -323,12 +413,10 @@ struct OverviewView: View {
     private func coreBentoSection(_ d: V5Snapshot) -> some View {
         let ids = ["margin", "realYield", "netLiq", "gold", "silver", "oil", "vix", "btc"]
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeaderRow(title: "八大核心信号", trailing: "点入 MA/布林/对比")
+            SectionHeaderRow(title: "八大核心信号", trailing: "点入 L2 全屏 K 线")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)], spacing: 11) {
                 ForEach(ids, id: \.self) { id in
-                    if let asset = store.asset(for: id) {
-                        bentoTile(asset: asset)
-                    }
+                    if let asset = store.asset(for: id) { bentoTile(asset: asset) }
                 }
             }
         }
@@ -341,9 +429,7 @@ struct OverviewView: View {
             SectionHeaderRow(title: "核心比价与股债利差", trailing: "ERP · 利差 · 金银/铜金比")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)], spacing: 11) {
                 ForEach(ids, id: \.self) { id in
-                    if let asset = store.asset(for: id) {
-                        bentoTile(asset: asset)
-                    }
+                    if let asset = store.asset(for: id) { bentoTile(asset: asset) }
                 }
             }
         }
@@ -354,7 +440,9 @@ struct OverviewView: View {
         let pct = s.dayPct
         let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
         let col = theme.semanticColor(asset.accentHex)
-        return NavigationLink { AssetDetailView(dest: asset) } label: {
+        return Button {
+            router.push(.assetDetail(id: asset.id))
+        } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 5) {
                     RoundedRectangle(cornerRadius: 2).fill(col).frame(width: 3, height: 12)
@@ -380,8 +468,7 @@ struct OverviewView: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeaderRow(title: "A 股实时宽度与南向资金", trailing: "点入看60日流水 ›")
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                drillTarget = .breadthAndSouthbound
+                router.presentSheet(.drillDown(.breadthAndSouthbound))
             } label: {
                 VStack(alignment: .leading, spacing: 11) {
                     HStack(spacing: 0) {
@@ -401,7 +488,15 @@ struct OverviewView: View {
 
                     HStack {
                         Text("涨 \(br.up) 家 (\(Fmt.num(br.upRatio, digits: 1))%)").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.upRed)
+                        if let lu = br.limitUp, lu > 0 {
+                            Text("涨停 \(lu)").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(theme.upRed)
+                                .padding(.horizontal, 5).padding(.vertical, 1.5).background(Capsule().fill(theme.upRed.opacity(0.14)))
+                        }
                         Spacer()
+                        if let ld = br.limitDown, ld > 0 {
+                            Text("跌停 \(ld)").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(theme.downGreen)
+                                .padding(.horizontal, 5).padding(.vertical, 1.5).background(Capsule().fill(theme.downGreen.opacity(0.14)))
+                        }
                         Text("跌 \(br.down) 家").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.downGreen)
                     }
                     GeometryReader { geo in
@@ -418,22 +513,28 @@ struct OverviewView: View {
     @ViewBuilder
     private func globalQuotesCard(_ d: V5Snapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeaderRow(title: "全球 15 大跨资产盘口", trailing: "全量可点看细分详情")
+            HStack {
+                Text("全球 15 大跨资产盘口").font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
+                Spacer()
+                Button {
+                    router.push(.globalQuotesBoard(initialRegion: "全部"))
+                } label: {
+                    Text("全屏筛选 ›").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+                }
+            }.padding(.horizontal, 2)
+
             VStack(spacing: 0) {
-                ForEach(Array(d.markets.quotes.enumerated()), id: \.element.id) { idx, row in
-                    if let aid = store.assetId(forQuoteCode: row.code), let dest = store.asset(for: aid) {
-                        NavigationLink { AssetDetailView(dest: dest) } label: {
-                            quoteRowContent(row, linked: true)
-                        }.buttonStyle(.plain)
-                    } else {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            drillTarget = .globalQuote(row)
-                        } label: {
-                            quoteRowContent(row, linked: true)
-                        }.buttonStyle(.plain)
-                    }
-                    if idx < d.markets.quotes.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }
+                ForEach(Array(d.markets.quotes.prefix(10).enumerated()), id: \.element.id) { idx, row in
+                    Button {
+                        if let aid = store.assetId(forQuoteCode: row.code) {
+                            router.push(.assetDetail(id: aid))
+                        } else {
+                            router.presentSheet(.drillDown(.globalQuote(row)))
+                        }
+                    } label: {
+                        quoteRowContent(row, linked: true)
+                    }.buttonStyle(.plain)
+                    if idx < min(d.markets.quotes.count, 10) - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }
                 }
             }.radarCard(padding: 4)
         }
@@ -454,17 +555,28 @@ struct OverviewView: View {
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.65))
             }
         }
-        .padding(.vertical, 9.5).padding(.horizontal, 14)
+        .padding(.vertical, 9.5).padding(.horizontal, 14).contentShape(Rectangle())
     }
 
     @ViewBuilder
     private func undervaluedSpotlightCard(_ d: V5Snapshot) -> some View {
         let lowList = d.eva.items.filter { $0.pe > 0 }.sorted { $0.pePct < $1.pePct }.prefix(6)
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeaderRow(title: "估值洼地 Top 6", trailing: "PE 历史分位最低")
+            HStack {
+                Text("估值洼地 Top 6").font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
+                Spacer()
+                Button {
+                    router.switchTabAndPush(.macro)
+                } label: {
+                    Text("全部 63 只 ›").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+                }
+            }.padding(.horizontal, 2)
+
             VStack(spacing: 0) {
                 ForEach(Array(lowList.enumerated()), id: \.element.id) { idx, item in
-                    NavigationLink { ValuationDetailView(item: item) } label: {
+                    Button {
+                        router.push(.valuationDetail(code: item.code))
+                    } label: {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink)
@@ -477,7 +589,7 @@ struct OverviewView: View {
                                 ProgressBarSlim(ratio: item.pePct / 100.0, color: theme.zoneColor(item.zone)).frame(width: 66, height: 5)
                             }
                             Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.6))
-                        }.padding(.vertical, 11).padding(.horizontal, 14)
+                        }.padding(.vertical, 11).padding(.horizontal, 14).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     if idx < lowList.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }
                 }

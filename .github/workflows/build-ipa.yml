@@ -33,7 +33,7 @@ jobs:
           fi
           xcodegen --version
 
-      - name: Decompress v7.0 SQLite Universe DB & Generate Xcode project
+      - name: Decompress v8.0 SQLite Universe DB & Generate Xcode project
         run: |
           if [ -f LiquidityRadar/Resources/titan_universe.db.gz ]; then
             gunzip -kf LiquidityRadar/Resources/titan_universe.db.gz
@@ -63,23 +63,23 @@ jobs:
           file "$APP_PATH/LiquidityRadar"
           ls -lh "$APP_PATH/baseline.json"
           ls -lh "$APP_PATH/titan_universe.db"
-          rm -rf Payload LiquidityRadar-v7.0.0.ipa
+          rm -rf Payload LiquidityRadar-v8.0.0.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry LiquidityRadar-v7.0.0.ipa Payload
-          ls -lh LiquidityRadar-v7.0.0.ipa
+          zip -qry LiquidityRadar-v8.0.0.ipa Payload
+          ls -lh LiquidityRadar-v8.0.0.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LiquidityRadar-IPA
-          path: LiquidityRadar-v7.0.0.ipa
+          path: LiquidityRadar-v8.0.0.ipa
           retention-days: 90
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v7.0.${{ github.run_number }}
-          name: "流动性雷达 v7.0 OMEGA 全市场机构重器旗舰版 (v7.0.${{ github.run_number }})"
-          body: "v7.0 OMEGA 史诗级扩容（原生内嵌 60MB+ 真实离线 SQLite 全市场金融数据库）：1) 全市场 5,500+ A股 + 2,100+ ETF/LOF 毫秒级多因子选股器（7大师策略+全量真K线）；2) 全球 420+ 旗舰龙头（A股160+美股135+港股50+60ETF+18商品外汇）超 100 万根 10-16 年真实日OHLCV离线K线；3) 单标的量化策略回测工坊（双均线/RSI/MACD/海龟20-10+逐笔交割单）；4) 多币种实盘持仓与盈亏账本；5) 华尔街6合1计算器（DCF敏感性矩阵/期权Black-Scholes五大Greeks/FIRE/凯利/债券久期/补仓摊薄）；6) 全球30大历史金融危机博物馆(1929-2026) + 28项全球央行宏观日历 + 60章离线机构投研书库。未签名纯原生 SwiftUI ARM64 .ipa。"
-          files: LiquidityRadar-v7.0.0.ipa
+          tag_name: v8.0.${{ github.run_number }}
+          name: "流动性雷达 v8.0 APEX 全市场多级路由机构终端 (v8.0.${{ github.run_number }})"
+          body: "v8.0 APEX 全面重塑（纯原生 SwiftUI + 64.7MB 内嵌真离线全市场 SQLite）：1) 全局强类型多级路由 AppRouter（5 独立 NavigationPath 栈 + 24 条 Push 路由 + Bottom Sheet + Full-Screen Modal，0 死链 0 TODO）；2) 完整 L1→L2→L3→L4→L5 多级下钻（50 行业/30 概念板块成分股→个股 10 年 K 线→策略回测、30 危机全案深度页、60 章投研百科深度页、全屏横竖屏沉浸 K 线）；3) 全关键二级页补齐多条件筛选面板与空状态/骨架屏/错误重试横幅；4) 20 路原生并发防停更实时引擎（含 7×24 财经快讯流、全A精确涨跌/涨停跌停宽度、SHIBOR/GDP/新增信贷、50 港股旗舰全量补齐、美股前复权修正、实时多市场盘口叠加与 K 线尾盘自动拼接、数据保鲜健康巡检中心）。未签名纯原生 SwiftUI ARM64 .ipa。"
+          files: LiquidityRadar-v8.0.0.ipa

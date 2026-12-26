@@ -22,12 +22,14 @@ final class PortfolioLedgerStore: ObservableObject {
 
     private func load() {
         if let raw = UserDefaults.standard.data(forKey: key),
-           let decoded = try? JSONDecoder().decode([PortfolioPosition].self, from: raw),
-           !decoded.isEmpty {
+           let decoded = try? JSONDecoder().decode([PortfolioPosition].self, from: raw) {
             positions = decoded
             return
         }
-        // 首次启动预置示例机构全天候持仓（用户可自由增删改）
+        restoreSamplePortfolio()
+    }
+
+    func restoreSamplePortfolio() {
         positions = [
             PortfolioPosition(symbol: "sh600519", name: "贵州茅台", market: "CN", shares: 100, costPrice: 1450.0),
             PortfolioPosition(symbol: "sh518880", name: "黄金ETF", market: "ETF", shares: 20000, costPrice: 5.85),
@@ -66,11 +68,12 @@ final class PortfolioLedgerStore: ObservableObject {
 
 struct PortfolioLedgerView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @ObservedObject private var ledger = PortfolioLedgerStore.shared
     @Environment(\.radarTheme) private var theme
     var hidesDock: Bool = true
 
-    @State private var showAddSheet: Bool = false
+    @State private var marketFilter: String = "ALL"
 
     private func fxToCNY(_ market: String) -> Double {
         let usdcnh = store.series(for: "usdcnh").last?.value ?? 7.20
@@ -81,32 +84,36 @@ struct PortfolioLedgerView: View {
         }
     }
 
-    private func livePrice(for pos: PortfolioPosition) -> (price: Double, pct: Double) {
+    private func livePrice(for pos: PortfolioPosition) -> (price: Double, pct: Double, isLive: Bool) {
+        if let live = store.liveQuote(for: pos.symbol) {
+            return (live.price, live.pct, true)
+        }
         let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: pos.symbol)
         if let hit = u.first(where: { $0.symbol == pos.symbol }) {
-            return (hit.price, hit.pct1d)
+            return (hit.price, hit.pct1d, false)
         }
         let cn = UniverseDB.shared.queryCNStocks(query: pos.symbol, preset: .hotAmount, sort: .amountDesc, limit: 5)
         if let hit = cn.first(where: { $0.symbol == pos.symbol || $0.code == pos.symbol }) {
-            return (hit.price, hit.pct)
+            return (hit.price, hit.pct, false)
         }
         let fn = UniverseDB.shared.queryCNFunds(query: pos.symbol, limit: 5)
         if let hit = fn.first(where: { $0.symbol == pos.symbol || $0.code == pos.symbol }) {
-            return (hit.price, hit.pct)
+            return (hit.price, hit.pct, false)
         }
-        return (pos.costPrice, 0.0)
+        return (pos.costPrice, 0.0, false)
     }
 
     var body: some View {
-        let evaluated = ledger.positions.map { pos -> (pos: PortfolioPosition, px: Double, pct: Double, mvCny: Double, costCny: Double, pnlCny: Double, retPct: Double) in
-            let (px, pct) = livePrice(for: pos)
+        let evaluated = ledger.positions.map { pos -> (pos: PortfolioPosition, px: Double, pct: Double, isLive: Bool, mvCny: Double, costCny: Double, pnlCny: Double, retPct: Double) in
+            let (px, pct, isLive) = livePrice(for: pos)
             let fx = fxToCNY(pos.market)
             let mv = pos.shares * px * fx
             let cost = pos.shares * pos.costPrice * fx
             let pnl = mv - cost
             let ret = cost > 0 ? (pnl / cost * 100.0) : 0
-            return (pos, px, pct, mv, cost, pnl, ret)
+            return (pos, px, pct, isLive, mv, cost, pnl, ret)
         }
+        let shown = marketFilter == "ALL" ? evaluated : evaluated.filter { $0.pos.market == marketFilter }
         let totalMv = evaluated.map(\.mvCny).reduce(0, +)
         let totalCost = evaluated.map(\.costCny).reduce(0, +)
         let totalPnl = totalMv - totalCost
@@ -119,14 +126,12 @@ struct PortfolioLedgerView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // 账户总资产卡片
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("跨市场多币种总资产（折合人民币）").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
                         Spacer()
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            showAddSheet = true
+                            router.presentSheet(.addPosition(symbol: nil))
                         } label: {
                             Label("记一笔", systemImage: "plus.circle.fill")
                                 .font(.system(size: 12, weight: .bold)).foregroundStyle(theme.onAccent)
@@ -160,51 +165,80 @@ struct PortfolioLedgerView: View {
                     }
                 }.radarCard(highlight: true)
 
-                SectionHeaderRow(title: "持仓明细（点入直达 10 年 K 线与策略回测）", trailing: "自动按实时汇率折算")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach([("ALL", "全部市场"), ("CN", "A股"), ("ETF", "场内ETF"), ("HK", "港股"), ("US", "美股")], id: \.0) { code, lbl in
+                            let active = marketFilter == code
+                            Button { marketFilter = code } label: {
+                                Text(lbl).font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                    .padding(.horizontal, 12).padding(.vertical, 6.5)
+                                    .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                            }
+                        }
+                    }
+                }
 
-                LazyVStack(spacing: 10) {
-                    ForEach(evaluated, id: \.pos.id) { row in
-                        let cur = row.pos.market == "US" ? "$" : (row.pos.market == "HK" ? "HK$" : "¥")
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                NavigationLink {
-                                    UniverseStockDetailView(
-                                        symbol: row.pos.symbol, title: row.pos.name,
-                                        subtitle: "\(row.pos.market) · 持仓 \(Fmt.num(row.pos.shares, digits: 0)) 股 · 成本 \(cur)\(Fmt.num(row.pos.costPrice, digits: 2))",
-                                        market: row.pos.market, currency: cur, price: row.px, pct: row.pct,
-                                        extraMeta: [
-                                            ("持仓市值(CNY)", "¥\(Fmt.num(row.mvCny, digits: 0))"),
-                                            ("持仓盈亏(CNY)", Fmt.signed(row.pnlCny, digits: 0, suffix: "元")),
-                                            ("成本价", "\(cur)\(Fmt.num(row.pos.costPrice, digits: 2))"),
-                                            ("现价", "\(cur)\(Fmt.num(row.px, digits: 2))")
-                                        ]
-                                    )
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 5) {
-                                            Text(row.pos.name).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-                                            Text(row.pos.market).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.accent)
-                                                .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.accent.opacity(0.15)))
+                SectionHeaderRow(title: "持仓明细（点入直达 10 年 K 线与策略回测）", trailing: "实时价+汇率折算")
+
+                if shown.isEmpty {
+                    RadarEmptyStateView(
+                        icon: "briefcase",
+                        title: ledger.positions.isEmpty ? "持仓账本暂无记录" : "该市场下暂无持仓",
+                        message: ledger.positions.isEmpty
+                            ? "点击「记一笔」录入中美港个股或 ETF 持仓，即可自动实时折算总资产与多币种盈亏。"
+                            : "当前筛选市场下没有持仓记录，可切换至「全部市场」或新增一笔记录。",
+                        primaryTitle: ledger.positions.isEmpty ? "记入第一笔持仓" : "查看全部市场",
+                        primaryAction: {
+                            if ledger.positions.isEmpty { router.presentSheet(.addPosition(symbol: nil)) }
+                            else { marketFilter = "ALL" }
+                        },
+                        secondaryTitle: ledger.positions.isEmpty ? "载入示例组合" : "新增持仓",
+                        secondaryAction: {
+                            if ledger.positions.isEmpty { ledger.restoreSamplePortfolio() }
+                            else { router.presentSheet(.addPosition(symbol: nil)) }
+                        }
+                    )
+                } else {
+                    LazyVStack(spacing: 10) {
+                        ForEach(shown, id: \.pos.id) { row in
+                            let cur = row.pos.market == "US" ? "$" : (row.pos.market == "HK" ? "HK$" : "¥")
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Button {
+                                        router.push(.universeStockDetail(
+                                            symbol: row.pos.symbol, title: row.pos.name,
+                                            subtitle: "\(row.pos.market) · 持仓 \(Fmt.num(row.pos.shares, digits: 0)) 股 · 成本 \(cur)\(Fmt.num(row.pos.costPrice, digits: 2))",
+                                            market: row.pos.market, currency: cur, price: row.px, pct: row.pct
+                                        ))
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 5) {
+                                                Text(row.pos.name).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                                                Text(row.pos.market).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.accent)
+                                                    .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.accent.opacity(0.15)))
+                                                if row.isLive { Circle().fill(theme.rawGreen).frame(width: 5.5, height: 5.5) }
+                                            }
+                                            Text("\(row.pos.symbol) · \(Fmt.num(row.pos.shares, digits: 0))股 · 成本 \(cur)\(Fmt.num(row.pos.costPrice, digits: 2)) → 现价 \(cur)\(Fmt.num(row.px, digits: 2))")
+                                                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                         }
-                                        Text("\(row.pos.symbol) · \(Fmt.num(row.pos.shares, digits: 0))股 · 成本 \(cur)\(Fmt.num(row.pos.costPrice, digits: 2)) → 现价 \(cur)\(Fmt.num(row.px, digits: 2))")
-                                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                    }.buttonStyle(.plain)
+                                    Spacer()
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        ledger.remove(id: row.pos.id)
+                                    } label: {
+                                        Image(systemName: "trash").font(.system(size: 12.5)).foregroundStyle(theme.inkMuted.opacity(0.75))
                                     }
-                                }.buttonStyle(.plain)
-                                Spacer()
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    ledger.remove(id: row.pos.id)
-                                } label: {
-                                    Image(systemName: "trash").font(.system(size: 12.5)).foregroundStyle(theme.inkMuted.opacity(0.75))
                                 }
-                            }
 
-                            HStack {
-                                Text("折合市值 ¥\(Fmt.num(row.mvCny, digits: 0))").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                                Spacer()
-                                DeltaPill(text: "\(Fmt.signed(row.pnlCny, digits: 0, suffix: "元")) (\(Fmt.signed(row.retPct, digits: 1, suffix: "%")))", direction: row.pnlCny >= 0 ? 1 : -1)
-                            }
-                        }.radarCard(padding: 13)
+                                HStack {
+                                    Text("折合市值 ¥\(Fmt.num(row.mvCny, digits: 0))").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                    Spacer()
+                                    DeltaPill(text: "\(Fmt.signed(row.pnlCny, digits: 0, suffix: "元")) (\(Fmt.signed(row.retPct, digits: 1, suffix: "%")))", direction: row.pnlCny >= 0 ? 1 : -1)
+                                }
+                            }.radarCard(padding: 13)
+                        }
                     }
                 }
             }
@@ -212,22 +246,24 @@ struct PortfolioLedgerView: View {
             .padding(.top, 10)
             .padding(.bottom, hidesDock ? 36 : 98)
         }
+        .refreshable {
+            await store.refreshLiveBatchQuotes(symbols: ledger.positions.map { ($0.symbol, $0.market) })
+        }
         .background(AmbientCanvasBackground())
         .navigationTitle("实盘持仓与盈亏账本")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
-        .sheet(isPresented: $showAddSheet) {
-            AddPositionSheet()
-                .environment(\.radarTheme, theme)
-                .preferredColorScheme(theme.colorScheme)
-                .presentationDragIndicator(.visible)
+        .task {
+            await store.refreshLiveBatchQuotes(symbols: ledger.positions.map { ($0.symbol, $0.market) })
         }
     }
 }
 
-private struct AddPositionSheet: View {
+struct AddPositionSheet: View {
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+
+    var initialSymbol: String? = nil
 
     @State private var search: String = ""
     @State private var selectedSymbol: String = "sh600519"
@@ -237,14 +273,14 @@ private struct AddPositionSheet: View {
     @State private var costStr: String = "1500"
 
     private var matches: [UniverseAssetItem] {
-        Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", query: search, sortBy: "trend").prefix(12))
+        Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", query: search, sortBy: "trend").prefix(14))
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 13) {
-                    TextField("搜索全球 320+ 旗舰标的（如 NVDA、茅台、腾讯、黄金ETF）", text: $search)
+                    TextField("搜索全球 426 旗舰标的（如 NVDA、茅台、腾讯、黄金ETF）", text: $search)
                         .padding(11).background(RoundedRectangle(cornerRadius: 11).fill(theme.cardSecondary)).foregroundStyle(theme.ink)
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -300,6 +336,13 @@ private struct AddPositionSheet: View {
             .navigationTitle("新增持仓记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("取消") { dismiss() } } }
+            .onAppear {
+                if let sym = initialSymbol, !sym.isEmpty,
+                   let hit = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first {
+                    selectedSymbol = hit.symbol; selectedName = hit.name; selectedMarket = hit.market
+                    costStr = Fmt.num(hit.price, digits: 2).replacingOccurrences(of: ",", with: "")
+                }
+            }
         }
     }
 }
