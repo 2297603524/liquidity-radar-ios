@@ -81,15 +81,27 @@ struct RootTabView: View {
                 visitedTabs.insert(newTab)
             }
 
-            // 奢华悬浮毛玻璃底部 Dock（Push 二级/三级页时丝滑缩放下沉退场，返回 L1 弹性回归）
+            // 底部柔和渐隐遮罩（彻底杜绝滚动内容从悬浮液体玻璃胶囊下方露字）
+            if !dockHidden {
+                LinearGradient(
+                    colors: [theme.bg.opacity(0.0), theme.bg.opacity(0.86), theme.bg],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 108)
+                .frame(maxWidth: .infinity)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+            }
+
+            // 奢华悬浮液体玻璃底部 Dock（唯一保留真实硬件 .ultraThinMaterial 的底部浮岛，锁满 120fps）
             floatingGlassDock
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
-                .scaleEffect(dockHidden ? 0.90 : 1.0)
                 .offset(y: dockHidden ? 118 : 0)
                 .opacity(dockHidden ? 0 : 1)
                 .allowsHitTesting(!dockHidden)
-                .animation(RadarMotion.fluid, value: dockHidden)
+                .animation(RadarMotion.snappy, value: dockHidden)
         }
         .overlay(alignment: .top) {
             if let msg = store.toastMessage {
@@ -167,11 +179,8 @@ struct RootTabView: View {
                     }
             }
             .opacity(isActive ? 1 : 0)
-            .scaleEffect(isActive ? 1.0 : 0.992)
-            .offset(x: isActive ? 0 : (-tabDirection * 10))
             .allowsHitTesting(isActive)
             .zIndex(isActive ? 1 : 0)
-            .animation(RadarMotion.snappy, value: router.selectedTab)
         }
     }
 
@@ -183,9 +192,7 @@ struct RootTabView: View {
                     if router.selectedTab != tab {
                         UISelectionFeedbackGenerator().selectionChanged()
                         dockState.reset()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
-                            router.selectedTab = tab
-                        }
+                        router.selectedTab = tab
                     } else {
                         // 再次点击当前 Tab：一键返回该 Tab 根目录（顶级金融 App 标准交互）
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -195,58 +202,24 @@ struct RootTabView: View {
                     VStack(spacing: 3.5) {
                         Image(systemName: tab.icon)
                             .font(.system(size: 16.5, weight: active ? .bold : .medium))
-                            .scaleEffect(active ? 1.14 : 1.0)
-                            .offset(y: active ? -1.5 : 0)
                         Text(tab.title)
                             .font(.system(size: 10, weight: active ? .bold : .medium))
                             .lineLimit(1)
                     }
                     .foregroundStyle(active ? theme.accent : theme.inkMuted)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 7.5)
                     .background {
                         if active {
                             Capsule()
-                                .fill(.ultraThinMaterial)
+                                .fill(theme.accent.opacity(theme.isDark ? 0.20 : 0.14))
                                 .overlay(
-                                    Capsule()
-                                        .fill(
-                                            LinearGradient(
-                                                colors: [
-                                                    theme.accent.opacity(theme.isDark ? 0.30 : 0.22),
-                                                    theme.accent.opacity(theme.isDark ? 0.14 : 0.10)
-                                                ],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            )
-                                        )
+                                    Capsule().strokeBorder(theme.accent.opacity(0.32), lineWidth: 0.8)
                                 )
-                                .overlay(
-                                    Capsule()
-                                        .fill(
-                                            LinearGradient(
-                                                colors: [Color.white.opacity(theme.isDark ? 0.24 : 0.65), Color.clear],
-                                                startPoint: .top,
-                                                endPoint: .center
-                                            )
-                                        )
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            LinearGradient(
-                                                colors: [theme.accent.opacity(0.70), theme.glassRimMid, theme.accent.opacity(0.30)],
-                                                startPoint: .topLeading,
-                                                endPoint: .bottomTrailing
-                                            ),
-                                            lineWidth: 1.0
-                                        )
-                                )
-                                .shadow(color: theme.accent.opacity(0.28), radius: 8, x: 0, y: 2)
                                 .matchedGeometryEffect(id: "dockPill", in: dockNS)
                         }
                     }
-                    .animation(RadarMotion.elastic, value: active)
+                    .animation(RadarMotion.snappy, value: active)
                 }
                 .buttonStyle(.plain)
             }

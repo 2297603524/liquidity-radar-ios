@@ -34,24 +34,19 @@ struct MacroView: View {
                             selection: $segment
                         )
 
-                        Group {
-                            if segment == 0 {
-                                valuationSection(d.eva)
-                            } else if segment == 1 {
-                                chinaEconomySection(d.cnEconomy, d.cnMacro)
-                            } else if segment == 2 {
-                                usRatesAndFedSection(d.usMacro, d.fed)
-                            } else {
-                                quantHubSection(d.quant)
-                            }
+                        if segment == 0 {
+                            valuationSection(d.eva)
+                        } else if segment == 1 {
+                            chinaEconomySection(d.cnEconomy, d.cnMacro)
+                        } else if segment == 2 {
+                            usRatesAndFedSection(d.usMacro, d.fed)
+                        } else {
+                            quantHubSection(d.quant)
                         }
-                        .id(segment)
-                        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
-                        .animation(RadarMotion.fluid, value: segment)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                    .padding(.bottom, 98)
+                    .padding(.bottom, 118)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await store.refreshAll(silent: false) }
@@ -629,87 +624,55 @@ struct MacroView: View {
             }.buttonStyle(ScalePressStyle())
         }
 
-        VStack(spacing: 11) {
-            Button { router.push(.aSharePanorama(initialTab: 0)) } label: {
-                hubRow(icon: "flame.circle.fill", title: "A 股全市场全景中心（涨停/两融/预告/筹码/分红/解禁/IPO）", desc: "7 大 A 股机构数据池 + 5,504 只个股 12 季财报与实时五档分时/F10/十大股东/公告研报", color: theme.upRed)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.aShareDeepHub(initialTab: 0)) } label: {
-                hubRow(icon: "binoculars.circle.fill", title: "A 股机构深水区（可转债/调研/券商预期/回购/高管/北向/排雷）", desc: "304 只双低可转债 · 机构扎堆调研 · 2,355 股券商一致预期 · 股份回购 · 质押与商誉排雷", color: theme.purple)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.globalDataHub(initialTab: 0)) } label: {
-                hubRow(icon: "building.columns.circle.fill", title: "全球 12 大央行利率与主权国债矩阵", desc: "美联储/中/欧/日/英/瑞/加/澳/印/巴/韩/墨 政策利率、10Y主权债、通胀与政策立场全景", color: theme.accent)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.globalDataHub(initialTab: 1)) } label: {
-                hubRow(icon: "flame.fill", title: "境内外 47 大宗商品与股指/国债期货全谱系", desc: "中债10Y/30Y期货 · IF/IH/IC/IM · 金银油铜铝锌镍锡 · 螺纹铁矿双焦 · 碳酸锂/欧线集运 11 大赛道", color: theme.orange)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.globalDataHub(initialTab: 2)) } label: {
-                hubRow(icon: "bitcoinsign.circle.fill", title: "Top 16 主流加密货币 7×24 实时全景", desc: "BTC/ETH/SOL/BNB/XRP/DOGE/ADA/SUI/LINK/AVAX 等 16 大主流币千日 K 线 + 7×24 实时缝合", color: theme.purple)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.globalDataHub(initialTab: 3)) } label: {
-                hubRow(icon: "bolt.shield.fill", title: "A 股实时龙虎榜 Top 50 & 大宗交易折溢价", desc: "游资与机构席位净买额、上榜原因与大宗交易折溢价率，一键实时直连东财数据中心", color: theme.upRed)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.newsWire(initialCat: "全部")) } label: {
-                hubRow(icon: "newspaper.fill", title: "7×24 全球实时财经电报流", desc: "宏观央行 / A股港股 / 美股 / 大宗外汇秒级电报，支持重磅筛选与一键直达 K 线", color: theme.rawRed)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) } label: {
-                hubRow(icon: "line.3.horizontal.decrease.circle.fill", title: "全市场 5,504 A股与 2,041 基金选股器", desc: "离线 SQLite + 实时盘口叠加：多维筛选抽屉 + 7 大师策略 + 真实日 K 线解剖", color: theme.upRed)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.globalFlagships(initialMarket: "ALL")) } label: {
-                hubRow(icon: "globe.asia.australia.fill", title: "全球 527 旗舰龙头 10–16 年 K 线库", desc: "A股159 + 美股全球ETF 168 + 港股80 + 60A股ETF + 47期货外汇 + 16加密 · 128万根离线K线", color: theme.blue)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) } label: {
-                hubRow(icon: "waveform.path.ecg", title: "单标的量化交易策略回测工坊", desc: "双均线 / RSI均值回归 / MACD金叉 / 海龟20-10突破逐日撮合 + 逐笔交割单", color: theme.accent)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.portfolioLedger) } label: {
-                hubRow(icon: "briefcase.fill", title: "多币种实盘持仓与盈亏记账本", desc: "自由录入中美港 ETF 与个股持仓，按实时价格与离岸汇率自动汇总总市值与盈亏", color: theme.rawGreen)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.wallStreetCalculators(initialTab: 0)) } label: {
-                hubRow(icon: "function", title: "华尔街 6 合 1 机构金融计算器套件", desc: "DCF 现金流估值敏感性矩阵 · 期权 Black-Scholes 五大 Greeks · 凯利公式 · 债券久期 · FIRE", color: theme.purple)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.crisisMuseum(initialRegion: "全部")) } label: {
-                hubRow(icon: "building.columns.fill", title: "全球 30 大历史金融危机博物馆 (1929–2026)", desc: "全屏 L3 复盘大萧条、70s滞胀、08次贷、15股灾、20熔断、22加息与924反转", color: theme.rawRed)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.macroCalendar(initialRegion: "全部")) } label: {
-                hubRow(icon: "calendar.day.timeline.left", title: "全球央行与宏观经济重大事件日历", desc: "28 项中美欧日核心宏观催化剂（FOMC/非农/CPI/LPR/PMI/BOJ）解读与资产直连", color: theme.teal)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.portfolioLab) } label: {
-                hubRow(icon: "chart.pie.fill", title: "华尔街组合回测与宏观压力测试", desc: "桥水全天候 / 60-40 / 杠铃策略真实历史净值、水下回撤与 5 大极端宏观冲击测试", color: theme.accent)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.signalScanner(initialTag: "全部")) } label: {
-                hubRow(icon: "dot.radiowaves.left.and.right", title: "全市场 39 资产量化信号扫描雷达", desc: "自动识别多头突破、MACD金叉、RSI超卖黄金坑，含多维筛选面板与夏普排序", color: theme.orange)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.dcaSimulator(initialCode: "SH000300")) } label: {
-                hubRow(icon: "calendar.badge.clock", title: "10 年指数估值智能定投模拟器", desc: "基于无未来函数历史 PE 分位，实测低估倍投 vs 普通等额定投的超额复利", color: theme.rawGreen)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.macroClock(initialRegime: "")) } label: {
-                hubRow(icon: "dial.high.fill", title: "GLI × CLI 流动性四象限周期时钟", desc: "2021–2026 真实历史同象限大类资产未来 60 日平均收益与胜率统计", color: theme.blue)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.playbook(initialCat: "全部")) } label: {
-                hubRow(icon: "book.closed.fill", title: "机构宏观与量化投研百科书库（60 章）", desc: "全屏 L3 精读：覆盖流动性、股票DCF、微观结构、债券久期、量化策略与行为金融", color: theme.purple)
-            }.buttonStyle(ScalePressStyle())
-
-            Button { router.push(.dataHealthCenter) } label: {
-                hubRow(icon: "checkmark.shield.fill", title: "26 路实时数据鲜度与通道诊断中心", desc: "实时审计全站 15 大金融数据集更新日期、延迟毫秒数与一键全量强刷", color: theme.teal)
-            }.buttonStyle(ScalePressStyle())
+        SectionHeaderRow(title: "全市场数据终端", trailing: "341MB 真库 · 实时直连")
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            hubTile("flame.circle.fill", "A 股全市场全景", "涨停 · 两融 · 预告 · 筹码", theme.upRed) { router.push(.aSharePanorama(initialTab: 0)) }
+            hubTile("binoculars.circle.fill", "A 股机构深水区", "转债 · 调研 · 预期 · 排雷", theme.purple) { router.push(.aShareDeepHub(initialTab: 0)) }
+            hubTile("building.columns.circle.fill", "全球央行与债市", "12 大央行 · 10Y 主权债", theme.accent) { router.push(.globalDataHub(initialTab: 0)) }
+            hubTile("flame.fill", "境内外 46 期货", "中债 · 股指 · 商品 · 外汇", theme.orange) { router.push(.globalDataHub(initialTab: 1)) }
+            hubTile("bitcoinsign.circle.fill", "Top 16 加密货币", "7×24 实时 K 线全景", theme.purple) { router.push(.globalDataHub(initialTab: 2)) }
+            hubTile("bolt.shield.fill", "龙虎榜 & 大宗交易", "机构席位与折溢价实时榜", theme.upRed) { router.push(.globalDataHub(initialTab: 3)) }
+            hubTile("line.3.horizontal.decrease.circle.fill", "5,504 A股选股器", "含 2,041 基金 · 10大策略", theme.upRed) { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) }
+            hubTile("globe.asia.australia.fill", "527 全球旗舰池", "美169 · 港80 · A157", theme.blue) { router.push(.globalFlagships(initialMarket: "ALL")) }
         }
+
+        SectionHeaderRow(title: "量化工具与组合实验室", trailing: "专业模型引擎")
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            hubTile("waveform.path.ecg", "策略回测工坊", "双均线 / RSI / MACD / 海龟", theme.accent) { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) }
+            hubTile("briefcase.fill", "实盘持仓账本", "中美港多币种净值折算", theme.rawGreen) { router.push(.portfolioLedger) }
+            hubTile("chart.pie.fill", "全天候组合压测", "水下回撤与 5 情景冲击", theme.teal) { router.push(.portfolioLab) }
+            hubTile("function", "华尔街 6 合 1", "DCF / Greeks / 凯利 / 久期", theme.purple) { router.push(.wallStreetCalculators(initialTab: 0)) }
+            hubTile("dot.radiowaves.left.and.right", "39 资产信号雷达", "多头突破 / RSI 超卖扫描", theme.orange) { router.push(.signalScanner(initialTag: "全部")) }
+            hubTile("calendar.badge.clock", "10 年智能定投", "历史 PE 分位低估倍投", theme.rawGreen) { router.push(.dcaSimulator(initialCode: "SH000300")) }
+        }
+
+        SectionHeaderRow(title: "机构投研百科与诊断", trailing: "离线书库 · 实时快讯")
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            hubTile("newspaper.fill", "7×24 财经电报", "宏观与全球突发快讯流", theme.rawRed) { router.push(.newsWire(initialCat: "全部")) }
+            hubTile("dial.high.fill", "GLI×CLI 四象限", "同象限 60 日胜率统计", theme.blue) { router.push(.macroClock(initialRegime: "")) }
+            hubTile("building.columns.fill", "百年 30 大危机", "1929–2026 深度复盘馆", theme.rawRed) { router.push(.crisisMuseum(initialRegion: "全部")) }
+            hubTile("calendar.day.timeline.left", "全球央行日历", "28 项核心宏观催化剂", theme.teal) { router.push(.macroCalendar(initialRegion: "全部")) }
+            hubTile("book.closed.fill", "60 章投研百科", "宏观/估值/量化全量书库", theme.purple) { router.push(.playbook(initialCat: "全部")) }
+            hubTile("checkmark.shield.fill", "数据鲜度诊断", "22 路并发通道实时审计", theme.teal) { router.push(.dataHealthCenter) }
+        }
+    }
+
+    private func hubTile(_ icon: String, _ title: String, _ sub: String, _ color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: icon).font(.system(size: 16, weight: .bold)).foregroundStyle(color)
+                        .frame(width: 30, height: 30)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color.opacity(0.14)))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted.opacity(0.55))
+                }
+                Text(title).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                Text(sub).font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .radarCard(padding: 12)
+        }.buttonStyle(ScalePressStyle())
     }
 
     private func hubRow(icon: String, title: String, desc: String, color: Color) -> some View {

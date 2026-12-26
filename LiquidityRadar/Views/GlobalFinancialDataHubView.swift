@@ -96,20 +96,15 @@ struct GlobalFinancialDataHubView: View {
                     }
                 }
 
-                Group {
-                    if tab == 0 {
-                        centralBanksSection
-                    } else if tab == 1 {
-                        futuresSection
-                    } else if tab == 2 {
-                        cryptoSection
-                    } else {
-                        lhbAndBlockSection
-                    }
+                if tab == 0 {
+                    centralBanksSection
+                } else if tab == 1 {
+                    futuresSection
+                } else if tab == 2 {
+                    cryptoSection
+                } else {
+                    lhbAndBlockSection
                 }
-                .id(tab)
-                .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
-                .animation(RadarMotion.fluid, value: tab)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)

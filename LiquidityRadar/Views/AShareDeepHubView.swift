@@ -125,21 +125,16 @@ struct AShareDeepHubView: View {
 
     @ViewBuilder
     private var activeTabBody: some View {
-        Group {
-            switch tab {
-            case 0: cbondsSection
-            case 1: surveySection
-            case 2: consensusSection
-            case 3: buybackSection
-            case 4: insiderSection
-            case 5: northboundSection
-            case 6: pledgeSection
-            default: goodwillSection
-            }
+        switch tab {
+        case 0: cbondsSection
+        case 1: surveySection
+        case 2: consensusSection
+        case 3: buybackSection
+        case 4: insiderSection
+        case 5: northboundSection
+        case 6: pledgeSection
+        default: goodwillSection
         }
-        .id(tab)
-        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
-        .animation(RadarMotion.fluid, value: tab)
     }
 
     private func openStock(_ sym: String, _ code: String, _ name: String, _ sub: String, _ px: Double = 0, _ pct: Double = 0) {

@@ -23,26 +23,21 @@ struct CapitalView: View {
                             selection: $segment
                         )
 
-                        Group {
-                            if segment == 0 {
-                                industriesAndConceptsSection(cap)
-                            } else if segment == 1 {
-                                stockAndSouthboundSection(cap)
-                            } else if segment == 2 {
-                                marginSection(cap.margin)
-                            } else if segment == 3 {
-                                etfSection(cap.etf)
-                            } else {
-                                fundAndChipsSection(cap.chips, cap.fundInd)
-                            }
+                        if segment == 0 {
+                            industriesAndConceptsSection(cap)
+                        } else if segment == 1 {
+                            stockAndSouthboundSection(cap)
+                        } else if segment == 2 {
+                            marginSection(cap.margin)
+                        } else if segment == 3 {
+                            etfSection(cap.etf)
+                        } else {
+                            fundAndChipsSection(cap.chips, cap.fundInd)
                         }
-                        .id(segment)
-                        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
-                        .animation(RadarMotion.fluid, value: segment)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                    .padding(.bottom, 98)
+                    .padding(.bottom, 118)
                 }
                 .refreshable { await store.refreshAll(silent: false) }
             } else {
@@ -69,10 +64,27 @@ struct CapitalView: View {
         let activeRows = sectorMode == 0 ? indRows : conRows
         let maxAbs = max(activeRows.map { abs($0.netYi) }.max() ?? 1.0, 1.0)
 
-        FluidSegmentedBar(
-            options: [(0, "全部行业 (\(indRows.count))"), (1, "热门概念 (\(conRows.count))")],
-            selection: $sectorMode
-        )
+        HStack(spacing: 8) {
+            Button { sectorMode = 0 } label: {
+                Text("全部行业 (\(indRows.count))").font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(sectorMode == 0 ? theme.onAccent : theme.inkSecondary)
+                    .padding(.horizontal, 12).padding(.vertical, 6.5)
+                    .background(Capsule().fill(sectorMode == 0 ? theme.accent : theme.cardSecondary))
+            }.buttonStyle(.plain)
+            Button { sectorMode = 1 } label: {
+                Text("热门概念 (\(conRows.count))").font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(sectorMode == 1 ? theme.onAccent : theme.inkSecondary)
+                    .padding(.horizontal, 12).padding(.vertical, 6.5)
+                    .background(Capsule().fill(sectorMode == 1 ? theme.accent : theme.cardSecondary))
+            }.buttonStyle(.plain)
+            Spacer()
+            Button { router.push(.aSharePanorama(initialTab: 0)) } label: {
+                Label("涨停梯队", systemImage: "flame.fill")
+                    .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.upRed)
+                    .padding(.horizontal, 10).padding(.vertical, 6.5)
+                    .background(Capsule().fill(theme.upRed.opacity(0.12)))
+            }.buttonStyle(.plain)
+        }
 
         if !activeRows.isEmpty {
             VStack(alignment: .leading, spacing: 10) {

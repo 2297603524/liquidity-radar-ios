@@ -13,27 +13,37 @@ struct MarketsView: View {
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
+    @State private var segment: Int = 0 // 0=自选股指, 1=大宗金属, 2=外汇加密, 3=相关性
+
     var body: some View {
         Group {
             if let d = store.data {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        myWatchlistSection
-                        proLabBanners
-                        goldReserveBanner(d.markets.goldReserve)
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        FluidSegmentedBar(
+                            options: [(0, "自选股指"), (1, "大宗金属"), (2, "外汇加密"), (3, "相关性")],
+                            selection: $segment
+                        )
 
-                        watchlistGroup(title: "A 股七大核心宽基（全量日K线）", ids: ["sh000001", "hs300", "sz399006", "sh000688", "sh000905", "sh000852", "sh000922"])
-                        watchlistGroup(title: "港股与美股五大旗舰（全量日K线）", ids: ["hkHSI", "hkHSTECH", "nasdaq", "usINX", "usDJI"])
-                        watchlistGroup(title: "贵金属与全球能源大宗（全量日K线）", ids: ["gold", "silver", "goldSilverRatio", "oil", "brent", "natgas"])
-                        watchlistGroup(title: "工业金属与显性库存", ids: ["copper", "copperGoldRatio", "copperLme", "copperShfe"])
-                        watchlistGroup(title: "全球六大外汇与美元信用债", ids: ["dxy", "usdcnh", "eurusd", "gbpusd", "audusd", "jpy", "hyg", "tlt"])
-                        watchlistGroup(title: "波动率 · 加密 · 宏观利差", ids: ["vix", "btc", "hs300Erp", "usCnSpread", "usSpread", "breakeven"])
-
-                        correlationMatrixCard(d.correlation)
+                        if segment == 0 {
+                            myWatchlistSection
+                            proLabBanners
+                            watchlistGroup(title: "A 股七大核心宽基（全量日K线）", ids: ["sh000001", "hs300", "sz399006", "sh000688", "sh000905", "sh000852", "sh000922"])
+                            watchlistGroup(title: "港股与美股五大旗舰（全量日K线）", ids: ["hkHSI", "hkHSTECH", "nasdaq", "usINX", "usDJI"])
+                        } else if segment == 1 {
+                            goldReserveBanner(d.markets.goldReserve)
+                            watchlistGroup(title: "贵金属与全球能源大宗", ids: ["gold", "silver", "goldSilverRatio", "oil", "brent", "natgas"])
+                            watchlistGroup(title: "工业金属与显性库存", ids: ["copper", "copperGoldRatio", "copperLme", "copperShfe"])
+                        } else if segment == 2 {
+                            watchlistGroup(title: "全球六大外汇与美元信用债", ids: ["dxy", "usdcnh", "eurusd", "gbpusd", "audusd", "jpy", "hyg", "tlt"])
+                            watchlistGroup(title: "波动率 · 加密 · 宏观利差", ids: ["vix", "btc", "hs300Erp", "usCnSpread", "usSpread", "breakeven"])
+                        } else {
+                            correlationMatrixCard(d.correlation)
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                    .padding(.bottom, 98)
+                    .padding(.bottom, 118)
                 }
                 .refreshable { await store.refreshAll(silent: false) }
             } else {
@@ -99,8 +109,8 @@ struct MarketsView: View {
                     HStack(spacing: 9) {
                         Image(systemName: "line.3.horizontal.decrease.circle.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.upRed)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("5,584 选股").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("A股+2121基金").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                            Text("5,504 选股").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("A股+2041基金").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer(minLength: 0)
                     }.radarCard(padding: 12)
@@ -111,7 +121,7 @@ struct MarketsView: View {
                         Image(systemName: "globe.asia.australia.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.blue)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("全球旗舰池").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("426只·含港股50").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                            Text("527只·含港股80").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer(minLength: 0)
                     }.radarCard(padding: 12)

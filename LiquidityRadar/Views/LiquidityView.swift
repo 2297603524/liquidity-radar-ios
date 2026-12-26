@@ -19,24 +19,19 @@ struct LiquidityView: View {
                             selection: $segment
                         )
 
-                        Group {
-                            if segment == 0 {
-                                compositeIndexSection(pack: d.liquidityV2.gli, title: "GLI 全球流动性指数", subtitle: "13 因子四维正交模型 · 750日长周期分位 + 宏观结构锚点", color: theme.purple)
-                            } else if segment == 1 {
-                                compositeIndexSection(pack: d.liquidityV2.cli, title: "CLI 中国流动性指数", subtitle: "8 因子四维模型 · 货币活化 + 利率斜率 + 汇率 + 两融/ETF", color: theme.accent)
-                            } else if segment == 2 {
-                                netLiquiditySection(d.netLiquidity)
-                            } else {
-                                chinaMoneySection(d.cnMacro, ec: d.cnEconomy)
-                            }
+                        if segment == 0 {
+                            compositeIndexSection(pack: d.liquidityV2.gli, title: "GLI 全球流动性指数", subtitle: "13 因子四维正交模型 · 750日长周期分位", color: theme.accent)
+                        } else if segment == 1 {
+                            compositeIndexSection(pack: d.liquidityV2.cli, title: "CLI 中国流动性指数", subtitle: "8 因子四维模型 · 货币活化 + 利率 + 汇率 + 杠杆", color: theme.blue)
+                        } else if segment == 2 {
+                            netLiquiditySection(d.netLiquidity)
+                        } else {
+                            chinaMoneySection(d.cnMacro, ec: d.cnEconomy)
                         }
-                        .id(segment)
-                        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
-                        .animation(RadarMotion.fluid, value: segment)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                    .padding(.bottom, 98)
+                    .padding(.bottom, 118)
                 }
                 .refreshable { await store.refreshAll(silent: false) }
             } else {
@@ -79,7 +74,8 @@ struct LiquidityView: View {
             }
 
             if let pillars = pack.pillars, !pillars.isEmpty {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                Divider().overlay(theme.hairline)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 12) {
                     ForEach(pillars) { p in
                         let pCol = p.avgEase >= 55 ? theme.rawGreen : (p.avgEase <= 35 ? theme.rawRed : theme.accent)
                         Button {
@@ -87,27 +83,27 @@ struct LiquidityView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 4) {
-                                    Text(p.pillar).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                                    Text(p.pillar).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
                                     Spacer()
                                     Text("\(Fmt.num(p.weight, digits: 0))%").font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                                    Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.accent.opacity(0.75))
+                                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.inkMuted.opacity(0.6))
                                 }
                                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                                     Text(Fmt.num(p.avgEase, digits: 1))
-                                        .font(.system(size: 16.5, weight: .bold, design: .monospaced)).monospacedDigit()
+                                        .font(.system(size: 17, weight: .bold, design: .monospaced)).monospacedDigit()
                                         .foregroundStyle(pCol)
                                     Text("+\(Fmt.num(p.contribution, digits: 1))")
-                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                         .foregroundStyle(theme.inkMuted)
                                 }
-                                ProgressBarSlim(ratio: p.avgEase / 100.0, color: pCol).frame(height: 4.5)
+                                ProgressBarSlim(ratio: p.avgEase / 100.0, color: pCol).frame(height: 3.5)
                             }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary.opacity(0.8))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8)))
-                        }.buttonStyle(ScalePressStyle())
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                     }
                 }
+                .padding(.vertical, 4)
+                Divider().overlay(theme.hairline)
             }
 
             InteractiveSeriesChart(

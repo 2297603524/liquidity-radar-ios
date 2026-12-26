@@ -197,8 +197,7 @@ struct InteractiveSeriesChart: View {
                 ZStack(alignment: .topLeading) {
                     chartCanvas
                         .frame(height: height)
-                        .chartReveal(trigger: selectedRange)
-                        .animation(RadarMotion.fluid, value: selectedRange)
+                        .padding(.trailing, 4)
 
                     // 悬浮毛玻璃十字准星 HUD
                     if let sel = scrubbed {
@@ -357,14 +356,14 @@ struct InteractiveSeriesChart: View {
         Chart {
             ForEach(effectiveRefLines) { ref in
                 RuleMark(y: .value(ref.label, ref.value))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    .foregroundStyle(ref.color.opacity(0.65))
-                    .annotation(position: .top, alignment: .trailing) {
+                    .lineStyle(StrokeStyle(lineWidth: 0.9, dash: [4, 4]))
+                    .foregroundStyle(ref.color.opacity(0.55))
+                    .annotation(position: .top, alignment: .leading, spacing: 2) {
                         Text(ref.label)
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(ref.color)
-                            .padding(.horizontal, 4)
-                            .background(theme.card.opacity(0.85))
+                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                            .background(Capsule().fill(theme.bg.opacity(0.88)))
                     }
             }
 
@@ -412,8 +411,14 @@ struct InteractiveSeriesChart: View {
         }
         .chartYScale(domain: yDomain)
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                AxisValueLabel().font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+            AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                AxisValueLabel {
+                    if let dt = value.as(Date.self) {
+                        Text(Self.formatAxisDate(dt, range: selectedRange))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                }
             }
         }
         .chartYAxis {
@@ -469,6 +474,19 @@ struct InteractiveSeriesChart: View {
             Text(label).font(.system(size: 10)).foregroundStyle(theme.inkMuted)
             Text(val).font(.system(size: 12, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.75)
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private static let fmtShort: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "MM/dd"; return f
+    }()
+    private static let fmtMonth: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "yy/MM"; return f
+    }()
+    private static func formatAxisDate(_ date: Date, range: TimeRange) -> String {
+        switch range {
+        case .m1, .m3: return fmtShort.string(from: date)
+        default:       return fmtMonth.string(from: date)
+        }
     }
 
     private func nearestPoint(to target: Date, in list: [TimePoint]) -> TimePoint? {

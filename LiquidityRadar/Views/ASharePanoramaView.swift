@@ -135,20 +135,15 @@ struct ASharePanoramaView: View {
 
     @ViewBuilder
     private var activeTabBody: some View {
-        Group {
-            switch tab {
-            case 0: ztPoolSection
-            case 1: marginSection
-            case 2: forecastSection
-            case 3: holderChgSection
-            case 4: dividendSection
-            case 5: unlockSection
-            default: ipoSection
-            }
+        switch tab {
+        case 0: ztPoolSection
+        case 1: marginSection
+        case 2: forecastSection
+        case 3: holderChgSection
+        case 4: dividendSection
+        case 5: unlockSection
+        default: ipoSection
         }
-        .id(tab)
-        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
-        .animation(RadarMotion.fluid, value: tab)
     }
 
     private func openStock(symbol: String, code: String, name: String, subtitle: String, price: Double, pct: Double) {

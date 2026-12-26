@@ -42,20 +42,17 @@ struct OverviewView: View {
                             .radarCard(padding: 12, highlight: true)
                         }
                         marketSessionsStrip
-                        liveTickerStrip
                         breakingNewsStripCard
                         regimeHeroCard(d)
                         titanWorkstationGrid
                         watchlistQuickStrip
-                        coreBentoSection(d)
-                        macroRatiosSection(d)
                         breadthAndSouthboundCard(d)
-                        globalQuotesCard(d)
+                        coreBentoSection(d)
                         undervaluedSpotlightCard(d)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
-                    .padding(.bottom, 98)
+                    .padding(.bottom, 118)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable {
@@ -294,142 +291,65 @@ struct OverviewView: View {
 
     private var titanWorkstationGrid: some View {
         let dbStats = UniverseDB.shared.fetchStats()
-        return VStack(alignment: .leading, spacing: 9) {
-            SectionHeaderRow(title: "机构量化投研终端 · v9.5 TITAN", trailing: "528万K线 · 341MB真库")
+        let quickTools: [(String, String, Color, AppRoute)] = [
+            ("waveform.path.ecg", "策略回测", theme.accent, .strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")),
+            ("briefcase.fill", "持仓账本", theme.rawGreen, .portfolioLedger),
+            ("chart.pie.fill", "组合压测", theme.teal, .portfolioLab),
+            ("function", "华尔街计算器", theme.purple, .wallStreetCalculators(initialTab: 0)),
+            ("dot.radiowaves.left.and.right", "信号雷达", theme.orange, .signalScanner(initialTag: "全部")),
+            ("calendar.badge.clock", "智能定投", theme.rawGreen, .dcaSimulator(initialCode: "SH000300")),
+            ("building.columns.fill", "百年危机", theme.rawRed, .crisisMuseum(initialRegion: "全部")),
+            ("calendar.day.timeline.left", "央行日历", theme.blue, .macroCalendar(initialRegion: "全部")),
+            ("book.closed.fill", "投研书库", theme.purple, .playbook(initialCat: "全部")),
+            ("globe", "全球15盘口", theme.blue, .globalQuotesBoard(initialRegion: "全部"))
+        ]
 
-            // v9.1 A股全市场全景指挥中心主入口（涨停梯队 / 两融 / 预告 / 筹码 / 分红 / 解禁 / IPO + 5504只个股F10）
-            Button { router.push(.aSharePanorama(initialTab: 0)) } label: {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.upRed.opacity(0.18)).frame(width: 44, height: 44)
-                        Image(systemName: "flame.circle.fill").font(.system(size: 21, weight: .bold)).foregroundStyle(theme.upRed)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("A 股全市场全景 & 5,504 个股 F10").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("FULL").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundStyle(theme.onAccent)
-                                .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.upRed))
-                        }
-                        Text("涨停连板 · 两融 · 业绩预告 · 筹码 · 分红 · 解禁 · IPO · 五档分时F10").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.upRed)
-                }.radarCard(padding: 13, highlight: true)
-            }.buttonStyle(ScalePressStyle())
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeaderRow(title: "核心数据终端", trailing: "\(dbStats.klineBarsCount / 10000)万K线 · 全资产直达")
 
-            // v9.5 A股机构深水区终端（可转债双低 / 机构调研 / 2355券商一致预期 / 回购 / 高管 / 北向 / 质押商誉排雷）
-            Button { router.push(.aShareDeepHub(initialTab: 0)) } label: {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.purple.opacity(0.18)).frame(width: 44, height: 44)
-                        Image(systemName: "binoculars.circle.fill").font(.system(size: 21, weight: .bold)).foregroundStyle(theme.purple)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("A 股机构深水区 & 排雷转债").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("PRO").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundStyle(theme.onAccent)
-                                .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.purple))
-                        }
-                        Text("304可转债双低 · 机构调研 · 2355一致预期 · 回购 · 高管 · 北向 · 质押商誉").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.purple)
-                }.radarCard(padding: 13)
-            }.buttonStyle(ScalePressStyle())
-
-            // v9.0 全球全资产金融数据中心主入口（央行债市 / 47期货 / 16加密 / 龙虎大宗）
-            Button { router.push(.globalDataHub(initialTab: 0)) } label: {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.accent.opacity(0.18)).frame(width: 44, height: 44)
-                        Image(systemName: "building.columns.circle.fill").font(.system(size: 21, weight: .bold)).foregroundStyle(theme.accent)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("全球全资产金融数据中心").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("NEW").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundStyle(theme.onAccent)
-                                .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.accent))
-                        }
-                        Text("12大央行债市 · 47境内外期货 · Top16加密 · A股龙虎榜&大宗交易").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
-                }.radarCard(padding: 13, highlight: true)
-            }.buttonStyle(ScalePressStyle())
-
+            // 极简 2×2 核心终端矩阵（告别 14 个杂乱堆砌卡片）
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                Button { router.push(.aSharePanorama(initialTab: 0)) } label: {
+                    workstationTile(icon: "flame.circle.fill", title: "A 股全景 & F10", sub: "涨停 · 两融 · 预告 · 筹码", color: theme.upRed)
+                }.buttonStyle(ScalePressStyle())
+
+                Button { router.push(.aShareDeepHub(initialTab: 0)) } label: {
+                    workstationTile(icon: "binoculars.circle.fill", title: "A 股机构深水区", sub: "转债 · 调研 · 预期 · 排雷", color: theme.purple)
+                }.buttonStyle(ScalePressStyle())
+
+                Button { router.push(.globalDataHub(initialTab: 0)) } label: {
+                    workstationTile(icon: "building.columns.circle.fill", title: "全球全资产中心", sub: "12央行 · 46期货 · 16加密", color: theme.accent)
+                }.buttonStyle(ScalePressStyle())
+
                 Button { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) } label: {
-                    workstationTile(icon: "line.3.horizontal.decrease.circle.fill", title: "\(dbStats.stocksCount > 0 ? "\(dbStats.stocksCount)" : "5,504") 选股终端", sub: "A股+\(dbStats.fundsCount > 0 ? "\(dbStats.fundsCount)" : "2041")基金 · 高级筛选", color: theme.upRed)
-                }.buttonStyle(ScalePressStyle())
-
-                Button { router.push(.globalFlagships(initialMarket: "ALL")) } label: {
-                    workstationTile(icon: "globe.asia.australia.fill", title: "全球 \(dbStats.universeCount > 0 ? "\(dbStats.universeCount)" : "527") 旗舰池", sub: "中美港80+期货47+加密16", color: theme.blue)
-                }.buttonStyle(ScalePressStyle())
-
-                Button { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) } label: {
-                    workstationTile(icon: "waveform.path.ecg", title: "量化策略回测工坊", sub: "双均线/RSI/MACD/海龟逐笔", color: theme.accent)
-                }.buttonStyle(ScalePressStyle())
-
-                Button { router.push(.portfolioLedger) } label: {
-                    workstationTile(icon: "briefcase.fill", title: "实盘持仓盈亏账本", sub: "中美港多币种净值实时折算", color: theme.rawGreen)
-                }.buttonStyle(ScalePressStyle())
-
-                Button { router.push(.portfolioLab) } label: {
-                    workstationTile(icon: "chart.pie.fill", title: "全天候组合与压测", sub: "水下回撤 · 5情景压力测试", color: theme.teal)
-                }.buttonStyle(ScalePressStyle())
-
-                Button { router.push(.wallStreetCalculators(initialTab: 0)) } label: {
-                    workstationTile(icon: "function", title: "华尔街6合1计算器", sub: "DCF/期权Greeks/凯利/久期", color: theme.purple)
-                }.buttonStyle(ScalePressStyle())
-
-                Button { router.push(.signalScanner(initialTag: "全部")) } label: {
-                    workstationTile(icon: "dot.radiowaves.left.and.right", title: "39资产信号雷达", sub: "RSI超卖 · MACD金叉扫描", color: theme.orange)
-                }.buttonStyle(ScalePressStyle())
-
-                Button { router.push(.crisisMuseum(initialRegion: "全部")) } label: {
-                    workstationTile(icon: "building.columns.fill", title: "百年30大危机馆", sub: "1929–2026 L3 深度复盘", color: theme.rawRed)
+                    workstationTile(icon: "line.3.horizontal.decrease.circle.fill", title: "\(dbStats.stocksCount > 0 ? "\(dbStats.stocksCount)" : "5,504") 选股器", sub: "全A股+2041基金 · 多因子", color: theme.blue)
                 }.buttonStyle(ScalePressStyle())
             }
 
-            HStack(spacing: 10) {
-                Button { router.push(.dcaSimulator(initialCode: "SH000300")) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar.badge.clock").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.rawGreen)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("10年智能定投").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("低估倍投回测").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
-                        }
-                        Spacer(minLength: 0)
-                    }.radarCard(padding: 11)
-                }.buttonStyle(ScalePressStyle())
+            // 1 行极简横滑投研工具胶囊条（所有量化工具 1 秒直达，0 杂乱感）
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button { router.push(.globalFlagships(initialMarket: "ALL")) } label: {
+                        toolPill(icon: "globe.asia.australia.fill", title: "527旗舰池", color: theme.blue)
+                    }.buttonStyle(ScalePressStyle())
 
-                Button { router.push(.macroCalendar(initialRegion: "全部")) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar.day.timeline.left").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.blue)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("全球央行日历").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("28大宏观事件").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
-                        }
-                        Spacer(minLength: 0)
-                    }.radarCard(padding: 11)
-                }.buttonStyle(ScalePressStyle())
+                    ForEach(Array(quickTools.enumerated()), id: \.offset) { _, item in
+                        Button { router.push(item.3) } label: {
+                            toolPill(icon: item.0, title: item.1, color: item.2)
+                        }.buttonStyle(ScalePressStyle())
+                    }
+                }
             }
-
-            Button { router.push(.playbook(initialCat: "全部")) } label: {
-                HStack(spacing: 11) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.purple.opacity(0.16)).frame(width: 38, height: 38)
-                        Image(systemName: "book.closed.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.purple)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("离线机构投研书库 · 60 章全量实战体系").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("流动性 / 股票DCF估值 / 期权Greeks / 海龟量化 / 行为金融 6 大支柱").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
-                }.radarCard(padding: 12)
-            }.buttonStyle(ScalePressStyle())
         }
+    }
+
+    private func toolPill(icon: String, title: String, color: Color) -> some View {
+        HStack(spacing: 5.5) {
+            Image(systemName: icon).font(.system(size: 11.5, weight: .bold)).foregroundStyle(color)
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.ink)
+        }
+        .padding(.horizontal, 11).padding(.vertical, 8)
+        .liquidGlassInset(cornerRadius: 12)
     }
 
     private func workstationTile(icon: String, title: String, sub: String, color: Color) -> some View {
@@ -504,9 +424,9 @@ struct OverviewView: View {
 
     @ViewBuilder
     private func coreBentoSection(_ d: V5Snapshot) -> some View {
-        let ids = ["margin", "realYield", "netLiq", "gold", "silver", "oil", "vix", "btc"]
+        let ids = ["gold", "realYield", "hs300Erp", "netLiq", "nasdaq", "btc"]
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeaderRow(title: "八大核心信号", trailing: "点入 L2 全屏 K 线")
+            SectionHeaderRow(title: "六大核心宏观锚", trailing: "点入看动态研判 ›")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)], spacing: 11) {
                 ForEach(ids, id: \.self) { id in
                     if let asset = store.asset(for: id) { bentoTile(asset: asset) }
