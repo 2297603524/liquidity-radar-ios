@@ -440,3 +440,44 @@ struct OverviewView: View {
         }.buttonStyle(.plain)
     }
 }
+
+struct SectionHeaderRow: View {
+    @Environment(\.radarTheme) private var theme
+    let title: String
+    var trailing: String = ""
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
+            Spacer()
+            if !trailing.isEmpty {
+                Text(trailing).font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.inkMuted)
+            }
+        }.padding(.horizontal, 2)
+    }
+}
+
+struct ProgressBarSlim: View {
+    @Environment(\.radarTheme) private var theme
+    let ratio: Double
+    let color: Color
+
+    private var clamped: Double { min(max(ratio, 0), 1) }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(theme.hairline)
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [color.opacity(0.76), color],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(4, geo.size.width * clamped))
+            }
+        }
+    }
+}

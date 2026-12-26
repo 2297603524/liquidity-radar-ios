@@ -627,7 +627,7 @@ struct MacroView: View {
                         Label("60日胜率", systemImage: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
                     }
                     Text(rs.advice).font(.system(size: 12.5)).lineSpacing(3).foregroundStyle(theme.inkSecondary).multilineTextAlignment(.leading)
-                }.radarCard(highlight: true, padding: 14)
+                }.radarCard(padding: 14, highlight: true)
             }.buttonStyle(ScalePressStyle())
         }
 
