@@ -1,0 +1,50 @@
+{
+  "name": "流动性雷达 · 官方专属软件源",
+  "identifier": "com.liquidityradar.repo",
+  "subtitle": "全市场宏观流动性与量化投研纯原生 iOS 终端",
+  "description": "流动性雷达官方软件源：每次发布新版本自动同步，全能签覆盖签名安装不丢持仓、预警与自选数据！",
+  "sourceURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/appstore.json",
+  "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+  "sourceicon": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+  "payURL": "",
+  "unlockURL": "",
+  "message": "流动性雷达官方软件源：每次发布新版本自动同步，全能签覆盖签名安装不丢持仓、预警与自选数据！",
+  "apps": [
+    {
+      "name": "流动性雷达",
+      "bundleIdentifier": "com.liquidityradar.app",
+      "developerName": "Liquidity Radar",
+      "subtitle": "全市场机构宏观与量化终端",
+      "version": "8.0.18",
+      "versionDate": "2026-12-26T10:26:59+08:00",
+      "versionDescription": "v8.0.18 APEX：全市场多级路由架构、5,584 A股 + 2,121 基金 + 426 全球旗舰（含 50 港股巨头）106.6 万根 K 线 + 7×24 财经快讯 + 15 路数据保鲜中心。",
+      "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,584 A股多因子选股器、426 全球旗舰 10-16 年蜡烛 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
+      "downloadURL": "https://github.com/2297603524/liquidity-radar-ios/releases/download/v8.0.18/LiquidityRadar-v8.0.0.ipa",
+      "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "tintColor": "#E8B84B",
+      "size": 25742551,
+      "minOSVersion": "16.0",
+      "izability": 0,
+      "versions": [
+        {
+          "version": "8.0.18",
+          "date": "2026-12-26T10:26:59+08:00",
+          "localizedDescription": "v8.0.18 APEX：全市场多级路由架构、5,584 A股 + 2,121 基金 + 426 全球旗舰（含 50 港股巨头）106.6 万根 K 线 + 7×24 财经快讯 + 15 路数据保鲜中心。",
+          "downloadURL": "https://github.com/2297603524/liquidity-radar-ios/releases/download/v8.0.18/LiquidityRadar-v8.0.0.ipa",
+          "size": 25742551
+        }
+      ]
+    }
+  ],
+  "news": [
+    {
+      "title": "流动性雷达 v8.0.18 APEX 已发布",
+      "identifier": "news_8.0.18",
+      "date": "2026-12-26T10:26:59+08:00",
+      "author": "Liquidity Radar",
+      "body": "全市场多级路由架构、5,584 A股 + 2,121 基金 + 426 全球旗舰（含 50 港股巨头）106.6 万根 K 线 + 7×24 财经快讯 + 15 路数据保鲜中心。",
+      "tintColor": "#E8B84B",
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v8.0.18"
+    }
+  ]
+}
