@@ -161,6 +161,7 @@ struct SignalScannerView: View {
             .preferredColorScheme(theme.colorScheme)
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
+            .liquidGlassSheetBackdrop()
         }
     }
 
@@ -400,6 +401,7 @@ struct DCASimulatorView: View {
                 .preferredColorScheme(theme.colorScheme)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
         }
     }
 }
@@ -511,6 +513,7 @@ struct MacroClockView: View {
                 .preferredColorScheme(theme.colorScheme)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
         }
     }
 
@@ -603,7 +606,7 @@ struct PlaybookView: View {
                     if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 13).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(theme.hairline, lineWidth: 1)))
+                .liquidGlassInset(cornerRadius: 13)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {

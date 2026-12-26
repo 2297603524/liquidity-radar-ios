@@ -1,0 +1,40 @@
+name: Weekly Auto-Refresh Offline SQLite Universe DB
+
+on:
+  schedule:
+    # 每周六 北京时间 09:00 自动增量刷新 279MB+ 全市场离线数据库并发布热更新包
+    - cron: '0 1 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  weekly-db-refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Incrementally refresh 279MB+ SQLite DB
+        run: python3 scripts/ci_weekly_db_refresh.py
+
+      - name: Publish rolling db-latest Release Asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: db-latest
+          name: "观潮 · 全市场离线 SQLite 数据库热更新包"
+          body: "每周自动增量刷新的 279MB+ 全市场离线 SQLite 真库（7,859 标的 433 万+ K 线 + 5,504 A股多期财报/股东/分红 + 9 大市场榜单），供 App 内一键免重签热更新。"
+          files: titan_universe.db.gz
+
+      - name: Update db_manifest.json (skip IPA rebuild)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add db_manifest.json
+          if git diff --cached --quiet; then
+            echo "No manifest changes."
+          else
+            git commit -m "chore(db): weekly offline DB hot-update manifest [skip ci]"
+            git push origin HEAD:main
+          fi

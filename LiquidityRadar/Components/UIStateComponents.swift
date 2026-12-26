@@ -119,17 +119,17 @@ struct RadarEmptyStateView: View {
     }
 }
 
-/// 金融终端微光骨架加载态
+/// 120Hz 金融终端流光扫描骨架加载态
 struct RadarLoadingSkeletonView: View {
     @Environment(\.radarTheme) private var theme
     var rows: Int = 4
     var message: String = "正在直连实时金融通道…"
-    @State private var pulse = false
+    @State private var phase: CGFloat = -1.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
-                ProgressView().tint(theme.accent).scaleEffect(0.85)
+                LivePulseDot(color: theme.accent, size: 6.5)
                 Text(message)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(theme.inkSecondary)
@@ -137,13 +137,28 @@ struct RadarLoadingSkeletonView: View {
             }
             ForEach(0..<rows, id: \.self) { idx in
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(theme.cardSecondary.opacity(pulse ? 0.55 : 0.92))
+                    .fill(theme.cardSecondary.opacity(0.85))
                     .frame(height: idx == 0 ? 74 : 52)
-                    .animation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true).delay(Double(idx) * 0.12), value: pulse)
+                    .overlay(
+                        GeometryReader { geo in
+                            LinearGradient(
+                                colors: [.clear, theme.accent.opacity(theme.isDark ? 0.14 : 0.20), .clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            .frame(width: geo.size.width * 0.65)
+                            .offset(x: geo.size.width * phase)
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
         }
         .radarCard()
-        .onAppear { pulse = true }
+        .onAppear {
+            withAnimation(.linear(duration: 1.35).repeatForever(autoreverses: false)) {
+                phase = 1.6
+            }
+        }
     }
 }
 
@@ -207,20 +222,19 @@ struct FilterTriggerButton: View {
                 if activeCount > 0 {
                     Text("\(activeCount)")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .contentTransition(.numericText())
                         .foregroundStyle(theme.onAccent)
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(theme.accent))
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
                 }
             }
             .foregroundStyle(activeCount > 0 ? theme.accent : theme.inkSecondary)
             .padding(.horizontal, 11)
             .padding(.vertical, 6.5)
-            .background(
-                Capsule()
-                    .fill(activeCount > 0 ? theme.accent.opacity(0.15) : theme.cardSecondary)
-                    .overlay(Capsule().strokeBorder(activeCount > 0 ? theme.accent.opacity(0.45) : theme.hairline, lineWidth: 0.9))
-            )
+            .liquidGlassBubble(highlighted: activeCount > 0)
+            .animation(RadarMotion.snappy, value: activeCount)
         }
         .buttonStyle(ScalePressStyle())
     }
@@ -245,7 +259,7 @@ struct ActiveFilterChipsBar: View {
                     ForEach(chips) { ch in
                         Button {
                             UISelectionFeedbackGenerator().selectionChanged()
-                            ch.onRemove()
+                            withAnimation(RadarMotion.snappy) { ch.onRemove() }
                         } label: {
                             HStack(spacing: 4) {
                                 Text(ch.label).font(.system(size: 11, weight: .semibold))
@@ -256,12 +270,13 @@ struct ActiveFilterChipsBar: View {
                             .padding(.vertical, 5)
                             .background(Capsule().fill(theme.accent.opacity(0.14)))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ScalePressStyle())
+                        .transition(.scale(scale: 0.82).combined(with: .opacity))
                     }
 
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onResetAll()
+                        withAnimation(RadarMotion.snappy) { onResetAll() }
                     } label: {
                         Text("重置全部")
                             .font(.system(size: 11, weight: .bold))
@@ -270,14 +285,16 @@ struct ActiveFilterChipsBar: View {
                             .padding(.vertical, 5)
                             .background(Capsule().fill(theme.cardSecondary))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ScalePressStyle())
                 }
+                .animation(RadarMotion.snappy, value: chips.map(\.id))
             }
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 }
 
-/// 统一数据实时鲜度徽章（LIVE / 最新日期）
+/// 统一数据实时鲜度徽章（LIVE 声呐脉冲 / 最新日期）
 struct FreshnessPill: View {
     @Environment(\.radarTheme) private var theme
     let text: String
@@ -285,15 +302,17 @@ struct FreshnessPill: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Circle()
-                .fill(isLive ? theme.rawGreen : theme.accent)
-                .frame(width: 6, height: 6)
+            if isLive {
+                LivePulseDot(color: theme.rawGreen, size: 5.5)
+            } else {
+                Circle().fill(theme.accent).frame(width: 6, height: 6)
+            }
             Text(text)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(theme.inkSecondary)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
-        .background(Capsule().fill(theme.cardSecondary.opacity(0.85)))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .liquidGlassBubble()
     }
 }

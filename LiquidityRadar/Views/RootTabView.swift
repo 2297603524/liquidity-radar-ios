@@ -18,6 +18,8 @@ struct RootTabView: View {
 
     @StateObject private var dockState = DockVisibilityState()
     @State private var visitedTabs: Set<RootTab> = [.overview]
+    @State private var tabDirection: CGFloat = 1
+    @State private var lastTabRaw: Int = 0
     @Namespace private var dockNS
 
     /// 兼容旧子视图传递的 Binding，统一转发至 AppRouter 的 Full-Screen Modal 容器
@@ -74,42 +76,31 @@ struct RootTabView: View {
             }
             .environmentObject(dockState)
             .onChange(of: router.selectedTab) { newTab in
+                tabDirection = newTab.rawValue >= lastTabRaw ? 1 : -1
+                lastTabRaw = newTab.rawValue
                 visitedTabs.insert(newTab)
             }
 
-            // 奢华悬浮毛玻璃底部 Dock（Push 二级/三级页时自动丝滑退场，返回 L1 顺滑回归）
+            // 奢华悬浮毛玻璃底部 Dock（Push 二级/三级页时丝滑缩放下沉退场，返回 L1 弹性回归）
             floatingGlassDock
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
-                .offset(y: dockHidden ? 130 : 0)
+                .scaleEffect(dockHidden ? 0.90 : 1.0)
+                .offset(y: dockHidden ? 118 : 0)
                 .opacity(dockHidden ? 0 : 1)
                 .allowsHitTesting(!dockHidden)
-                .animation(.spring(response: 0.32, dampingFraction: 0.84), value: dockHidden)
+                .animation(RadarMotion.fluid, value: dockHidden)
         }
         .overlay(alignment: .top) {
             if let msg = store.toastMessage {
-                HStack(spacing: 7) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(theme.rawGreen)
-                    Text(msg)
-                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
+                SwipeableToastPill(message: msg) {
+                    withAnimation(RadarMotion.snappy) { store.toastMessage = nil }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(
-                    Capsule()
-                        .fill(.ultraThinMaterial)
-                        .overlay(Capsule().fill(theme.card.opacity(0.84)))
-                        .overlay(Capsule().strokeBorder(theme.accent.opacity(0.55), lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
-                )
                 .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92)))
             }
         }
+        .animation(RadarMotion.elastic, value: store.toastMessage)
         // 容器形态 2：Bottom Sheet 底部抽屉（半屏/全屏两段拖拽，用于剖析/速览/筛选/快捷表单）
         .sheet(item: $router.activeSheet) { sheet in
             Group {
@@ -136,6 +127,7 @@ struct RootTabView: View {
             .preferredColorScheme(theme.colorScheme)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+            .liquidGlassSheetBackdrop()
         }
         // 容器形态 3：Full-Screen Modal 全屏模态弹窗（沉浸式全库搜索 / 对比实验室 / 机构晨报 / 预警中心 / 终端设置 / 全屏K线）
         .fullScreenCover(item: $router.activeModal) { modal in
@@ -166,16 +158,20 @@ struct RootTabView: View {
 
     @ViewBuilder
     private func tabShell<Content: View>(_ tab: RootTab, @ViewBuilder content: () -> Content) -> some View {
-        if visitedTabs.contains(tab) || router.selectedTab == tab {
+        let isActive = (router.selectedTab == tab)
+        if visitedTabs.contains(tab) || isActive {
             NavigationStack(path: router.bindingForTab(tab)) {
                 content()
                     .navigationDestination(for: AppRoute.self) { route in
                         AppRouteDestinationView(route: route)
                     }
             }
-            .opacity(router.selectedTab == tab ? 1 : 0)
-            .allowsHitTesting(router.selectedTab == tab)
-            .zIndex(router.selectedTab == tab ? 1 : 0)
+            .opacity(isActive ? 1 : 0)
+            .scaleEffect(isActive ? 1.0 : 0.992)
+            .offset(x: isActive ? 0 : (-tabDirection * 10))
+            .allowsHitTesting(isActive)
+            .zIndex(isActive ? 1 : 0)
+            .animation(RadarMotion.snappy, value: router.selectedTab)
         }
     }
 
@@ -199,7 +195,8 @@ struct RootTabView: View {
                     VStack(spacing: 3.5) {
                         Image(systemName: tab.icon)
                             .font(.system(size: 16.5, weight: active ? .bold : .medium))
-                            .scaleEffect(active ? 1.08 : 1.0)
+                            .scaleEffect(active ? 1.14 : 1.0)
+                            .offset(y: active ? -1.5 : 0)
                         Text(tab.title)
                             .font(.system(size: 10, weight: active ? .bold : .medium))
                             .lineLimit(1)
@@ -209,11 +206,47 @@ struct RootTabView: View {
                     .padding(.vertical, 8)
                     .background {
                         if active {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(theme.accent.opacity(theme.isDark ? 0.18 : 0.14))
+                            Capsule()
+                                .fill(.ultraThinMaterial)
+                                .overlay(
+                                    Capsule()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    theme.accent.opacity(theme.isDark ? 0.30 : 0.22),
+                                                    theme.accent.opacity(theme.isDark ? 0.14 : 0.10)
+                                                ],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [Color.white.opacity(theme.isDark ? 0.24 : 0.65), Color.clear],
+                                                startPoint: .top,
+                                                endPoint: .center
+                                            )
+                                        )
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            LinearGradient(
+                                                colors: [theme.accent.opacity(0.70), theme.glassRimMid, theme.accent.opacity(0.30)],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            ),
+                                            lineWidth: 1.0
+                                        )
+                                )
+                                .shadow(color: theme.accent.opacity(0.28), radius: 8, x: 0, y: 2)
                                 .matchedGeometryEffect(id: "dockPill", in: dockNS)
                         }
                     }
+                    .animation(RadarMotion.elastic, value: active)
                 }
                 .buttonStyle(.plain)
             }
@@ -221,29 +254,36 @@ struct RootTabView: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(theme.card.opacity(theme.isDark ? 0.72 : 0.78))
+            ZStack {
+                Capsule().fill(.ultraThinMaterial)
+                Capsule().fill(theme.glassTint.opacity(0.85))
+                Capsule().fill(
+                    LinearGradient(
+                        colors: [theme.glassSheenTop.opacity(0.85), Color.clear, theme.ambientPrimary.opacity(0.22)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(colors: [theme.specularTop, theme.hairline], startPoint: .top, endPoint: .bottom),
-                            lineWidth: 1
-                        )
+                Capsule().strokeBorder(
+                    LinearGradient(
+                        colors: [theme.glassRimHighlight, theme.glassRimMid, theme.glassRimBottom],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.25
                 )
-                .shadow(color: Color.black.opacity(theme.isDark ? 0.48 : 0.14), radius: 22, x: 0, y: 10)
+            }
+            .shadow(color: Color.black.opacity(theme.isDark ? 0.45 : 0.16), radius: 22, x: 0, y: 10)
         )
     }
 }
 
-// MARK: - 通用右上角工具栏（全库秒搜 Modal + 预警红点 Modal + 设置/数据健康 Modal）
+// MARK: - 通用右上角液体玻璃气泡工具栏（全库秒搜 Modal + 预警红点 Modal + 设置/更新 Modal）
 
 struct RadarToolbarControls: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var updater: AppUpdateManager
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
@@ -258,9 +298,10 @@ struct RadarToolbarControls: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(theme.inkSecondary)
-                    .frame(width: 31, height: 31)
-                    .background(Circle().fill(theme.cardSecondary))
+                    .frame(width: 32, height: 32)
+                    .liquidGlassBubble()
             }
+            .buttonStyle(ScalePressStyle())
 
             Button {
                 router.presentModal(.alertCenter)
@@ -269,40 +310,48 @@ struct RadarToolbarControls: View {
                     Image(systemName: alertHits > 0 ? "bell.badge.fill" : "bell")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(alertHits > 0 ? theme.rawRed : theme.inkSecondary)
-                        .frame(width: 31, height: 31)
-                        .background(Circle().fill(theme.cardSecondary))
+                        .frame(width: 32, height: 32)
+                        .liquidGlassBubble(highlighted: alertHits > 0)
                     if alertHits > 0 {
                         Text("\(alertHits)")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .contentTransition(.numericText())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
                             .background(Capsule().fill(theme.rawRed))
+                            .shadow(color: theme.rawRed.opacity(0.55), radius: 5)
                             .offset(x: 4, y: -3)
+                            .transition(.scale.combined(with: .opacity))
                     }
                 }
+                .animation(RadarMotion.elastic, value: alertHits)
             }
+            .buttonStyle(ScalePressStyle())
 
             Button {
                 router.presentModal(.proSettings)
             } label: {
                 ZStack(alignment: .bottomTrailing) {
                     if store.isSyncing {
-                        ProgressView().scaleEffect(0.7).frame(width: 31, height: 31).background(Circle().fill(theme.cardSecondary))
+                        SyncSpinRing(size: 16)
+                            .frame(width: 32, height: 32)
+                            .liquidGlassBubble(highlighted: true)
                     } else {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(theme.accent)
-                            .frame(width: 31, height: 31)
-                            .background(Circle().fill(theme.cardSecondary))
+                            .frame(width: 32, height: 32)
+                            .liquidGlassBubble()
                         Circle()
-                            .fill(store.channels.isEmpty ? theme.accent : (okCount > 0 ? theme.rawGreen : theme.rawRed))
+                            .fill(updater.hasNewerAppVersion ? theme.rawRed : (store.channels.isEmpty ? theme.accent : (okCount > 0 ? theme.rawGreen : theme.rawRed)))
                             .frame(width: 7.5, height: 7.5)
                             .overlay(Circle().strokeBorder(theme.bg, lineWidth: 1.5))
                             .offset(x: 1, y: 1)
                     }
                 }
             }
+            .buttonStyle(ScalePressStyle())
         }
     }
 }

@@ -59,7 +59,7 @@ struct NewsWireView: View {
                         }
                     }
                     .padding(.horizontal, 11).padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 1)))
+                    .liquidGlassInset(cornerRadius: 12)
 
                     FilterTriggerButton(title: "筛选", activeCount: activeFilterCount) {
                         showFilterSheet = true
@@ -159,6 +159,7 @@ struct NewsWireView: View {
                 .preferredColorScheme(theme.colorScheme)
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
         }
     }
 
@@ -256,7 +257,7 @@ struct NewsDetailBottomSheet: View {
                         }.buttonStyle(ScalePressStyle())
                     }
 
-                    ShareLink(item: "【流动性雷达 7×24 快讯】\(item.time)\n\(item.title)\n\(item.body)") {
+                    ShareLink(item: "【观潮 7×24 快讯】\(item.time)\n\(item.title)\n\(item.body)") {
                         HStack {
                             Image(systemName: "square.and.arrow.up")
                             Text("转发此条快讯").font(.system(size: 14, weight: .bold))

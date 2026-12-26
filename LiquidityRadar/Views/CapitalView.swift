@@ -23,17 +23,22 @@ struct CapitalView: View {
                             selection: $segment
                         )
 
-                        if segment == 0 {
-                            industriesAndConceptsSection(cap)
-                        } else if segment == 1 {
-                            stockAndSouthboundSection(cap)
-                        } else if segment == 2 {
-                            marginSection(cap.margin)
-                        } else if segment == 3 {
-                            etfSection(cap.etf)
-                        } else {
-                            fundAndChipsSection(cap.chips, cap.fundInd)
+                        Group {
+                            if segment == 0 {
+                                industriesAndConceptsSection(cap)
+                            } else if segment == 1 {
+                                stockAndSouthboundSection(cap)
+                            } else if segment == 2 {
+                                marginSection(cap.margin)
+                            } else if segment == 3 {
+                                etfSection(cap.etf)
+                            } else {
+                                fundAndChipsSection(cap.chips, cap.fundInd)
+                            }
                         }
+                        .id(segment)
+                        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
+                        .animation(RadarMotion.fluid, value: segment)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)

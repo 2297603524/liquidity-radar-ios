@@ -86,6 +86,40 @@ struct MacroCalendarEvent: Identifiable, Hashable {
     let description: String
 }
 
+struct CentralBankItem: Identifiable, Hashable {
+    let id: String
+    let region: String
+    let bankName: String
+    let policyRate: Double
+    let yield10y: Double
+    let stance: String
+    let linkedSymbol: String
+    let commentary: String
+}
+
+struct LHBStockItem: Identifiable, Hashable {
+    let id: String
+    let symbol: String
+    let code: String
+    let name: String
+    let tradeDate: String
+    let closePrice: Double
+    let chgPct: Double
+    let netBuyWan: Double
+    let reason: String
+}
+
+struct BlockTradeItem: Identifiable, Hashable {
+    let id: String
+    let symbol: String
+    let code: String
+    let name: String
+    let tradeDate: String
+    let dealPrice: Double
+    let premiumPct: Double
+    let dealAmtWan: Double
+}
+
 struct UniverseDBStats {
     let stocksCount: Int
     let fundsCount: Int
@@ -105,17 +139,23 @@ enum ScreenerPreset: String, CaseIterable, Identifiable {
     case highTurnover = "高换手"
     case oversold = "超跌掘金"
     case midGrowth = "中盘成长"
+    case highROE = "高ROE绩优"
+    case highGrowth = "业绩高增"
+    case chipConcentrated = "筹码集中"
 
     var id: String { rawValue }
     var subtitle: String {
         switch self {
-        case .hotAmount:    return "全市场成交额居前"
-        case .grahamValue:  return "0<PE<15 且 0<PB<1.5"
-        case .blueChip:     return "总市值 ≥ 500亿"
-        case .momentum:     return "今日涨幅 ≥ +3%"
-        case .highTurnover: return "换手率 ≥ 5%"
-        case .oversold:     return "今日回调 ≤ -3.5%"
-        case .midGrowth:    return "市值 100–500亿"
+        case .hotAmount:        return "全市场成交额居前"
+        case .grahamValue:      return "0<PE<15 且 0<PB<1.5"
+        case .blueChip:         return "总市值 ≥ 500亿"
+        case .momentum:         return "今日涨幅 ≥ +3%"
+        case .highTurnover:     return "换手率 ≥ 5%"
+        case .oversold:         return "今日回调 ≤ -3.5%"
+        case .midGrowth:        return "市值 100–500亿"
+        case .highROE:          return "ROE ≥ 12% 盈利龙头"
+        case .highGrowth:       return "净利同比 ≥ +30%"
+        case .chipConcentrated: return "股东户数锐减 ≥ 5%"
         }
     }
 }
@@ -137,9 +177,9 @@ enum ScreenerSort: String, CaseIterable, Identifiable {
 final class UniverseDB {
     static let shared = UniverseDB()
 
-    private var db: OpaquePointer?
-    private let lock = NSLock()
-    private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    var db: OpaquePointer?
+    let lock = NSLock()
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private(set) var isUsingHotUpdatedDB: Bool = false
 
     private var hotDBURL: URL {
@@ -269,7 +309,7 @@ final class UniverseDB {
 
     var isAvailable: Bool { db != nil }
 
-    private func colText(_ stmt: OpaquePointer?, _ idx: Int32) -> String {
+    func colText(_ stmt: OpaquePointer?, _ idx: Int32) -> String {
         guard let c = sqlite3_column_text(stmt, idx) else { return "" }
         return String(cString: c)
     }
@@ -315,6 +355,9 @@ final class UniverseDB {
         case .highTurnover: clauses.append("turnover >= 5.0")
         case .oversold: clauses.append("pct <= -3.5")
         case .midGrowth: clauses.append("mktcap_yi >= 100 AND mktcap_yi <= 500")
+        case .highROE: clauses.append("EXISTS (SELECT 1 FROM stocks_cn_profile p WHERE p.code = stocks_cn.code AND p.roe >= 12.0)")
+        case .highGrowth: clauses.append("EXISTS (SELECT 1 FROM stocks_cn_profile p WHERE p.code = stocks_cn.code AND p.profit_yoy >= 30.0)")
+        case .chipConcentrated: clauses.append("EXISTS (SELECT 1 FROM stocks_cn_profile p WHERE p.code = stocks_cn.code AND p.holder_num > 0 AND p.holder_chg_pct <= -5.0)")
         }
         let orderBy: String
         switch sort {
@@ -573,20 +616,43 @@ final class UniverseDB {
             }
             return []
         }
-        if symbol == "BTC-USD" || symbol == "ETH-USD" || symbol == "SOL-USD" {
-            let pair = symbol == "BTC-USD" ? "btcusd" : (symbol == "ETH-USD" ? "ethusd" : "solusd")
-            guard let url = URL(string: "https://www.bitstamp.net/api/v2/ohlc/\(pair)/?step=86400&limit=15") else { return [] }
-            var req = URLRequest(url: url); req.timeoutInterval = 6
-            if let (data, _) = try? await URLSession.shared.data(for: req),
-               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let ohlc = (root["data"] as? [String: Any])?["ohlc"] as? [[String: Any]] {
-                let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = TimeZone(secondsFromGMT: 0)
-                return ohlc.compactMap { x in
-                    guard let ts = Double("\(x["timestamp"] ?? "")"),
-                          let o = Double("\(x["open"] ?? "")"), let h = Double("\(x["high"] ?? "")"),
-                          let l = Double("\(x["low"] ?? "")"), let c = Double("\(x["close"] ?? "")"), c > 0 else { return nil }
-                    let v = Double("\(x["volume"] ?? "0")") ?? 0
-                    return OHLCVBar(dateStr: df.string(from: Date(timeIntervalSince1970: ts)), open: o, high: h, low: l, close: c, volume: v)
+        if symbol.hasSuffix("-USD") || market == "CRYPTO" {
+            let base = symbol.replacingOccurrences(of: "-USD", with: "").uppercased()
+            let pairGt = "\(base)_USDT"
+            if let url = URL(string: "https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=\(pairGt)&interval=1d&limit=20") {
+                var req = URLRequest(url: url); req.timeoutInterval = 6
+                if let (data, _) = try? await URLSession.shared.data(for: req),
+                   let arr = try? JSONSerialization.jsonObject(with: data) as? [[Any]], !arr.isEmpty {
+                    let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = TimeZone(secondsFromGMT: 0)
+                    return arr.compactMap { x in
+                        guard x.count >= 7,
+                              let ts = Double("\(x[0])"),
+                              let c = Double("\(x[2])"), let h = Double("\(x[3])"),
+                              let l = Double("\(x[4])"), let o = Double("\(x[5])"), c > 0 else { return nil }
+                        let v = Double("\(x[6])") ?? 0
+                        return OHLCVBar(dateStr: df.string(from: Date(timeIntervalSince1970: ts)), open: o, high: h, low: l, close: c, volume: v)
+                    }
+                }
+            }
+            return []
+        }
+        // 中国国内商品/国债/股指期货（如 RB0/CU0/T0/TL0/IF0/LC0/EC0）实时尾根缝合
+        if market == "FUT" && symbol.hasSuffix("0") {
+            if let url = URL(string: "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_x=/InnerFuturesNewService.getDailyKLine?symbol=\(symbol)") {
+                var req = URLRequest(url: url); req.timeoutInterval = 7
+                req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+                if let (data, _) = try? await URLSession.shared.data(for: req),
+                   let txt = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+                   let a = txt.firstIndex(of: "["), let b = txt.lastIndex(of: "]"),
+                   let jData = String(txt[a...b]).data(using: .utf8),
+                   let arr = try? JSONSerialization.jsonObject(with: jData) as? [[String: Any]] {
+                    return arr.suffix(20).compactMap { r in
+                        guard let dt = r["d"] as? String,
+                              let o = Double("\(r["o"] ?? "")"), let h = Double("\(r["h"] ?? "")"),
+                              let l = Double("\(r["l"] ?? "")"), let c = Double("\(r["c"] ?? "")"), c > 0 else { return nil }
+                        let v = Double("\(r["v"] ?? "0")") ?? 0
+                        return OHLCVBar(dateStr: String(dt.prefix(10)), open: o, high: h, low: l, close: c, volume: v)
+                    }
                 }
             }
             return []
@@ -610,6 +676,110 @@ final class UniverseDB {
             }
         }
         return []
+    }
+
+    func fetchCentralBanks() -> [CentralBankItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        var out: [CentralBankItem] = []
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT id, region, bank_name, policy_rate, yield_10y, stance, linked_symbol, commentary FROM central_banks", -1, &stmt, nil) == SQLITE_OK {
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(CentralBankItem(
+                    id: colText(stmt, 0), region: colText(stmt, 1), bankName: colText(stmt, 2),
+                    policyRate: sqlite3_column_double(stmt, 3), yield10y: sqlite3_column_double(stmt, 4),
+                    stance: colText(stmt, 5), linkedSymbol: colText(stmt, 6), commentary: colText(stmt, 7)
+                ))
+            }
+            sqlite3_finalize(stmt)
+        }
+        return out
+    }
+
+    func fetchAShareLHB() -> [LHBStockItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        var out: [LHBStockItem] = []
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT id, symbol, code, name, trade_date, close_price, chg_pct, net_buy_wan, reason FROM a_share_lhb ORDER BY net_buy_wan DESC", -1, &stmt, nil) == SQLITE_OK {
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(LHBStockItem(
+                    id: colText(stmt, 0), symbol: colText(stmt, 1), code: colText(stmt, 2),
+                    name: colText(stmt, 3), tradeDate: colText(stmt, 4),
+                    closePrice: sqlite3_column_double(stmt, 5), chgPct: sqlite3_column_double(stmt, 6),
+                    netBuyWan: sqlite3_column_double(stmt, 7), reason: colText(stmt, 8)
+                ))
+            }
+            sqlite3_finalize(stmt)
+        }
+        return out
+    }
+
+    func fetchAShareBlockTrades() -> [BlockTradeItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        var out: [BlockTradeItem] = []
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT id, symbol, code, name, trade_date, deal_price, premium_pct, deal_amt_wan FROM a_share_block ORDER BY deal_amt_wan DESC", -1, &stmt, nil) == SQLITE_OK {
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(BlockTradeItem(
+                    id: colText(stmt, 0), symbol: colText(stmt, 1), code: colText(stmt, 2),
+                    name: colText(stmt, 3), tradeDate: colText(stmt, 4),
+                    dealPrice: sqlite3_column_double(stmt, 5), premiumPct: sqlite3_column_double(stmt, 6),
+                    dealAmtWan: sqlite3_column_double(stmt, 7)
+                ))
+            }
+            sqlite3_finalize(stmt)
+        }
+        return out
+    }
+
+    /// 实时直连东财数据中心刷新最新 A 股龙虎榜与大宗交易（永不停更）
+    static func fetchLiveLHBAndBlock() async -> (lhb: [LHBStockItem], block: [BlockTradeItem]) {
+        var lhbOut: [LHBStockItem] = []
+        var blkOut: [BlockTradeItem] = []
+        if let u1 = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,CHANGE_RATE,CLOSE_PRICE,BILLBOARD_NET_AMT,EXPLANATION&pageSize=60&sortColumns=TRADE_DATE,BILLBOARD_NET_AMT&sortTypes=-1,-1") {
+            var r1 = URLRequest(url: u1); r1.timeoutInterval = 8
+            if let (d1, _) = try? await URLSession.shared.data(for: r1),
+               let root = try? JSONSerialization.jsonObject(with: d1) as? [String: Any],
+               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
+                var seen = Set<String>()
+                for r in rows {
+                    guard let code = r["SECURITY_CODE"] as? String,
+                          let name = r["SECURITY_NAME_ABBR"] as? String,
+                          let dtRaw = r["TRADE_DATE"] as? String else { continue }
+                    let dt = String(dtRaw.prefix(10))
+                    let key = "\(code)_\(dt)"
+                    if !seen.insert(key).inserted { continue }
+                    let pfx = code.hasPrefix("6") || code.hasPrefix("5") || code.hasPrefix("11") ? "sh" : ((code.hasPrefix("4") || code.hasPrefix("8") || code.hasPrefix("92")) ? "bj" : "sz")
+                    let close = (r["CLOSE_PRICE"] as? NSNumber)?.doubleValue ?? 0
+                    let pct = (r["CHANGE_RATE"] as? NSNumber)?.doubleValue ?? 0
+                    let netW = (((r["BILLBOARD_NET_AMT"] as? NSNumber)?.doubleValue ?? 0) / 10000.0)
+                    let reason = String(((r["EXPLANATION"] as? String) ?? "").prefix(90))
+                    lhbOut.append(LHBStockItem(id: "\(pfx)\(code)_\(dt)", symbol: "\(pfx)\(code)", code: code, name: name, tradeDate: dt, closePrice: close, chgPct: pct, netBuyWan: netW, reason: reason))
+                    if lhbOut.count >= 50 { break }
+                }
+            }
+        }
+        if let u2 = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DATA_BLOCKTRADE&columns=TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,DEAL_PRICE,PREMIUM_RATIO,DEAL_AMT&pageSize=45&sortColumns=TRADE_DATE,DEAL_AMT&sortTypes=-1,-1") {
+            var r2 = URLRequest(url: u2); r2.timeoutInterval = 8
+            if let (d2, _) = try? await URLSession.shared.data(for: r2),
+               let root = try? JSONSerialization.jsonObject(with: d2) as? [String: Any],
+               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
+                for (idx, r) in rows.prefix(40).enumerated() {
+                    guard let code = r["SECURITY_CODE"] as? String,
+                          let name = r["SECURITY_NAME_ABBR"] as? String,
+                          let dtRaw = r["TRADE_DATE"] as? String else { continue }
+                    let dt = String(dtRaw.prefix(10))
+                    let pfx = code.hasPrefix("6") || code.hasPrefix("5") ? "sh" : ((code.hasPrefix("4") || code.hasPrefix("8") || code.hasPrefix("92")) ? "bj" : "sz")
+                    let px = (r["DEAL_PRICE"] as? NSNumber)?.doubleValue ?? 0
+                    let prem = ((r["PREMIUM_RATIO"] as? NSNumber)?.doubleValue ?? 0) * 100.0
+                    let amt = ((r["DEAL_AMT"] as? NSNumber)?.doubleValue ?? 0) / 10000.0
+                    blkOut.append(BlockTradeItem(id: "blk_\(idx)_\(code)_\(dt)", symbol: "\(pfx)\(code)", code: code, name: name, tradeDate: dt, dealPrice: px, premiumPct: prem, dealAmtWan: amt))
+                }
+            }
+        }
+        return (lhbOut, blkOut)
     }
 
     /// 对未预装离线长历史 K 线的 5,500+ 只 A 股/ETF，实时按需直连拉取最近 480 日真实 OHLCV 日K线

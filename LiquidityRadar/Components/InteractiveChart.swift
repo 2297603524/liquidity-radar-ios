@@ -197,16 +197,18 @@ struct InteractiveSeriesChart: View {
                 ZStack(alignment: .topLeading) {
                     chartCanvas
                         .frame(height: height)
-                        .animation(.spring(response: 0.38, dampingFraction: 0.85), value: selectedRange)
+                        .chartReveal(trigger: selectedRange)
+                        .animation(RadarMotion.fluid, value: selectedRange)
 
                     // 悬浮毛玻璃十字准星 HUD
                     if let sel = scrubbed {
                         crosshairHudPill(for: sel)
                             .padding(.top, 4)
                             .padding(.leading, 4)
-                            .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topLeading)))
+                            .transition(.opacity.combined(with: .scale(scale: 0.90, anchor: .topLeading)))
                     }
                 }
+                .animation(RadarMotion.snappy, value: scrubbed != nil)
             } else {
                 Text("暂无足够历史序列")
                     .font(.footnote)
@@ -257,7 +259,9 @@ struct InteractiveSeriesChart: View {
             Text(Fmt.num(pt.value, digits: digits) + unit)
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(theme.ink)
+                .animation(RadarMotion.snappy, value: pt.value)
             if let dc = dayChg {
                 let dir = dc.delta > 0 ? 1 : (dc.delta < 0 ? -1 : 0)
                 let col = dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.inkMuted)
@@ -266,15 +270,10 @@ struct InteractiveSeriesChart: View {
                     .foregroundStyle(col)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(theme.card.opacity(0.75)))
-                .overlay(Capsule().strokeBorder(accentColor.opacity(0.45), lineWidth: 0.9))
-                .shadow(color: Color.black.opacity(0.22), radius: 8, x: 0, y: 3)
-        )
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5.5)
+        .liquidGlassBubble(highlighted: true)
+        .shadow(color: Color.black.opacity(0.24), radius: 10, x: 0, y: 4)
         .allowsHitTesting(false)
     }
 
@@ -285,7 +284,9 @@ struct InteractiveSeriesChart: View {
                     Text(Fmt.num(activePoint?.value, digits: digits))
                         .font(.system(size: 27, weight: .bold, design: .monospaced))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(theme.ink)
+                        .animation(RadarMotion.snappy, value: activePoint?.value)
                     if !unit.isEmpty {
                         Text(unit)
                             .font(.system(size: 13, weight: .medium))
@@ -404,6 +405,7 @@ struct InteractiveSeriesChart: View {
             if let sel = scrubbed {
                 RuleMark(x: .value("选中", sel.date)).lineStyle(StrokeStyle(lineWidth: 1.1, dash: [3, 3])).foregroundStyle(accentColor.opacity(0.9))
                 RuleMark(y: .value("选中值", sel.value)).lineStyle(StrokeStyle(lineWidth: 0.8, dash: [3, 3])).foregroundStyle(accentColor.opacity(0.45))
+                PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(210).foregroundStyle(accentColor.opacity(0.22))
                 PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(96).foregroundStyle(accentColor)
                 PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(36).foregroundStyle(theme.card)
             }
@@ -537,7 +539,9 @@ struct DivergingBarChart: View {
                 let dir = (v ?? 0) > 0 ? 1 : ((v ?? 0) < 0 ? -1 : 0)
                 Text(Fmt.signed(v, digits: digits))
                     .font(.system(size: 22, weight: .bold, design: .monospaced)).monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.ink))
+                    .animation(RadarMotion.snappy, value: v)
                 Text(unit).font(.system(size: 12)).foregroundStyle(theme.inkMuted)
                 Spacer()
                 Text(scrubbed != nil ? "● \(scrubbed!.dateStr)" : (sliced.last?.dateStr ?? "—") + " · 长按")
@@ -579,6 +583,7 @@ struct DivergingBarChart: View {
                     }
                 }
                 .frame(height: height)
+                .chartReveal(trigger: selectedRange)
             }
 
             FluidSegmentedBar(
@@ -664,7 +669,12 @@ struct DualSeriesChart: View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 7.5, height: 7.5)
             Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
-            Text(Fmt.num(val, digits: digits) + unit).font(.system(size: 12, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink)
+            Text(Fmt.num(val, digits: digits) + unit)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .foregroundStyle(theme.ink)
+                .animation(RadarMotion.snappy, value: val)
         }
     }
 }
@@ -715,12 +725,12 @@ struct ComparisonOverlayChart: View {
                     HStack(spacing: 6) {
                         Circle().fill(lhsColor).frame(width: 8, height: 8)
                         Text(lhsTitle).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.ink)
-                        if let v = aCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(lhsColor) }
+                        if let v = aCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).contentTransition(.numericText()).foregroundStyle(lhsColor).animation(RadarMotion.snappy, value: v) }
                     }
                     HStack(spacing: 6) {
                         Circle().fill(rhsColor).frame(width: 8, height: 8)
                         Text(rhsTitle).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.ink)
-                        if let v = bCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(rhsColor) }
+                        if let v = bCur?.value { Text(Fmt.signed(v - 100.0, digits: 1, suffix: "%")).font(.system(size: 12, weight: .bold, design: .monospaced)).contentTransition(.numericText()).foregroundStyle(rhsColor).animation(RadarMotion.snappy, value: v) }
                     }
                     if let d = aCur?.dateStr, scrubbedIdx != nil {
                         Text("● 追踪日期 \(d)").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.accent)
@@ -730,7 +740,7 @@ struct ComparisonOverlayChart: View {
                 if let r = pack.correlation {
                     let meta = corrTag(r)
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text("r = \(Fmt.signed(r, digits: 2))").font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(meta.color)
+                        Text("r = \(Fmt.signed(r, digits: 2))").font(.system(size: 15, weight: .bold, design: .monospaced)).contentTransition(.numericText()).foregroundStyle(meta.color).animation(RadarMotion.snappy, value: r)
                         Text(meta.text).font(.system(size: 10.5, weight: .bold)).foregroundStyle(meta.color)
                             .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(meta.color.opacity(0.14)))
                     }
@@ -772,6 +782,7 @@ struct ComparisonOverlayChart: View {
                     }
                 }
                 .frame(height: height)
+                .chartReveal(trigger: range)
             } else {
                 Text("两序列在该时间窗口重合点不足，请切换更长周期").font(.footnote).foregroundStyle(theme.inkMuted).frame(maxWidth: .infinity, minHeight: 110)
             }
@@ -839,7 +850,9 @@ struct RadialLiquidityGauge: View {
                     Text(Fmt.num(value, digits: 1))
                         .font(.system(size: 19, weight: .bold, design: .monospaced))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(theme.ink)
+                        .animation(RadarMotion.fluid, value: value)
                     Text(tag)
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(ringColor)
@@ -856,11 +869,7 @@ struct RadialLiquidityGauge: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .padding(.horizontal, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(theme.cardSecondary.opacity(0.75))
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8))
-        )
+        .liquidGlassBubble(cornerRadius: 17)
         .onAppear {
             withAnimation(.spring(response: 0.85, dampingFraction: 0.82)) {
                 animatedRatio = clamped
@@ -880,6 +889,8 @@ struct LiquidityGaugeBar: View {
     let value: Double
     let tag: String
 
+    @State private var animatedRatio: Double = 0
+
     private var clamped: Double { min(max(value, 0), 100) / 100.0 }
     private var tagColor: Color { value >= 60 ? theme.rawRed : (value <= 30 ? theme.rawGreen : theme.accent) }
 
@@ -892,18 +903,27 @@ struct LiquidityGaugeBar: View {
                     .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(tagColor.opacity(0.15)))
             }
             Text("\(Fmt.num(value, digits: 1))%")
-                .font(.system(size: 22, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink)
+                .font(.system(size: 22, weight: .bold, design: .monospaced)).monospacedDigit()
+                .contentTransition(.numericText())
+                .foregroundStyle(theme.ink)
+                .animation(RadarMotion.fluid, value: value)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(LinearGradient(colors: [theme.rawGreen, theme.accent, theme.rawRed], startPoint: .leading, endPoint: .trailing)).frame(height: 6)
                     Circle().fill(Color.white).overlay(Circle().strokeBorder(theme.ink, lineWidth: 2))
-                        .frame(width: 14, height: 14).shadow(radius: 3)
-                        .offset(x: max(0, min(geo.size.width - 14, geo.size.width * clamped - 7)))
+                        .frame(width: 14, height: 14).shadow(color: tagColor.opacity(0.45), radius: 4)
+                        .offset(x: max(0, min(geo.size.width - 14, geo.size.width * animatedRatio - 7)))
                 }
             }
             .frame(height: 14)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(theme.cardSecondary.opacity(0.8)).overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8)))
+        .liquidGlassBubble(cornerRadius: 16)
+        .onAppear {
+            withAnimation(.spring(response: 0.72, dampingFraction: 0.78)) { animatedRatio = clamped }
+        }
+        .onChange(of: value) { _ in
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.80)) { animatedRatio = clamped }
+        }
     }
 }

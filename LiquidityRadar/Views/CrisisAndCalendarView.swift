@@ -38,7 +38,7 @@ struct CrisisMuseumView: View {
                     if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 13).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(theme.hairline, lineWidth: 1)))
+                .liquidGlassInset(cornerRadius: 13)
 
                 HStack(spacing: 7) {
                     ForEach(["全部", "中美主线", "中国A/港股", "欧日新兴"], id: \.self) { r in
@@ -148,7 +148,7 @@ struct MacroCalendarView: View {
                         if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
                     }
                     .padding(.horizontal, 11).padding(.vertical, 9.5)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 1)))
+                    .liquidGlassInset(cornerRadius: 12)
 
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
@@ -262,6 +262,7 @@ struct MacroCalendarView: View {
             .preferredColorScheme(theme.colorScheme)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+            .liquidGlassSheetBackdrop()
         }
     }
 }

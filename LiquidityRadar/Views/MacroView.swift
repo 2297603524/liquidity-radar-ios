@@ -34,15 +34,20 @@ struct MacroView: View {
                             selection: $segment
                         )
 
-                        if segment == 0 {
-                            valuationSection(d.eva)
-                        } else if segment == 1 {
-                            chinaEconomySection(d.cnEconomy, d.cnMacro)
-                        } else if segment == 2 {
-                            usRatesAndFedSection(d.usMacro, d.fed)
-                        } else {
-                            quantHubSection(d.quant)
+                        Group {
+                            if segment == 0 {
+                                valuationSection(d.eva)
+                            } else if segment == 1 {
+                                chinaEconomySection(d.cnEconomy, d.cnMacro)
+                            } else if segment == 2 {
+                                usRatesAndFedSection(d.usMacro, d.fed)
+                            } else {
+                                quantHubSection(d.quant)
+                            }
                         }
+                        .id(segment)
+                        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
+                        .animation(RadarMotion.fluid, value: segment)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -68,6 +73,7 @@ struct MacroView: View {
                 .preferredColorScheme(theme.colorScheme)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
         }
     }
 
@@ -125,7 +131,7 @@ struct MacroView: View {
                 if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(theme.inkMuted) } }
             }
             .padding(.horizontal, 11).padding(.vertical, 9.5)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1)))
+            .liquidGlassInset(cornerRadius: 12)
 
             FilterTriggerButton(title: "筛选", activeCount: activeEvaFilterCount) { showEvaFilter = true }
         }
@@ -204,6 +210,7 @@ struct MacroView: View {
                     }.buttonStyle(ScalePressStyle())
                 }
             }
+            .animation(RadarMotion.fluid, value: list.map(\.code))
         } else {
             LazyVStack(spacing: 9) {
                 ForEach(list) { item in
@@ -347,6 +354,58 @@ struct MacroView: View {
                         ))))
                     } label: { StatTile(title: "SHIBOR 隔夜", value: Fmt.num(shib.last?.value, digits: 3), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
                 }
+
+                if let fx = ec.forexReserve, !fx.isEmpty {
+                    Button {
+                        router.presentSheet(.drillDown(.metric(MetricDrillData(
+                            title: "中国官方外汇储备规模", subtitle: "国家外汇管理局月度储备（亿美元 · 10年完整序列）",
+                            series: fx, unit: "亿美元", digits: 0, colorKey: "gold", isStep: false,
+                            refLines: [ChartRefLine(value: 30000, label: "3万亿美元锚", color: theme.accent)],
+                            formula: "国家外汇管理局月度外汇储备余额",
+                            insight: "3万亿美元以上构成人民币汇率与跨境资本流动的坚实安全垫，储备回升常伴随外部压力缓释。",
+                            linkedAssetId: "usdcnh"
+                        ))))
+                    } label: { StatTile(title: "中国外汇储备", value: Fmt.num((fx.last?.value ?? 0) / 10000.0, digits: 2), suffix: "万亿$", showChevron: true) }.buttonStyle(ScalePressStyle())
+                }
+
+                if let ex = ec.exportYoy, !ex.isEmpty {
+                    Button {
+                        router.presentSheet(.drillDown(.metric(MetricDrillData(
+                            title: "中国美元计价出口同比增速", subtitle: "海关总署月度出口同比（% · 反映外需景气度）",
+                            series: ex, unit: "%", digits: 1, colorKey: "teal", isStep: false,
+                            refLines: [ChartRefLine(value: 0.0, label: "0% 荣枯线", color: theme.inkMuted)],
+                            formula: "海关总署月度美元计价出口同比增速",
+                            insight: "出口是出海链、航运、机电与制造业盈利的核心引擎，正增速走强往往驱动工业品与汇率韧性。",
+                            linkedAssetId: "hs300"
+                        ))))
+                    } label: { StatTile(title: "出口同比", value: Fmt.signed(ex.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+                }
+
+                if let ret = ec.retailYoy, !ret.isEmpty {
+                    Button {
+                        router.presentSheet(.drillDown(.metric(MetricDrillData(
+                            title: "社会消费品零售总额同比", subtitle: "国家统计局月度社零同比（% · 内需消费晴雨表）",
+                            series: ret, unit: "%", digits: 1, colorKey: "upRed", isStep: false,
+                            refLines: [ChartRefLine(value: 5.0, label: "5% 温和扩张", color: theme.rawGreen)],
+                            formula: "国家统计局月度社零同比增速",
+                            insight: "社零回升直接映射居民消费意愿修复，决定白酒、家电、零售与港股互联网盈利弹性。",
+                            linkedAssetId: "hsi"
+                        ))))
+                    } label: { StatTile(title: "社零消费同比", value: Fmt.signed(ret.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+                }
+
+                if let fai = ec.faiYoy, !fai.isEmpty {
+                    Button {
+                        router.presentSheet(.drillDown(.metric(MetricDrillData(
+                            title: "全国固定资产投资累计同比", subtitle: "国家统计局月度固投累计同比（% · 基建/制造/地产三驾马车）",
+                            series: fai, unit: "%", digits: 1, colorKey: "blue", isStep: false,
+                            refLines: [ChartRefLine(value: 3.0, label: "3% 中枢", color: theme.accent)],
+                            formula: "国家统计局固定资产投资（不含农户）累计同比",
+                            insight: "固定资产投资映射财政基建托底与制造业资本开支强度，领先黑色系（螺纹/铁矿）与机械景气度。",
+                            linkedAssetId: "copper"
+                        ))))
+                    } label: { StatTile(title: "固投累计同比", value: Fmt.signed(fai.last?.value, digits: 1), suffix: "%", showChevron: true) }.buttonStyle(ScalePressStyle())
+                }
             }
 
             if ec.pmiMfg.count >= 4 {
@@ -373,6 +432,40 @@ struct MacroView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("中国 1年期 / 5年期 LPR 报价利率周期").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                     DualSeriesChart(nameA: "5Y LPR", seriesA: ec.lpr5y, colorA: theme.purple, nameB: "1Y LPR", seriesB: ec.lpr1y, colorB: theme.blue, unit: "%", digits: 2, defaultRange: .all, height: 185)
+                }.radarCard()
+            }
+
+            if let ex = ec.exportYoy, let im = ec.importYoy, ex.count >= 4, im.count >= 4 {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("中国进出口贸易同比双线（外需 vs 内需）").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("海关总署月度美元计价 · 出口看全球制造业，进口看国内补库").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    DualSeriesChart(nameA: "出口同比", seriesA: ex, colorA: theme.teal, nameB: "进口同比", seriesB: im, colorB: theme.orange, unit: "%", digits: 1, defaultRange: .y5, height: 195)
+                }.radarCard()
+            }
+
+            if let ret = ec.retailYoy, let fai = ec.faiYoy, ret.count >= 4, fai.count >= 4 {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("社会消费品零售 vs 固定资产投资同比").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("中国内需双引擎：居民消费弹性与基建/制造业资本开支").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    DualSeriesChart(nameA: "社零消费", seriesA: ret, colorA: theme.rawRed, nameB: "固投累计", seriesB: fai, colorB: theme.blue, unit: "%", digits: 1, defaultRange: .y5, height: 195)
+                }.radarCard()
+            }
+
+            if let fx = ec.forexReserve, fx.count >= 6 {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("中国官方外汇储备余额（亿美元）").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("国际收支与人民币汇率宏观安全垫 · 长期 3 万亿美元锚").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    InteractiveSeriesChart(
+                        points: fx, accentColor: theme.accent, unit: "亿$", digits: 0, defaultRange: .y5,
+                        referenceLines: [ChartRefLine(value: 30000, label: "3万亿$", color: theme.accent)],
+                        height: 185, showIndicators: false, chartTitle: "中国外汇储备"
+                    )
                 }.radarCard()
             }
         }
@@ -537,16 +630,40 @@ struct MacroView: View {
         }
 
         VStack(spacing: 11) {
+            Button { router.push(.aSharePanorama(initialTab: 0)) } label: {
+                hubRow(icon: "flame.circle.fill", title: "A 股全市场全景中心（涨停/两融/预告/筹码/分红/解禁/IPO）", desc: "7 大 A 股机构数据池 + 5,504 只个股 12 季财报与实时五档分时/F10/十大股东/公告研报", color: theme.upRed)
+            }.buttonStyle(ScalePressStyle())
+
+            Button { router.push(.aShareDeepHub(initialTab: 0)) } label: {
+                hubRow(icon: "binoculars.circle.fill", title: "A 股机构深水区（可转债/调研/券商预期/回购/高管/北向/排雷）", desc: "304 只双低可转债 · 机构扎堆调研 · 2,355 股券商一致预期 · 股份回购 · 质押与商誉排雷", color: theme.purple)
+            }.buttonStyle(ScalePressStyle())
+
+            Button { router.push(.globalDataHub(initialTab: 0)) } label: {
+                hubRow(icon: "building.columns.circle.fill", title: "全球 12 大央行利率与主权国债矩阵", desc: "美联储/中/欧/日/英/瑞/加/澳/印/巴/韩/墨 政策利率、10Y主权债、通胀与政策立场全景", color: theme.accent)
+            }.buttonStyle(ScalePressStyle())
+
+            Button { router.push(.globalDataHub(initialTab: 1)) } label: {
+                hubRow(icon: "flame.fill", title: "境内外 47 大宗商品与股指/国债期货全谱系", desc: "中债10Y/30Y期货 · IF/IH/IC/IM · 金银油铜铝锌镍锡 · 螺纹铁矿双焦 · 碳酸锂/欧线集运 11 大赛道", color: theme.orange)
+            }.buttonStyle(ScalePressStyle())
+
+            Button { router.push(.globalDataHub(initialTab: 2)) } label: {
+                hubRow(icon: "bitcoinsign.circle.fill", title: "Top 16 主流加密货币 7×24 实时全景", desc: "BTC/ETH/SOL/BNB/XRP/DOGE/ADA/SUI/LINK/AVAX 等 16 大主流币千日 K 线 + 7×24 实时缝合", color: theme.purple)
+            }.buttonStyle(ScalePressStyle())
+
+            Button { router.push(.globalDataHub(initialTab: 3)) } label: {
+                hubRow(icon: "bolt.shield.fill", title: "A 股实时龙虎榜 Top 50 & 大宗交易折溢价", desc: "游资与机构席位净买额、上榜原因与大宗交易折溢价率，一键实时直连东财数据中心", color: theme.upRed)
+            }.buttonStyle(ScalePressStyle())
+
             Button { router.push(.newsWire(initialCat: "全部")) } label: {
                 hubRow(icon: "newspaper.fill", title: "7×24 全球实时财经电报流", desc: "宏观央行 / A股港股 / 美股 / 大宗外汇秒级电报，支持重磅筛选与一键直达 K 线", color: theme.rawRed)
             }.buttonStyle(ScalePressStyle())
 
             Button { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) } label: {
-                hubRow(icon: "line.3.horizontal.decrease.circle.fill", title: "全市场 5,584 A股与 2,121 基金选股器", desc: "离线 SQLite + 实时盘口叠加：多维筛选抽屉 + 7 大师策略 + 真实日 K 线解剖", color: theme.upRed)
+                hubRow(icon: "line.3.horizontal.decrease.circle.fill", title: "全市场 5,504 A股与 2,041 基金选股器", desc: "离线 SQLite + 实时盘口叠加：多维筛选抽屉 + 7 大师策略 + 真实日 K 线解剖", color: theme.upRed)
             }.buttonStyle(ScalePressStyle())
 
             Button { router.push(.globalFlagships(initialMarket: "ALL")) } label: {
-                hubRow(icon: "globe.asia.australia.fill", title: "全球 426 旗舰龙头 10–16 年 K 线库", desc: "A股159 + 美股138 + 港股50 + 60ETF + 19商品外汇加密百万根离线真K线 + 实时尾根缝合", color: theme.blue)
+                hubRow(icon: "globe.asia.australia.fill", title: "全球 527 旗舰龙头 10–16 年 K 线库", desc: "A股159 + 美股全球ETF 168 + 港股80 + 60A股ETF + 47期货外汇 + 16加密 · 128万根离线K线", color: theme.blue)
             }.buttonStyle(ScalePressStyle())
 
             Button { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) } label: {

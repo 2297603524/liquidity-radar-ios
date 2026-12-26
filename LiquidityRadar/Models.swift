@@ -489,6 +489,11 @@ struct CNEconomyPack: Codable {
     var shiborOn: [TimePoint]?
     var gdpYoy: [TimePoint]?
     var newLoans: [TimePoint]?
+    var forexReserve: [TimePoint]?
+    var exportYoy: [TimePoint]?
+    var importYoy: [TimePoint]?
+    var retailYoy: [TimePoint]?
+    var faiYoy: [TimePoint]?
 }
 
 struct NewsWireItem: Identifiable, Hashable, Codable {

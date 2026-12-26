@@ -76,7 +76,7 @@ struct GlobalSearchSheet: View {
                             }.padding(.vertical, 4)
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
 
                 if !q.isEmpty && totalHits == 0 {
@@ -113,7 +113,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
 
                 if !matchedFlagships.isEmpty {
@@ -135,7 +135,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
 
                 if !matchedCNStocks.isEmpty {
@@ -156,7 +156,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
 
                 if !matchedCNFunds.isEmpty {
@@ -177,7 +177,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
 
                 if !matchedEva.isEmpty {
@@ -197,7 +197,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
 
                 if !matchedChapters.isEmpty {
@@ -213,7 +213,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
 
                 if !matchedCrises.isEmpty {
@@ -229,7 +229,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -295,7 +295,7 @@ struct WatchlistManagerSheet: View {
                         }
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
             }
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
@@ -362,7 +362,7 @@ struct AlertCenterSheet: View {
                             }
                         }
                     }
-                    .listRowBackground(theme.card)
+                    .listRowBackground(theme.glassListRow)
                 }
 
                 Section {
@@ -377,7 +377,7 @@ struct AlertCenterSheet: View {
                             .buttonStyle(.borderless)
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
 
                 Section {
                     if store.alerts.isEmpty {
@@ -458,7 +458,7 @@ struct AlertCenterSheet: View {
                             .foregroundStyle(theme.inkMuted)
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())
@@ -488,7 +488,11 @@ struct AlertCenterSheet: View {
                 Button("取消", role: .cancel) {}
             }
             .sheet(isPresented: $showCreate) {
-                CreateAlertSheet(initialAssetId: "gold").environmentObject(store).environment(\.radarTheme, theme).preferredColorScheme(theme.colorScheme)
+                CreateAlertSheet(initialAssetId: "gold")
+                    .environmentObject(store)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+                    .liquidGlassSheetBackdrop()
             }
         }
     }
@@ -521,7 +525,7 @@ struct CreateAlertSheet: View {
                             .font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
                 Section("触发条件") {
                     Picker("方向", selection: $condition) {
                         ForEach(AlertCondition.allCases) { c in Text(c.label).tag(c) }
@@ -532,7 +536,7 @@ struct CreateAlertSheet: View {
                     }
                     TextField("备注说明", text: $note)
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())
@@ -620,14 +624,14 @@ struct CompareLabSheet: View {
                             Picker("标的A", selection: $lhsId) {
                                 ForEach(MarketStore.catalog) { item in Text(item.title).tag(item.id) }
                             }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
-                        }.padding(10).background(RoundedRectangle(cornerRadius: 12).fill(theme.card))
+                        }.padding(10).liquidGlassInset(cornerRadius: 12)
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text("叠加标的 B").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.blue)
                             Picker("标的B", selection: $rhsId) {
                                 ForEach(MarketStore.catalog) { item in Text(item.title).tag(item.id) }
                             }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
-                        }.padding(10).background(RoundedRectangle(cornerRadius: 12).fill(theme.card))
+                        }.padding(10).liquidGlassInset(cornerRadius: 12)
                     }
 
                     ComparisonOverlayChart(
@@ -746,7 +750,7 @@ struct ProSettingsSheet: View {
                         }
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
 
                 Section("行情涨跌色彩习惯") {
                     Toggle(isOn: $intlColors) {
@@ -759,7 +763,7 @@ struct ProSettingsSheet: View {
                         }
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
 
                 Section("启动速度与数据同步策略") {
                     ForEach(SyncPolicy.allCases) { p in
@@ -778,7 +782,7 @@ struct ProSettingsSheet: View {
                         }
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
 
                 Section {
                     HStack {
@@ -829,7 +833,7 @@ struct ProSettingsSheet: View {
                 } header: {
                     Text("实时直连通道延迟 (\(store.channels.filter(\.ok).count)/\(max(store.channels.count, 20)))")
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
 
                 Section("应用更新 · 全能签软件源 & 离线库热更新") {
                     Button {
@@ -867,7 +871,7 @@ struct ProSettingsSheet: View {
                             .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.accent)
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
 
                 Section("维护") {
                     Button(role: .destructive) { store.resetCacheToBundled() } label: {
@@ -879,7 +883,7 @@ struct ProSettingsSheet: View {
                         Text("v\(updater.currentVersion) APEX · SwiftUI").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                 }
-                .listRowBackground(theme.card)
+                .listRowBackground(theme.glassListRow)
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())
@@ -892,6 +896,7 @@ struct ProSettingsSheet: View {
                     .environmentObject(updater)
                     .environment(\.radarTheme, theme)
                     .preferredColorScheme(theme.colorScheme)
+                    .liquidGlassSheetBackdrop()
             }
         }
     }

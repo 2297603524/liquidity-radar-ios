@@ -341,7 +341,12 @@ struct WallStreetCalculatorsView: View {
             HStack {
                 Text(label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.inkSecondary)
                 Spacer()
-                Text(fmt).font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                Text(fmt)
+                    .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(theme.accent)
+                    .animation(RadarMotion.micro, value: fmt)
             }
             Slider(value: value, in: range, step: step).tint(theme.accent)
         }

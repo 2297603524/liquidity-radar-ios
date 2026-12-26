@@ -1,0 +1,33 @@
+name: Daily Auto-Refresh Macro & Valuation Cloud Data
+
+on:
+  schedule:
+    # 周一至周五 北京时间 16:30（A股收盘后）与 06:00（美股收盘后）自动免费刷新
+    - cron: '30 8 * * 1-5'
+    - cron: '0 22 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  daily-refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run daily macro, 63-index valuation & central banks refresh
+        run: python3 scripts/ci_daily_refresh.py
+
+      - name: Commit & push cloud snapshot (skip IPA rebuild)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add LiquidityRadar/Resources/baseline.json LiquidityRadar/Resources/central_banks_live.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore(data): daily auto-refresh baseline & central banks [skip ci]"
+            git push origin HEAD:main
+          fi

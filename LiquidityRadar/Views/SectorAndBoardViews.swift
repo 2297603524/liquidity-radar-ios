@@ -56,7 +56,7 @@ struct SectorBoardView: View {
                         if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
                     }
                     .padding(.horizontal, 11).padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 1)))
+                    .liquidGlassInset(cornerRadius: 12)
 
                     FilterTriggerButton(title: "筛选", activeCount: activeFilterCount) { showFilterSheet = true }
                 }
@@ -149,6 +149,7 @@ struct SectorBoardView: View {
             .preferredColorScheme(theme.colorScheme)
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
+            .liquidGlassSheetBackdrop()
         }
     }
 }
@@ -339,7 +340,7 @@ struct FundIndustryBoardView: View {
                     if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
                 }
                 .padding(.horizontal, 11).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 12).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 1)))
+                .liquidGlassInset(cornerRadius: 12)
 
                 FluidSegmentedBar(options: [(0, "按重仓市值"), (1, "按同比增仓"), (2, "按PE低分位")], selection: $sortMode)
 
@@ -422,7 +423,7 @@ struct GlobalQuotesBoardView: View {
                     if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
                 }
                 .padding(.horizontal, 11).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 12).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 1)))
+                .liquidGlassInset(cornerRadius: 12)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {

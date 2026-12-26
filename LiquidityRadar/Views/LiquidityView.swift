@@ -19,15 +19,20 @@ struct LiquidityView: View {
                             selection: $segment
                         )
 
-                        if segment == 0 {
-                            compositeIndexSection(pack: d.liquidityV2.gli, title: "GLI 全球流动性指数", subtitle: "13 因子四维正交模型 · 750日长周期分位 + 宏观结构锚点", color: theme.purple)
-                        } else if segment == 1 {
-                            compositeIndexSection(pack: d.liquidityV2.cli, title: "CLI 中国流动性指数", subtitle: "8 因子四维模型 · 货币活化 + 利率斜率 + 汇率 + 两融/ETF", color: theme.accent)
-                        } else if segment == 2 {
-                            netLiquiditySection(d.netLiquidity)
-                        } else {
-                            chinaMoneySection(d.cnMacro, ec: d.cnEconomy)
+                        Group {
+                            if segment == 0 {
+                                compositeIndexSection(pack: d.liquidityV2.gli, title: "GLI 全球流动性指数", subtitle: "13 因子四维正交模型 · 750日长周期分位 + 宏观结构锚点", color: theme.purple)
+                            } else if segment == 1 {
+                                compositeIndexSection(pack: d.liquidityV2.cli, title: "CLI 中国流动性指数", subtitle: "8 因子四维模型 · 货币活化 + 利率斜率 + 汇率 + 两融/ETF", color: theme.accent)
+                            } else if segment == 2 {
+                                netLiquiditySection(d.netLiquidity)
+                            } else {
+                                chinaMoneySection(d.cnMacro, ec: d.cnEconomy)
+                            }
                         }
+                        .id(segment)
+                        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
+                        .animation(RadarMotion.fluid, value: segment)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)

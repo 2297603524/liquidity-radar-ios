@@ -361,6 +361,7 @@ struct PortfolioLabView: View {
                 .preferredColorScheme(theme.colorScheme)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
         }
     }
 

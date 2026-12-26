@@ -147,13 +147,21 @@ struct PortfolioLedgerView: View {
                     }
 
                     Text("¥\(Fmt.num(totalMv, digits: 0))")
-                        .font(.system(size: 32, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink)
+                        .font(.system(size: 32, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(theme.ink)
+                        .animation(RadarMotion.fluid, value: totalMv)
 
                     HStack(spacing: 12) {
                         DeltaPill(text: "累计盈亏 \(Fmt.signed(totalPnl, digits: 0, suffix: "元"))", direction: totalPnl >= 0 ? 1 : -1)
                         DeltaPill(text: Fmt.signed(totalRet, digits: 2, suffix: "%"), direction: totalRet >= 0 ? 1 : -1)
                         Spacer()
-                        Text("\(ledger.positions.count) 项持仓").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Text("\(ledger.positions.count) 项持仓")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .contentTransition(.numericText())
+                            .foregroundStyle(theme.inkMuted)
+                            .animation(RadarMotion.snappy, value: ledger.positions.count)
                     }
 
                     if !byMarket.isEmpty && totalMv > 0 {
@@ -163,8 +171,8 @@ struct PortfolioLedgerView: View {
                                 let label = mk == "CN" ? "A 股个股" : (mk == "ETF" ? "场内 ETF" : (mk == "HK" ? "港股资产" : "美股美元资产"))
                                 HStack {
                                     Text(label).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkSecondary).frame(width: 78, alignment: .leading)
-                                    ProgressBarSlim(ratio: ratio, color: mk == "US" ? theme.blue : (mk == "HK" ? theme.purple : (mk == "ETF" ? theme.accent : theme.upRed))).frame(height: 5.5)
-                                    Text("\(Fmt.num(ratio * 100, digits: 1))%").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink).frame(width: 44, alignment: .trailing)
+                                    AnimatedFlowBar(ratio: ratio, color: mk == "US" ? theme.blue : (mk == "HK" ? theme.purple : (mk == "ETF" ? theme.accent : theme.upRed)), height: 5.5)
+                                    Text("\(Fmt.num(ratio * 100, digits: 1))%").font(.system(size: 11, weight: .bold, design: .monospaced)).contentTransition(.numericText()).foregroundStyle(theme.ink).frame(width: 44, alignment: .trailing)
                                 }
                             }
                         }.padding(.top, 4)

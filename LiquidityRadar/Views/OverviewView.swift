@@ -69,7 +69,7 @@ struct OverviewView: View {
             }
         }
         .background(AmbientCanvasBackground())
-        .navigationTitle("流动性雷达")
+        .navigationTitle("观潮")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -87,13 +87,17 @@ struct OverviewView: View {
                 } label: {
                     HStack(spacing: 7) {
                         ForEach(sessions) { s in
-                            HStack(spacing: 5) {
-                                Circle().fill(s.isOpen ? theme.rawGreen : theme.inkMuted.opacity(0.45)).frame(width: 6.5, height: 6.5)
+                            HStack(spacing: 4) {
+                                if s.isOpen {
+                                    LivePulseDot(color: theme.rawGreen, size: 5.5)
+                                } else {
+                                    Circle().fill(theme.inkMuted.opacity(0.45)).frame(width: 6, height: 6)
+                                }
                                 Text(s.name).font(.system(size: 11, weight: .bold)).foregroundStyle(theme.ink)
                                 Text(s.statusText).font(.system(size: 10.5, weight: .medium)).foregroundStyle(s.isOpen ? theme.rawGreen : theme.inkMuted)
                             }
-                            .padding(.horizontal, 9).padding(.vertical, 4.5)
-                            .background(Capsule().fill(theme.card).overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.8)))
+                            .padding(.horizontal, 9.5).padding(.vertical, 5)
+                            .liquidGlassBubble()
                         }
                     }
                 }.buttonStyle(.plain)
@@ -102,14 +106,14 @@ struct OverviewView: View {
                     router.push(.dataHealthCenter)
                 } label: {
                     HStack(spacing: 4) {
-                        Circle().fill(theme.rawGreen).frame(width: 6, height: 6)
+                        LivePulseDot(color: theme.rawGreen, size: 5.5)
                         Text(store.lastSyncText)
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(theme.inkSecondary)
                         Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.accent)
                     }
-                    .padding(.horizontal, 9).padding(.vertical, 4.5)
-                    .background(Capsule().fill(theme.cardSecondary.opacity(0.85)))
+                    .padding(.horizontal, 9.5).padding(.vertical, 5)
+                    .liquidGlassBubble()
                 }.buttonStyle(.plain)
             }
         }
@@ -136,9 +140,8 @@ struct OverviewView: View {
                                 Text(asset.unit == "%" ? Fmt.signed(s.dayDelta, digits: 2) : (pct.map { Fmt.signed($0, digits: 1, suffix: "%") } ?? "—"))
                                     .font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(fg)
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.card)
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(fg.opacity(0.24), lineWidth: 0.9)))
+                            .padding(.horizontal, 11).padding(.vertical, 6.5)
+                            .liquidGlassBubble(cornerRadius: 13)
                         }.buttonStyle(ScalePressStyle())
                     }
                 }
@@ -150,8 +153,8 @@ struct OverviewView: View {
     private var breakingNewsStripCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                HStack(spacing: 6) {
-                    Circle().fill(theme.rawRed).frame(width: 7, height: 7)
+                HStack(spacing: 5) {
+                    LivePulseDot(color: theme.rawRed, size: 6.5)
                     Text("7×24 实时财经电报").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
                     Text("LIVE").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
                         .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.rawRed.opacity(0.15)))
@@ -235,7 +238,7 @@ struct OverviewView: View {
                 Button {
                     router.push(.dataHealthCenter)
                 } label: {
-                    Text("v8.0 APEX").font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                    Text("v9.0 TITAN").font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
                 }
             }
 
@@ -292,14 +295,75 @@ struct OverviewView: View {
     private var titanWorkstationGrid: some View {
         let dbStats = UniverseDB.shared.fetchStats()
         return VStack(alignment: .leading, spacing: 9) {
-            SectionHeaderRow(title: "机构量化投研终端 · v8.0 APEX", trailing: "全链路多级下钻")
+            SectionHeaderRow(title: "机构量化投研终端 · v9.5 TITAN", trailing: "528万K线 · 341MB真库")
+
+            // v9.1 A股全市场全景指挥中心主入口（涨停梯队 / 两融 / 预告 / 筹码 / 分红 / 解禁 / IPO + 5504只个股F10）
+            Button { router.push(.aSharePanorama(initialTab: 0)) } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.upRed.opacity(0.18)).frame(width: 44, height: 44)
+                        Image(systemName: "flame.circle.fill").font(.system(size: 21, weight: .bold)).foregroundStyle(theme.upRed)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("A 股全市场全景 & 5,504 个股 F10").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("FULL").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundStyle(theme.onAccent)
+                                .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.upRed))
+                        }
+                        Text("涨停连板 · 两融 · 业绩预告 · 筹码 · 分红 · 解禁 · IPO · 五档分时F10").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.upRed)
+                }.radarCard(padding: 13, highlight: true)
+            }.buttonStyle(ScalePressStyle())
+
+            // v9.5 A股机构深水区终端（可转债双低 / 机构调研 / 2355券商一致预期 / 回购 / 高管 / 北向 / 质押商誉排雷）
+            Button { router.push(.aShareDeepHub(initialTab: 0)) } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.purple.opacity(0.18)).frame(width: 44, height: 44)
+                        Image(systemName: "binoculars.circle.fill").font(.system(size: 21, weight: .bold)).foregroundStyle(theme.purple)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("A 股机构深水区 & 排雷转债").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("PRO").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundStyle(theme.onAccent)
+                                .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.purple))
+                        }
+                        Text("304可转债双低 · 机构调研 · 2355一致预期 · 回购 · 高管 · 北向 · 质押商誉").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.purple)
+                }.radarCard(padding: 13)
+            }.buttonStyle(ScalePressStyle())
+
+            // v9.0 全球全资产金融数据中心主入口（央行债市 / 47期货 / 16加密 / 龙虎大宗）
+            Button { router.push(.globalDataHub(initialTab: 0)) } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.accent.opacity(0.18)).frame(width: 44, height: 44)
+                        Image(systemName: "building.columns.circle.fill").font(.system(size: 21, weight: .bold)).foregroundStyle(theme.accent)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("全球全资产金融数据中心").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("NEW").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundStyle(theme.onAccent)
+                                .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.accent))
+                        }
+                        Text("12大央行债市 · 47境内外期货 · Top16加密 · A股龙虎榜&大宗交易").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
+                }.radarCard(padding: 13, highlight: true)
+            }.buttonStyle(ScalePressStyle())
+
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 Button { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) } label: {
-                    workstationTile(icon: "line.3.horizontal.decrease.circle.fill", title: "5,584 选股终端", sub: "A股+2121基金 · 高级筛选", color: theme.upRed)
+                    workstationTile(icon: "line.3.horizontal.decrease.circle.fill", title: "\(dbStats.stocksCount > 0 ? "\(dbStats.stocksCount)" : "5,504") 选股终端", sub: "A股+\(dbStats.fundsCount > 0 ? "\(dbStats.fundsCount)" : "2041")基金 · 高级筛选", color: theme.upRed)
                 }.buttonStyle(ScalePressStyle())
 
                 Button { router.push(.globalFlagships(initialMarket: "ALL")) } label: {
-                    workstationTile(icon: "globe.asia.australia.fill", title: "全球 \(dbStats.universeCount > 0 ? "\(dbStats.universeCount)" : "426") 旗舰池", sub: "中美港50+ETF · 实时叠加", color: theme.blue)
+                    workstationTile(icon: "globe.asia.australia.fill", title: "全球 \(dbStats.universeCount > 0 ? "\(dbStats.universeCount)" : "527") 旗舰池", sub: "中美港80+期货47+加密16", color: theme.blue)
                 }.buttonStyle(ScalePressStyle())
 
                 Button { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) } label: {
@@ -528,12 +592,7 @@ struct OverviewView: View {
                         }
                         Text("跌 \(br.down) 家").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.downGreen)
                     }
-                    GeometryReader { geo in
-                        HStack(spacing: 2) {
-                            Capsule().fill(theme.upRed).frame(width: max(8, geo.size.width * min(max(br.upRatio / 100.0, 0.05), 0.95)))
-                            Capsule().fill(theme.downGreen)
-                        }
-                    }.frame(height: 7)
+                    AnimatedBreadthBar(upRatio: br.upRatio)
                 }.radarCard(padding: 14)
             }.buttonStyle(ScalePressStyle())
         }
@@ -645,13 +704,30 @@ struct ProgressBarSlim: View {
     @Environment(\.radarTheme) private var theme
     let ratio: Double
     let color: Color
+    @State private var animatedRatio: Double = 0
+
+    private var clamped: Double { min(max(ratio, 0), 1) }
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(theme.hairline)
-                Capsule().fill(color).frame(width: max(4, geo.size.width * min(max(ratio, 0), 1)))
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [color.opacity(0.76), color],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(4, geo.size.width * animatedRatio))
             }
+        }
+        .onAppear {
+            withAnimation(RadarMotion.hero) { animatedRatio = clamped }
+        }
+        .onChange(of: ratio) { _ in
+            withAnimation(RadarMotion.fluid) { animatedRatio = clamped }
         }
     }
 }

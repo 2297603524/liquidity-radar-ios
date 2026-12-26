@@ -57,22 +57,56 @@ struct RadarThemeTokens: Equatable {
 
     var ambientPrimary: Color {
         switch mode {
-        case .obsidian: return Color(red: 232/255, green: 184/255, blue: 75/255).opacity(0.16)
-        case .midnight: return Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.17)
-        case .emerald:  return Color(red: 46/255, green: 229/255, blue: 157/255).opacity(0.15)
-        case .ivory:    return Color(red: 184/255, green: 50/255, blue: 39/255).opacity(0.08)
-        case .alpine:   return Color(red: 29/255, green: 78/255, blue: 216/255).opacity(0.08)
+        case .obsidian: return Color(red: 238/255, green: 188/255, blue: 78/255).opacity(0.28)
+        case .midnight: return Color(red: 56/255, green: 196/255, blue: 255/255).opacity(0.28)
+        case .emerald:  return Color(red: 46/255, green: 235/255, blue: 164/255).opacity(0.26)
+        case .ivory:    return Color(red: 214/255, green: 92/255, blue: 62/255).opacity(0.16)
+        case .alpine:   return Color(red: 37/255, green: 112/255, blue: 245/255).opacity(0.16)
         }
     }
 
     var ambientSecondary: Color {
         switch mode {
-        case .obsidian: return Color(red: 72/255, green: 132/255, blue: 255/255).opacity(0.12)
-        case .midnight: return Color(red: 251/255, green: 191/255, blue: 36/255).opacity(0.10)
-        case .emerald:  return Color(red: 245/255, green: 183/255, blue: 76/255).opacity(0.10)
-        case .ivory:    return Color(red: 190/255, green: 145/255, blue: 78/255).opacity(0.10)
-        case .alpine:   return Color(red: 14/255, green: 165/255, blue: 233/255).opacity(0.09)
+        case .obsidian: return Color(red: 64/255, green: 138/255, blue: 255/255).opacity(0.22)
+        case .midnight: return Color(red: 251/255, green: 191/255, blue: 36/255).opacity(0.18)
+        case .emerald:  return Color(red: 245/255, green: 183/255, blue: 76/255).opacity(0.18)
+        case .ivory:    return Color(red: 215/255, green: 162/255, blue: 88/255).opacity(0.18)
+        case .alpine:   return Color(red: 14/255, green: 185/255, blue: 245/255).opacity(0.17)
         }
+    }
+
+    var ambientTertiary: Color {
+        switch mode {
+        case .obsidian: return Color(red: 148/255, green: 102/255, blue: 255/255).opacity(0.16)
+        case .midnight: return Color(red: 99/255, green: 102/255, blue: 241/255).opacity(0.18)
+        case .emerald:  return Color(red: 45/255, green: 212/255, blue: 191/255).opacity(0.18)
+        case .ivory:    return Color(red: 145/255, green: 175/255, blue: 235/255).opacity(0.14)
+        case .alpine:   return Color(red: 139/255, green: 92/255, blue: 246/255).opacity(0.13)
+        }
+    }
+
+    var glassTint: Color {
+        isDark ? card.opacity(0.32) : Color.white.opacity(0.48)
+    }
+
+    var glassListRow: Color {
+        isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.62)
+    }
+
+    var glassSheenTop: Color {
+        isDark ? Color.white.opacity(0.20) : Color.white.opacity(0.78)
+    }
+
+    var glassRimHighlight: Color {
+        isDark ? Color.white.opacity(0.42) : Color.white.opacity(0.98)
+    }
+
+    var glassRimMid: Color {
+        isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.06)
+    }
+
+    var glassRimBottom: Color {
+        isDark ? Color.white.opacity(0.22) : Color.white.opacity(0.78)
     }
 
     var card: Color {
@@ -85,13 +119,14 @@ struct RadarThemeTokens: Equatable {
         }
     }
 
+    /// 全局二级玻璃内嵌底色（半透明液态霜感，彻底消灭不透明灰块）
     var cardSecondary: Color {
         switch mode {
-        case .obsidian: return Color(red: 22/255, green: 30/255, blue: 48/255)
-        case .midnight: return Color(red: 18/255, green: 31/255, blue: 56/255)
-        case .emerald:  return Color(red: 18/255, green: 37/255, blue: 31/255)
-        case .ivory:    return Color(red: 239/255, green: 231/255, blue: 216/255)
-        case .alpine:   return Color(red: 231/255, green: 238/255, blue: 247/255)
+        case .obsidian: return Color.white.opacity(0.075)
+        case .midnight: return Color(red: 135/255, green: 195/255, blue: 255/255).opacity(0.095)
+        case .emerald:  return Color(red: 140/255, green: 255/255, blue: 210/255).opacity(0.085)
+        case .ivory:    return Color.white.opacity(0.56)
+        case .alpine:   return Color.white.opacity(0.62)
         }
     }
 
@@ -239,28 +274,101 @@ extension EnvironmentValues {
     }
 }
 
-// MARK: - 奢华流体环境光背景 & 高光玻璃卡片 & 弹簧按压动效
+// MARK: - 120Hz ProMotion 统一物理弹簧曲线 & 声呐脉冲指示灯
+
+enum RadarMotion {
+    static let micro   = Animation.interactiveSpring(response: 0.20, dampingFraction: 0.78, blendDuration: 0.08)
+    static let snappy  = Animation.spring(response: 0.25, dampingFraction: 0.82)
+    static let fluid   = Animation.spring(response: 0.36, dampingFraction: 0.86)
+    static let elastic = Animation.spring(response: 0.44, dampingFraction: 0.70)
+    static let hero    = Animation.spring(response: 0.56, dampingFraction: 0.82)
+}
+
+/// 120Hz 实时声呐呼吸脉冲点（用于 LIVE 快讯、开盘中市场、实时在线状态）
+struct LivePulseDot: View {
+    let color: Color
+    var size: CGFloat = 7
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expand = false
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion {
+                Circle()
+                    .fill(color.opacity(expand ? 0.0 : 0.48))
+                    .frame(width: size, height: size)
+                    .scaleEffect(expand ? 2.5 : 1.0)
+            }
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
+        }
+        .frame(width: size * 2.1, height: size * 2.1)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.45).repeatForever(autoreverses: false)) {
+                expand = true
+            }
+        }
+    }
+}
+
+// MARK: - Apple Liquid Glass 液体玻璃三层折射极光背景 & 光学晶体卡片
 
 struct AmbientCanvasBackground: View {
     @Environment(\.radarTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drift = false
 
     var body: some View {
         ZStack {
             theme.bg.ignoresSafeArea()
+            // 1. 主光源液态光斑（左上折射主色）
             RadialGradient(
                 colors: [theme.ambientPrimary, Color.clear],
                 center: .topLeading,
-                startRadius: 10,
-                endRadius: 340
+                startRadius: 12,
+                endRadius: 390
             )
+            .offset(x: drift ? 22 : -14, y: drift ? 16 : -10)
             .ignoresSafeArea()
+
+            // 2. 副光源棱镜光斑（右上冷暖对撞折射）
             RadialGradient(
                 colors: [theme.ambientSecondary, Color.clear],
                 center: .topTrailing,
-                startRadius: 20,
-                endRadius: 300
+                startRadius: 18,
+                endRadius: 340
             )
+            .offset(x: drift ? -20 : 12, y: drift ? -10 : 18)
             .ignoresSafeArea()
+
+            // 3. 中部液态棱镜折射光带（长页滚动到中段依然能透过液态玻璃看到柔和光影）
+            RadialGradient(
+                colors: [theme.ambientPrimary.opacity(0.72), Color.clear],
+                center: .center,
+                startRadius: 24,
+                endRadius: 360
+            )
+            .offset(x: drift ? -24 : 20, y: drift ? 20 : -16)
+            .ignoresSafeArea()
+
+            // 4. 底部液态氛围光晕（透过悬浮液体玻璃 Dock 形成通透玻璃折射）
+            RadialGradient(
+                colors: [theme.ambientTertiary, Color.clear],
+                center: .bottom,
+                startRadius: 20,
+                endRadius: 400
+            )
+            .offset(x: drift ? 16 : -16, y: drift ? -12 : 12)
+            .ignoresSafeArea()
+        }
+        .animation(.easeInOut(duration: 0.45), value: theme.mode)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 9.0).repeatForever(autoreverses: true)) {
+                drift = true
+            }
         }
     }
 }
@@ -270,46 +378,131 @@ struct RadarCardModifier: ViewModifier {
     var padding: CGFloat = 15
     var highlight: Bool = false
 
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+    }
+
     func body(content: Content) -> some View {
         content
             .padding(padding)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        highlight
-                        ? LinearGradient(
-                            colors: [theme.card, theme.accent.opacity(theme.isDark ? 0.11 : 0.06)],
+                ZStack {
+                    // 第 1 层：原生磨砂液体玻璃底层材质
+                    shape.fill(.ultraThinMaterial)
+
+                    // 第 2 层：通透玻璃着色与凸面光学折射高光
+                    shape.fill(theme.glassTint)
+
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                highlight ? theme.accent.opacity(theme.isDark ? 0.22 : 0.14) : theme.glassSheenTop,
+                                Color.clear,
+                                highlight ? theme.accent.opacity(theme.isDark ? 0.10 : 0.05) : theme.ambientSecondary.opacity(theme.isDark ? 0.16 : 0.09)
+                            ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
-                        : LinearGradient(
-                            colors: [theme.card, theme.card],
+                    )
+
+                    // 第 3 层：iOS 26 Liquid Glass 顶部晶面高光折射线 + 棱镜描边
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                highlight ? theme.accent.opacity(0.75) : theme.glassRimHighlight,
+                                theme.glassRimMid,
+                                highlight ? theme.accent.opacity(0.36) : theme.glassRimBottom
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.15
+                    )
+                }
+                .shadow(color: Color.black.opacity(theme.isDark ? 0.28 : 0.08), radius: 11, x: 0, y: 4)
+            )
+    }
+}
+
+/// 液态玻璃内嵌面板（供搜索框、K线副图区、计算器输入区、卡片内子面板使用）
+struct LiquidGlassInsetModifier: ViewModifier {
+    @Environment(\.radarTheme) private var theme
+    var cornerRadius: CGFloat = 14
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(theme.cardSecondary)
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [theme.glassRimHighlight.opacity(0.78), theme.glassRimMid, theme.glassRimBottom.opacity(0.5)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
+                    )
+                }
+            )
+    }
+}
+
+/// 液体玻璃胶囊/气泡背景修饰器（供顶栏气泡、筛选胶囊、徽章统一复用）
+struct LiquidGlassBubbleModifier: ViewModifier {
+    @Environment(\.radarTheme) private var theme
+    var highlighted: Bool = false
+    var cornerRadius: CGFloat = 999
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(highlighted ? theme.accent.opacity(theme.isDark ? 0.20 : 0.14) : theme.glassTint)
+                    shape.fill(
+                        LinearGradient(
+                            colors: [theme.glassSheenTop.opacity(0.75), Color.clear],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [highlight ? theme.accent.opacity(0.45) : theme.specularTop, theme.hairline],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1
-                            )
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                highlighted ? theme.accent.opacity(0.65) : theme.glassRimHighlight,
+                                theme.glassRimMid,
+                                theme.glassRimBottom.opacity(0.75)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.0
                     )
-                    .shadow(color: Color.black.opacity(theme.isDark ? 0.20 : 0.05), radius: 7, x: 0, y: 3)
+                }
             )
+    }
+}
+
+struct LiquidGlassSheetBackdrop: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) {
+            content.presentationBackground(.ultraThinMaterial)
+        } else {
+            content
+        }
     }
 }
 
 struct ScalePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.986 : 1.0)
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
-            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.976 : 1.0)
+            .brightness(configuration.isPressed ? 0.03 : 0.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.76), value: configuration.isPressed)
     }
 }
 
@@ -363,6 +556,18 @@ extension View {
         modifier(RadarCardModifier(padding: padding, highlight: highlight))
     }
 
+    func liquidGlassBubble(highlighted: Bool = false, cornerRadius: CGFloat = 999) -> some View {
+        modifier(LiquidGlassBubbleModifier(highlighted: highlighted, cornerRadius: cornerRadius))
+    }
+
+    func liquidGlassInset(cornerRadius: CGFloat = 14) -> some View {
+        modifier(LiquidGlassInsetModifier(cornerRadius: cornerRadius))
+    }
+
+    func liquidGlassSheetBackdrop() -> some View {
+        modifier(LiquidGlassSheetBackdrop())
+    }
+
     func staggeredAppear(_ delay: Double = 0.0) -> some View {
         modifier(StaggeredAppear(delay: delay))
     }
@@ -372,7 +577,7 @@ extension View {
     }
 }
 
-/// 流体弹簧分段切换条（取代呆板系统灰框 Picker）
+/// Apple Liquid Glass 液体玻璃分段胶囊条（液滴光泽滑块 + 棱镜玻璃轨道）
 struct FluidSegmentedBar<T: Hashable>: View {
     @Environment(\.radarTheme) private var theme
     let options: [(value: T, label: String)]
@@ -385,34 +590,65 @@ struct FluidSegmentedBar<T: Hashable>: View {
                 let active = selection == opt.value
                 Button {
                     UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                    withAnimation(RadarMotion.snappy) {
                         selection = opt.value
                     }
                 } label: {
                     Text(opt.label)
                         .font(.system(size: 12.5, weight: active ? .bold : .semibold))
                         .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                        .scaleEffect(active ? 1.02 : 1.0)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 8.5)
                         .background {
                             if active {
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .fill(theme.accent)
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [theme.accent.opacity(0.95), theme.accent],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .fill(
+                                                LinearGradient(
+                                                    colors: [Color.white.opacity(0.32), Color.clear],
+                                                    startPoint: .top,
+                                                    endPoint: .center
+                                                )
+                                            )
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.7)
+                                    )
                                     .matchedGeometryEffect(id: "fluidPill", in: pillNS)
-                                    .shadow(color: theme.accent.opacity(0.32), radius: 6, x: 0, y: 2)
+                                    .shadow(color: theme.accent.opacity(0.38), radius: 8, x: 0, y: 2)
                             }
                         }
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(4)
+        .animation(RadarMotion.snappy, value: selection)
+        .padding(4.5)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(theme.cardSecondary.opacity(0.9))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.8))
+            ZStack {
+                Capsule().fill(.ultraThinMaterial)
+                Capsule().fill(theme.glassTint)
+                Capsule().strokeBorder(
+                    LinearGradient(
+                        colors: [theme.glassRimHighlight, theme.glassRimMid, theme.glassRimBottom],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.0
+                )
+            }
         )
     }
 }
@@ -430,10 +666,27 @@ struct DeltaPill: View {
         Text(text)
             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
             .monospacedDigit()
+            .contentTransition(.numericText())
             .foregroundStyle(fg)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 3.5)
-            .background(Capsule().fill(fg.opacity(0.14)))
+            .background(
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule().fill(fg.opacity(0.15)))
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [fg.opacity(0.45), fg.opacity(0.12)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.75
+                            )
+                    )
+            )
+            .animation(RadarMotion.snappy, value: text)
     }
 }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 流动性雷达 v8.0 APEX 全局多级信息架构与强类型路由系统
+// MARK: - 观潮 v8.0 APEX 全局多级信息架构与强类型路由系统
 // 页面容器形态严格分层：
 //   1. Push 全屏右滑入栈 (NavigationStack + AppRoute)：L2 列表/工作台 → L3 个股/危机/板块/章节深度页 → L4 策略回测/对比
 //   2. Bottom Sheet 底部抽屉 (.sheet + presentationDetents)：筛选面板、单因子/指标剖析、快速记账、自选管理、快讯速览
@@ -37,7 +37,7 @@ enum RootTab: Int, CaseIterable, Identifiable {
     }
 }
 
-/// 全部 24 条 L2 / L3 / L4 全屏 Push 强类型路由（0 死链 · 0 TODO · 全链路互跳）
+/// 全部 27 条 L2 / L3 / L4 全屏 Push 强类型路由（0 死链 · 0 TODO · 全链路互跳）
 enum AppRoute: Hashable {
     case assetDetail(id: String, defaultRangeRaw: String = "1Y", isStep: Bool = false)
     case universeStockDetail(symbol: String, title: String, subtitle: String, market: String, currency: String, price: Double, pct: Double)
@@ -45,6 +45,9 @@ enum AppRoute: Hashable {
     case valuationDetail(code: String)
     case stockScreener(initialMode: Int = 0, initialPreset: String = "成交活跃")
     case globalFlagships(initialMarket: String = "ALL")
+    case globalDataHub(initialTab: Int = 0)
+    case aSharePanorama(initialTab: Int = 0)
+    case aShareDeepHub(initialTab: Int = 0)
     case strategyBacktest(symbol: String, name: String)
     case portfolioLedger
     case portfolioLab
@@ -208,7 +211,14 @@ final class AppRouter: ObservableObject {
             return
         }
         if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: id).first(where: { $0.symbol.caseInsensitiveCompare(id) == .orderedSame }) {
-            let cur = u.market == "US" ? "$" : (u.market == "HK" ? "HK$" : (u.market == "FUT" ? "" : "¥"))
+            let cur: String = {
+                switch u.market {
+                case "US", "CRYPTO": return "$"
+                case "HK": return "HK$"
+                case "FUT": return u.symbol.hasSuffix("0") ? "¥" : ""
+                default: return "¥"
+                }
+            }()
             push(.universeStockDetail(symbol: u.symbol, title: u.name, subtitle: "\(u.market) · \(u.sector) · \(u.barsCount)日K", market: u.market, currency: cur, price: u.price, pct: u.pct1d))
             return
         }
@@ -267,6 +277,15 @@ struct AppRouteDestinationView: View {
 
         case .globalFlagships(let market):
             GlobalFlagshipsView(initialMarket: market, hidesDock: false)
+
+        case .globalDataHub(let tab):
+            GlobalFinancialDataHubView(initialTab: tab, hidesDock: false)
+
+        case .aSharePanorama(let tab):
+            ASharePanoramaView(initialTab: tab, hidesDock: false)
+
+        case .aShareDeepHub(let tab):
+            AShareDeepHubView(initialTab: tab, hidesDock: false)
 
         case .strategyBacktest(let sym, let name):
             StrategyBacktestView(initialSymbol: sym, initialName: name, hidesDock: false)

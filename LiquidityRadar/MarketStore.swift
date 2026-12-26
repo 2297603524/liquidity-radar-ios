@@ -414,6 +414,8 @@ final class MarketStore: ObservableObject {
             group.addTask { await self.fetchLiveVIX() }
             group.addTask { await self.fetchUSTreasuryTIPS() }
             group.addTask { await self.fetchUSNationalDebt() }
+            group.addTask { await self.fetchChinaRealEconomySuite() }
+            group.addTask { await self.fetchCloudBaselineSync() }
 
             for await (st, mutator) in group {
                 statuses.append(st)
@@ -1026,13 +1028,25 @@ final class MarketStore: ObservableObject {
         let t0 = Date()
         do {
             guard let uM = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_CURRENCY_SUPPLY&columns=REPORT_DATE,CURRENCY_SAME,BASIC_CURRENCY_SAME&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1"),
-                  let uShib = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_IMP_INTRESTRATEN&columns=REPORT_DATE,IR_RATE&pageSize=120&sortColumns=REPORT_DATE&sortTypes=-1&filter=(MARKET_CODE=%22001%22)(CURRENCY_CODE=%22CNY%22)(INDICATOR_ID=%22001%22)") else {
+                  let uShib = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_IMP_INTRESTRATEN&columns=REPORT_DATE,IR_RATE&pageSize=120&sortColumns=REPORT_DATE&sortTypes=-1&filter=(MARKET_CODE=%22001%22)(CURRENCY_CODE=%22CNY%22)(INDICATOR_ID=%22001%22)"),
+                  let uFx = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_GOLD_CURRENCY&columns=REPORT_DATE,FOREX&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1"),
+                  let uTrade = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_CUSTOMS&columns=REPORT_DATE,EXIT_BASE_SAME,IMPORT_BASE_SAME&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1"),
+                  let uRet = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_TOTAL_RETAIL&columns=REPORT_DATE,RETAIL_TOTAL_SAME&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1"),
+                  let uFai = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_ASSET_INVEST&columns=REPORT_DATE,BASE_SAME&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1") else {
                 throw URLError(.badURL)
             }
             async let bM = fastSession.data(from: uM)
             async let bShib = fastSession.data(from: uShib)
+            async let bFx = try? fastSession.data(from: uFx)
+            async let bTrade = try? fastSession.data(from: uTrade)
+            async let bRet = try? fastSession.data(from: uRet)
+            async let bFai = try? fastSession.data(from: uFai)
             let (dM, _) = try await bM; let (dShib, _) = try await bShib
+            let dFx = (await bFx)?.0; let dTrade = (await bTrade)?.0
+            let dRet = (await bRet)?.0; let dFai = (await bFai)?.0
+
             var m1: [TimePoint] = [], m2: [TimePoint] = [], shib: [TimePoint] = []
+            var fx: [TimePoint] = [], expPts: [TimePoint] = [], impPts: [TimePoint] = [], retPts: [TimePoint] = [], faiPts: [TimePoint] = []
             if let root = try? JSONSerialization.jsonObject(with: dM) as? [String: Any],
                let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
                 for r in rows {
@@ -1048,18 +1062,67 @@ final class MarketStore: ObservableObject {
                     if let v = Self.numVal(r["IR_RATE"]) { shib.append(TimePoint(dateStr: String(ds), value: v)) }
                 }
             }
+            if let dFx = dFx, let root = try? JSONSerialization.jsonObject(with: dFx) as? [String: Any],
+               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
+                for r in rows {
+                    guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7), let v = Self.numVal(r["FOREX"]) else { continue }
+                    fx.append(TimePoint(dateStr: String(ds), value: v))
+                }
+            }
+            if let dTrade = dTrade, let root = try? JSONSerialization.jsonObject(with: dTrade) as? [String: Any],
+               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
+                for r in rows {
+                    guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7) else { continue }
+                    if let v = Self.numVal(r["EXIT_BASE_SAME"]) { expPts.append(TimePoint(dateStr: String(ds), value: v)) }
+                    if let v = Self.numVal(r["IMPORT_BASE_SAME"]) { impPts.append(TimePoint(dateStr: String(ds), value: v)) }
+                }
+            }
+            if let dRet = dRet, let root = try? JSONSerialization.jsonObject(with: dRet) as? [String: Any],
+               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
+                for r in rows {
+                    guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7), let v = Self.numVal(r["RETAIL_TOTAL_SAME"]) else { continue }
+                    retPts.append(TimePoint(dateStr: String(ds), value: v))
+                }
+            }
+            if let dFai = dFai, let root = try? JSONSerialization.jsonObject(with: dFai) as? [String: Any],
+               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
+                for r in rows {
+                    guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7), let v = Self.numVal(r["BASE_SAME"]) else { continue }
+                    faiPts.append(TimePoint(dateStr: String(ds), value: v))
+                }
+            }
             let latest = shib.map(\.dateStr).max() ?? m2.map(\.dateStr).max() ?? ""
             guard !latest.isEmpty else { throw URLError(.cannotParseResponse) }
-            return (ChannelStatus(id: "16_cnmacro", name: "中国 M1/M2 & SHIBOR", ok: true, updated: latest, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "东财宏观中心直连"), { [self] s in
+            return (ChannelStatus(id: "16_cnmacro", name: "中国全量宏观(M1/M2/SHIBOR/外储/进出口/社零/固投)", ok: true, updated: latest, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "东财宏观中心 6 路并发直连"), { [self] s in
                 if !m1.isEmpty { s.cnMacro.m1yoy = self.merge(s.cnMacro.m1yoy, m1, maxKeep: 240) }
                 if !m2.isEmpty { s.cnMacro.m2yoy = self.merge(s.cnMacro.m2yoy, m2, maxKeep: 240) }
                 if !shib.isEmpty {
                     let prevShib = s.cnEconomy?.shiborOn ?? []
                     s.cnEconomy?.shiborOn = self.merge(prevShib, shib, maxKeep: 240)
                 }
+                if !fx.isEmpty {
+                    let prevFx = s.cnEconomy?.forexReserve ?? []
+                    s.cnEconomy?.forexReserve = self.merge(prevFx, fx, maxKeep: 160)
+                }
+                if !expPts.isEmpty {
+                    let prevExp = s.cnEconomy?.exportYoy ?? []
+                    s.cnEconomy?.exportYoy = self.merge(prevExp, expPts, maxKeep: 160)
+                }
+                if !impPts.isEmpty {
+                    let prevImp = s.cnEconomy?.importYoy ?? []
+                    s.cnEconomy?.importYoy = self.merge(prevImp, impPts, maxKeep: 160)
+                }
+                if !retPts.isEmpty {
+                    let prevRet = s.cnEconomy?.retailYoy ?? []
+                    s.cnEconomy?.retailYoy = self.merge(prevRet, retPts, maxKeep: 160)
+                }
+                if !faiPts.isEmpty {
+                    let prevFai = s.cnEconomy?.faiYoy ?? []
+                    s.cnEconomy?.faiYoy = self.merge(prevFai, faiPts, maxKeep: 160)
+                }
             })
         } catch {
-            return (ChannelStatus(id: "16_cnmacro", name: "中国 M1/M2 & SHIBOR", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: error.localizedDescription), nil)
+            return (ChannelStatus(id: "16_cnmacro", name: "中国全量宏观(M1/M2/SHIBOR/外储/进出口/社零/固投)", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: error.localizedDescription), nil)
         }
     }
 
@@ -1160,6 +1223,131 @@ final class MarketStore: ObservableObject {
         }
     }
 
+    /// 21 路：中国实体经济全维实时续更（PMI 制造业/非制造业、CPI 同比/环比、PPI 同比、1Y/5Y LPR、GDP 同比、新增人民币贷款）
+    private nonisolated func fetchChinaRealEconomySuite() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        do {
+            guard let uPmi = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_PMI&columns=REPORT_DATE,MAKE_INDEX,NMAKE_INDEX&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1"),
+                  let uCpi = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_CPI&columns=REPORT_DATE,NATIONAL_SAME,NATIONAL_SEQUENTIAL&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1"),
+                  let uPpi = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_PPI&columns=REPORT_DATE,BASE_SAME&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1"),
+                  let uLpr = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_RATE&columns=TRADE_DATE,LPR1Y,LPR5Y&pageSize=24&sortColumns=TRADE_DATE&sortTypes=-1"),
+                  let uGdp = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_GDP&columns=REPORT_DATE,SUM_SAME&pageSize=16&sortColumns=REPORT_DATE&sortTypes=-1"),
+                  let uLoan = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMY_RMB_LOAN&columns=REPORT_DATE,RMB_LOAN&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1") else {
+                throw URLError(.badURL)
+            }
+            async let bPmi = try? fastSession.data(from: uPmi)
+            async let bCpi = try? fastSession.data(from: uCpi)
+            async let bPpi = try? fastSession.data(from: uPpi)
+            async let bLpr = try? fastSession.data(from: uLpr)
+            async let bGdp = try? fastSession.data(from: uGdp)
+            async let bLoan = try? fastSession.data(from: uLoan)
+
+            let dPmi = (await bPmi)?.0; let dCpi = (await bCpi)?.0; let dPpi = (await bPpi)?.0
+            let dLpr = (await bLpr)?.0; let dGdp = (await bGdp)?.0; let dLoan = (await bLoan)?.0
+
+            func parseRows(_ data: Data?) -> [[String: Any]] {
+                guard let data = data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] else { return [] }
+                return rows
+            }
+
+            var pmiM: [TimePoint] = [], pmiN: [TimePoint] = []
+            for r in parseRows(dPmi) {
+                guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7) else { continue }
+                if let v = Self.numVal(r["MAKE_INDEX"]) { pmiM.append(TimePoint(dateStr: String(ds), value: v)) }
+                if let v = Self.numVal(r["NMAKE_INDEX"]) { pmiN.append(TimePoint(dateStr: String(ds), value: v)) }
+            }
+            var cpiY: [TimePoint] = [], cpiM: [TimePoint] = []
+            for r in parseRows(dCpi) {
+                guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7) else { continue }
+                if let v = Self.numVal(r["NATIONAL_SAME"]) { cpiY.append(TimePoint(dateStr: String(ds), value: v)) }
+                if let v = Self.numVal(r["NATIONAL_SEQUENTIAL"]) { cpiM.append(TimePoint(dateStr: String(ds), value: v)) }
+            }
+            var ppiY: [TimePoint] = []
+            for r in parseRows(dPpi) {
+                guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7), let v = Self.numVal(r["BASE_SAME"]) else { continue }
+                ppiY.append(TimePoint(dateStr: String(ds), value: v))
+            }
+            var lpr1: [TimePoint] = [], lpr5: [TimePoint] = []
+            for r in parseRows(dLpr) {
+                guard let ds = (r["TRADE_DATE"] as? String)?.prefix(10) else { continue }
+                if let v = Self.numVal(r["LPR1Y"]) { lpr1.append(TimePoint(dateStr: String(ds), value: v)) }
+                if let v = Self.numVal(r["LPR5Y"]) { lpr5.append(TimePoint(dateStr: String(ds), value: v)) }
+            }
+            var gdpY: [TimePoint] = []
+            for r in parseRows(dGdp) {
+                guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7), let v = Self.numVal(r["SUM_SAME"]) else { continue }
+                gdpY.append(TimePoint(dateStr: String(ds), value: v))
+            }
+            var loans: [TimePoint] = []
+            for r in parseRows(dLoan) {
+                guard let ds = (r["REPORT_DATE"] as? String)?.prefix(7), let v = Self.numVal(r["RMB_LOAN"]) else { continue }
+                loans.append(TimePoint(dateStr: String(ds), value: (v * 10.0).rounded() / 10.0))
+            }
+
+            let latest = lpr1.map(\.dateStr).max() ?? pmiM.map(\.dateStr).max() ?? cpiY.map(\.dateStr).max() ?? ""
+            guard !latest.isEmpty else { throw URLError(.cannotParseResponse) }
+            return (ChannelStatus(id: "21_cn_real_econ", name: "中国 PMI/CPI/PPI/LPR/GDP/社融", ok: true, updated: latest, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "东财实体经济 6 路直连"), { [self] s in
+                if !pmiM.isEmpty { let p = s.cnEconomy?.pmiMfg ?? []; s.cnEconomy?.pmiMfg = self.merge(p, pmiM, maxKeep: 120) }
+                if !pmiN.isEmpty { let p = s.cnEconomy?.pmiNonMfg ?? []; s.cnEconomy?.pmiNonMfg = self.merge(p, pmiN, maxKeep: 120) }
+                if !cpiY.isEmpty { let p = s.cnEconomy?.cpiYoy ?? []; s.cnEconomy?.cpiYoy = self.merge(p, cpiY, maxKeep: 120) }
+                if !cpiM.isEmpty { let p = s.cnEconomy?.cpiMom ?? []; s.cnEconomy?.cpiMom = self.merge(p, cpiM, maxKeep: 120) }
+                if !ppiY.isEmpty { let p = s.cnEconomy?.ppiYoy ?? []; s.cnEconomy?.ppiYoy = self.merge(p, ppiY, maxKeep: 120) }
+                if !lpr1.isEmpty { let p = s.cnEconomy?.lpr1y ?? []; s.cnEconomy?.lpr1y = self.merge(p, lpr1, maxKeep: 150) }
+                if !lpr5.isEmpty { let p = s.cnEconomy?.lpr5y ?? []; s.cnEconomy?.lpr5y = self.merge(p, lpr5, maxKeep: 150) }
+                if !gdpY.isEmpty { let p = s.cnEconomy?.gdpYoy ?? []; s.cnEconomy?.gdpYoy = self.merge(p, gdpY, maxKeep: 80) }
+                if !loans.isEmpty { let p = s.cnEconomy?.newLoans ?? []; s.cnEconomy?.newLoans = self.merge(p, loans, maxKeep: 120) }
+                s.cnEconomy?.updated = latest
+            })
+        } catch {
+            return (ChannelStatus(id: "21_cn_real_econ", name: "中国 PMI/CPI/PPI/LPR/GDP/社融", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "使用快照"), nil)
+        }
+    }
+
+    /// 22 路：云端每日自动刷新快照热同步（GitHub Actions 每日定时更新的 63 指数估值 / GLI-CLI / 联储 / 宏观全库）
+    private nonisolated func fetchCloudBaselineSync() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+        let t0 = Date()
+        let key = "lr_cloud_baseline_last_epoch_v9"
+        let lastEpoch = UserDefaults.standard.double(forKey: key)
+        if Date().timeIntervalSince1970 - lastEpoch < 3600 * 4 {
+            return (ChannelStatus(id: "22_cloud_baseline", name: "云端每日宏观与估值快照", ok: true, updated: "4小时内已同步", latencyMs: 1, note: "自动免重装热同步"), nil)
+        }
+        let urls = [
+            "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Resources/baseline.json?t=\(Int(Date().timeIntervalSince1970))",
+            "https://raw.githubusercontent.com/2297603524/liquidity-radar-ios/main/LiquidityRadar/Resources/baseline.json?t=\(Int(Date().timeIntervalSince1970))"
+        ]
+        for uStr in urls {
+            guard let url = URL(string: uStr) else { continue }
+            do {
+                let (bytes, resp) = try await fastSession.data(from: url)
+                guard let http = resp as? HTTPURLResponse, http.statusCode == 200, bytes.count > 100_000 else { continue }
+                let cloud = try JSONDecoder().decode(V5Snapshot.self, from: bytes)
+                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
+                let upd = String(cloud.generatedAt.prefix(10))
+                return (ChannelStatus(id: "22_cloud_baseline", name: "云端每日宏观与估值快照", ok: true, updated: upd, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "63估值/联储/GLI云端热同步"), { s in
+                    if cloud.eva.date >= s.eva.date && !cloud.eva.items.isEmpty {
+                        s.eva = cloud.eva
+                    }
+                    if cloud.fed.updated >= s.fed.updated && !cloud.fed.series.isEmpty {
+                        s.fed = cloud.fed
+                    }
+                    if cloud.generatedAt >= s.generatedAt {
+                        s.liquidityV2 = cloud.liquidityV2
+                        s.netLiquidity = cloud.netLiquidity
+                        if let q = cloud.quant { s.quant = q }
+                        if let ch = cloud.capital.chips.trend.last, let cur = s.capital.chips.trend.last, ch.dateStr >= cur.dateStr {
+                            s.capital.chips = cloud.capital.chips
+                        }
+                    }
+                })
+            } catch {
+                continue
+            }
+        }
+        return (ChannelStatus(id: "22_cloud_baseline", name: "云端每日宏观与估值快照", ok: false, updated: "本地基准", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "使用内置快照"), nil)
+    }
+
     // MARK: - Series & Brief Helpers
 
     func asset(for id: String) -> AssetDestination? { Self.catalog.first { $0.id == id } }
@@ -1249,7 +1437,7 @@ final class MarketStore: ObservableObject {
             "大宗与外汇：黄金 $\(Fmt.num(d.markets.gold.series.last?.value, digits: 1))，白银 $\(Fmt.num(d.markets.silver.series.last?.value, digits: 2))（金银比 \(Fmt.num(d.markets.goldSilverRatio.series.last?.value, digits: 1))），WTI $\(Fmt.num(d.markets.oil.series.last?.value, digits: 2))，DXY \(Fmt.num(d.markets.dxy.series.last?.value, digits: 2))，CNH \(Fmt.num(d.markets.usdcnh.series.last?.value, digits: 4))。",
             "估值洼地前三席：\(lows)。"
         ]
-        let share = "【流动性雷达 v8.0 APEX · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        let share = "【观潮 v8.0 APEX · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
         return DailyBriefModel(generatedDate: d.generatedAt, regimeTag: tag, headline: headline, executiveSummary: "基于 v2-Institutional 四维模型与 20+ 路实时金融通道合成。", bullets: bullets, shareText: share)
     }
 }

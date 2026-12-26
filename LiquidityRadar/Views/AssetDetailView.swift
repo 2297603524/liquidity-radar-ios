@@ -44,7 +44,7 @@ struct AssetDetailView: View {
     }
 
     private var shareSummary: String {
-        "【流动性雷达 v8.0 APEX】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
+        "【观潮 v8.0 APEX】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
     }
 
     var body: some View {
@@ -90,6 +90,15 @@ struct AssetDetailView: View {
                     quickBtn(icon: "arrow.up.left.and.arrow.down.right", title: "全屏", tint: theme.purple) {
                         router.presentModal(.fullscreenChart(assetId: dest.id))
                     }
+                }
+
+                // 实时宏观联动动态研判卡（动态结合 GLI/CLI/TIPS/DXY/VIX/ERP/成交宽度/分位实时演算）
+                if !series.isEmpty {
+                    IndexDynamicAnalysisCard(
+                        report: DynamicAnalysisEngine.analyzeAsset(
+                            dest: dest, series: series, ohlcv: ohlcvBars, snapshot: store.data
+                        )
+                    )
                 }
 
                 // 量化技术面综合诊断卡
@@ -163,7 +172,7 @@ struct AssetDetailView: View {
                 Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.ink)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1)))
+            .liquidGlassInset(cornerRadius: 13)
         }.buttonStyle(ScalePressStyle())
     }
 }
@@ -183,7 +192,14 @@ struct StatTile: View {
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.system(size: 17, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.72)
+                Text(value)
+                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .animation(RadarMotion.snappy, value: value)
                 if !suffix.isEmpty { Text(suffix).font(.system(size: 11)).foregroundStyle(theme.inkMuted) }
             }
         }.frame(maxWidth: .infinity, alignment: .leading).radarCard(padding: 13)
@@ -263,6 +279,11 @@ struct ValuationDetailView: View {
                         LiquidityGaugeBar(title: "PB 历史分位", value: item.pbPct, tag: "\(Fmt.num(item.pb, digits: 2))x")
                     }
                 }.radarCard()
+
+                // 动态估值 × 流动性定价与智能定投倍率分析卡
+                ValuationDynamicAnalysisCard(
+                    report: DynamicAnalysisEngine.analyzeValuation(item: item, snapshot: store.data)
+                )
 
                 if !peSeries.isEmpty || !pbSeries.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {

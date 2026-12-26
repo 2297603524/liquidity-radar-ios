@@ -86,7 +86,7 @@ struct StockScreenerView: View {
                         }
                     }
                     .padding(.horizontal, 11).padding(.vertical, 9.5)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 1)))
+                    .liquidGlassInset(cornerRadius: 12)
 
                     FilterTriggerButton(title: "筛选", activeCount: activeFilterCount) { showFilterSheet = true }
                 }
@@ -233,6 +233,7 @@ struct StockScreenerView: View {
                 .preferredColorScheme(theme.colorScheme)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
         }
     }
 
@@ -296,17 +297,22 @@ struct StockScreenerView: View {
     }
 
     private func stockRowCard(_ st: CNStockItem, price: Double, pct: Double, isLive: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let prof = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: st.code)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(st.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                         Text(st.code).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        if let ind = prof?.industry, !ind.isEmpty {
+                            Text(ind).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.accent)
+                                .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.accent.opacity(0.14)))
+                        }
                         if isLive {
                             Circle().fill(theme.rawGreen).frame(width: 5.5, height: 5.5)
                         }
                     }
-                    Text("市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏") · PB \(Fmt.num(st.pb, digits: 2))")
+                    Text("市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏") · PB \(Fmt.num(st.pb, digits: 2))\(prof != nil && prof!.roe != 0 ? " · ROE \(Fmt.num(prof!.roe, digits: 1))%" : "")")
                         .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
                 }
                 Spacer()
@@ -318,6 +324,11 @@ struct StockScreenerView: View {
             }
             HStack {
                 Text("成交额 \(Fmt.num(st.amountYi, digits: 2)) 亿").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                if let p = prof, p.profitYoy != 0 {
+                    Text("净利同比 \(Fmt.signed(p.profitYoy, digits: 1, suffix: "%"))")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(p.profitYoy >= 0 ? theme.upRed : theme.downGreen)
+                }
                 Spacer()
                 Text("换手 \(Fmt.num(st.turnover, digits: 2))%").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
@@ -325,7 +336,7 @@ struct StockScreenerView: View {
     }
 }
 
-// MARK: - 2. L2 全屏 Push：全球 426 旗舰龙头池（含 50 港股蓝筹 + 159 A股 + 138 美股 + 60 ETF + 19 商品外汇加密）
+// MARK: - 2. L2 全屏 Push：全球 527 旗舰龙头池（80 港股蓝筹 + 159 A股 + 168 美股与全球ETF + 60 A股ETF + 47 境内外期货外汇 + 16 加密货币）
 
 struct GlobalFlagshipsView: View {
     @EnvironmentObject private var store: MarketStore
@@ -344,7 +355,7 @@ struct GlobalFlagshipsView: View {
     @State private var didInit: Bool = false
 
     private let markets: [(String, String)] = [
-        ("ALL", "全球全部"), ("CN", "A股龙头"), ("US", "美股巨头"), ("HK", "港股旗舰"), ("ETF", "旗舰ETF"), ("FUT", "商品加密")
+        ("ALL", "全球全部"), ("CN", "A股龙头"), ("US", "美股/全球ETF"), ("HK", "港股旗舰"), ("ETF", "A股ETF"), ("FUT", "期货外汇"), ("CRYPTO", "加密货币")
     ]
     private let sigTags = ["全部", "多头突破", "MACD金叉", "RSI超卖坑", "震荡蓄势", "均线空头"]
 
@@ -366,12 +377,12 @@ struct GlobalFlagshipsView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                        TextField("搜 426 旗舰（NVDA、茅台、腾讯、黄金、BTC…）", text: $query)
+                        TextField("搜 527 旗舰（NVDA、茅台、腾讯、国债期货、BTC…）", text: $query)
                             .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
                         if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) } }
                     }
                     .padding(.horizontal, 11).padding(.vertical, 9.5)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 1)))
+                    .liquidGlassInset(cornerRadius: 12)
 
                     FilterTriggerButton(title: "筛选", activeCount: activeFilterCount) { showFilterSheet = true }
                 }
@@ -421,14 +432,21 @@ struct GlobalFlagshipsView: View {
                     RadarEmptyStateView(
                         icon: "globe.asia.australia",
                         title: "没有符合条件的全球旗舰标的",
-                        message: "当前市场、技术信号或夏普阈值筛选后结果为空，可一键重置查看全部 426 只旗舰资产。",
+                        message: "当前市场、技术信号或夏普阈值筛选后结果为空，可一键重置查看全部 527 只旗舰资产。",
                         primaryTitle: "重置全部筛选",
                         primaryAction: { market = "ALL"; signalFilter = "全部"; minSharpe = -2.0; query = "" }
                     )
                 } else {
                     LazyVStack(spacing: 9) {
                         ForEach(rows) { item in
-                            let cur = item.market == "US" ? "$" : (item.market == "HK" ? "HK$" : (item.market == "FUT" ? "" : "¥"))
+                            let cur: String = {
+                                switch item.market {
+                                case "US", "CRYPTO": return "$"
+                                case "HK": return "HK$"
+                                case "FUT": return item.symbol.hasSuffix("0") ? "¥" : ""
+                                default: return "¥"
+                                }
+                            }()
                             let live = store.liveQuote(for: item.symbol)
                             let px = live?.price ?? item.price
                             let pct = live?.pct ?? item.pct1d
@@ -453,7 +471,7 @@ struct GlobalFlagshipsView: View {
             await store.refreshLiveBatchQuotes(symbols: rows.prefix(50).map { ($0.symbol, $0.market) })
         }
         .background(AmbientCanvasBackground())
-        .navigationTitle("全球 426 旗舰池")
+        .navigationTitle("全球 527 旗舰池")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear {
@@ -507,6 +525,7 @@ struct GlobalFlagshipsView: View {
             .preferredColorScheme(theme.colorScheme)
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
+            .liquidGlassSheetBackdrop()
         }
     }
 
@@ -552,7 +571,7 @@ struct GlobalFlagshipsView: View {
     }
 }
 
-// MARK: - 3. L3/L4 全屏 Push：个股/全球旗舰 10–16 年真 K 线深度页（自动实时尾根缝合 + 策略回测 + 持仓记账）
+// MARK: - 3. L3/L4 全屏 Push：个股/全球旗舰深度终端（A股 5 维 F10 全景：分时+五档盘口+K线+资金流+10期财报+十大股东+概念主营+公告研报）
 
 struct UniverseStockDetailView: View {
     @EnvironmentObject private var store: MarketStore
@@ -573,98 +592,218 @@ struct UniverseStockDetailView: View {
     @State private var loadError: String? = nil
     @State private var addedToast: Bool = false
 
-    private var livePrice: Double { store.liveQuote(for: symbol)?.price ?? bars.last?.close ?? price }
-    private var livePct: Double { store.liveQuote(for: symbol)?.pct ?? pct }
+    // A股个股 5 维 F10 全景与实时动态诊股状态
+    @State private var cnTab: Int = 0 // 0=行情盘口, 1=财务F10, 2=股东筹码, 3=题材主营, 4=公告研报
+    @State private var offlineProfile: CNStockRichProfile? = nil
+    @State private var consensusItem: AShareConsensusItem? = nil
+    @State private var riskSnapshot: StockRiskSnapshot? = nil
+    @State private var f10Bundle: CNStockF10Bundle = CNStockF10Bundle()
+    @State private var isLoadingF10: Bool = false
+
+    private var dynamicReport: StockDynamicReport {
+        DynamicAnalysisEngine.analyzeStock(
+            symbol: symbol, name: title, market: market,
+            livePrice: livePrice, livePct: livePct, bars: bars,
+            isCNStock: isCNStock, profile: offlineProfile,
+            f10: isCNStock ? f10Bundle : nil,
+            consensus: consensusItem, risk: riskSnapshot
+        )
+    }
+
+    private var isCNStock: Bool {
+        let low = symbol.lowercased()
+        let isPrefix = low.hasPrefix("sh") || low.hasPrefix("sz") || low.hasPrefix("bj")
+        return isPrefix && market != "ETF" && market != "FUT"
+    }
+
+    private var livePrice: Double { f10Bundle.orderBook?.price ?? store.liveQuote(for: symbol)?.price ?? bars.last?.close ?? price }
+    private var livePct: Double { f10Bundle.orderBook?.pct ?? store.liveQuote(for: symbol)?.pct ?? pct }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(subtitle).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                        Spacer()
-                        DeltaPill(text: Fmt.signed(livePct, digits: 2, suffix: "%"), direction: livePct > 0 ? 1 : (livePct < 0 ? -1 : 0))
+                // 顶部价格与实时状态条
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("\(currency)\(Fmt.num(livePrice, digits: livePrice < 10 ? 3 : 2))")
+                                .font(.system(size: 26, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                                .contentTransition(.numericText())
+                            DeltaPill(text: Fmt.signed(livePct, digits: 2, suffix: "%"), direction: livePct > 0 ? 1 : (livePct < 0 ? -1 : 0))
+                        }
+                        Text(subtitle).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                    }
+                    Spacer()
+                    if let p = offlineProfile, !p.industry.isEmpty {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(p.industry).font(.system(size: 11, weight: .bold)).foregroundStyle(theme.accent)
+                                .padding(.horizontal, 7).padding(.vertical, 2.5).background(Capsule().fill(theme.accent.opacity(0.14)))
+                            Text(p.tradeMarket).font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+                        }
+                    }
+                }.radarCard(padding: 13)
+
+                // A股个股专属 5 维 F10 液态玻璃分栏
+                if isCNStock {
+                    FluidSegmentedBar(
+                        options: [(0, "盘口K线"), (1, "财务"), (2, "股东"), (3, "题材"), (4, "公告研报")],
+                        selection: $cnTab
+                    )
+                }
+
+                if !isCNStock || cnTab == 0 {
+                    // K线主图卡片
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !bars.isEmpty {
+                            CandlestickChartView(bars: bars, unit: currency, digits: livePrice < 10 ? 3 : 2, title: title)
+                        } else if isLoading {
+                            RadarLoadingSkeletonView(rows: 3, message: "正在直连拉取 \(symbol) 实时日 K 线…")
+                        } else {
+                            RadarEmptyStateView(
+                                icon: "chart.xyaxis.line",
+                                title: "暂未拉取到 \(symbol) 日 K 线",
+                                message: loadError ?? "网络暂时波动，请点击下方重试直连最新行情通道。",
+                                primaryTitle: "重新拉取 K 线",
+                                primaryAction: { Task { await loadBars() } }
+                            )
+                        }
+                    }.radarCard()
+
+                    // 实时动态 5 维量化 + 基本面 + 4 大排雷综合诊股卡（随最新行情/盘口/F10 实时动态重算）
+                    if !bars.isEmpty || offlineProfile != nil {
+                        StockDynamicAnalysisCard(
+                            report: dynamicReport,
+                            currency: currency,
+                            digits: livePrice < 10 ? 3 : 2
+                        )
+                    }
+
+                    // A股专属：今日分时 + 五档买卖盘口 + 主力大单资金流
+                    if isCNStock {
+                        CNIntradayOrderBookSection(
+                            orderBook: f10Bundle.orderBook,
+                            minuteDate: f10Bundle.minuteDate,
+                            minutes: f10Bundle.minutes,
+                            capitalFlows: f10Bundle.capitalFlows,
+                            isLoading: isLoadingF10
+                        )
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            router.push(.strategyBacktest(symbol: symbol, name: title))
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "waveform.path.ecg").foregroundStyle(theme.accent)
+                                Text("量化策略回测").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 11)
+                            .liquidGlassBubble(highlighted: true, cornerRadius: 14)
+                        }.buttonStyle(ScalePressStyle())
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            PortfolioLedgerStore.shared.quickAdd(symbol: symbol, name: title, market: market, cost: livePrice, shares: 100)
+                            addedToast = true
+                            store.showToast("已将 \(title) 记入实盘持仓账本")
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: addedToast ? "checkmark.circle.fill" : "plus.circle.fill").foregroundStyle(theme.rawGreen)
+                                Text(addedToast ? "已记入持仓账本" : "记入持仓账本").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 11)
+                            .liquidGlassInset(cornerRadius: 13)
+                        }.buttonStyle(ScalePressStyle())
+                    }
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(Array(extraMeta.enumerated()), id: \.offset) { _, pair in
+                            StatTile(title: pair.0, value: pair.1, suffix: "")
+                        }
                     }
 
                     if !bars.isEmpty {
-                        CandlestickChartView(bars: bars, unit: currency, digits: livePrice < 10 ? 3 : 2, title: title)
-                    } else if isLoading {
-                        RadarLoadingSkeletonView(rows: 3, message: "正在直连拉取 \(symbol) 实时日 K 线…")
-                    } else {
-                        RadarEmptyStateView(
-                            icon: "chart.xyaxis.line",
-                            title: "暂未拉取到 \(symbol) 日 K 线",
-                            message: loadError ?? "网络暂时波动，请点击下方重试直连最新行情通道。",
-                            primaryTitle: "重新拉取 K 线",
-                            primaryAction: { Task { await loadBars() } }
-                        )
-                    }
-                }.radarCard()
-
-                HStack(spacing: 10) {
-                    Button {
-                        router.push(.strategyBacktest(symbol: symbol, name: title))
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "waveform.path.ecg").foregroundStyle(theme.accent)
-                            Text("量化策略回测").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: 13).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(theme.accent.opacity(0.4), lineWidth: 1)))
-                    }.buttonStyle(ScalePressStyle())
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        PortfolioLedgerStore.shared.quickAdd(symbol: symbol, name: title, market: market, cost: livePrice, shares: 100)
-                        addedToast = true
-                        store.showToast("已将 \(title) 记入实盘持仓账本")
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: addedToast ? "checkmark.circle.fill" : "plus.circle.fill").foregroundStyle(theme.rawGreen)
-                            Text(addedToast ? "已记入持仓账本" : "记入持仓账本").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: 13).fill(theme.card).overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(theme.hairline, lineWidth: 1)))
-                    }.buttonStyle(ScalePressStyle())
-                }
-
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(Array(extraMeta.enumerated()), id: \.offset) { _, pair in
-                        StatTile(title: pair.0, value: pair.1, suffix: "")
-                    }
-                }
-
-                if !bars.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("最近 20 个交易日 OHLCV 明细").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Spacer()
-                            FreshnessPill(text: "至 \(bars.last?.dateStr ?? "")", isLive: true)
-                        }
-                        ForEach(Array(bars.suffix(20).reversed())) { b in
-                            let up = b.close >= b.open
+                        VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text(b.dateStr).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted).frame(width: 82, alignment: .leading)
-                                Text("开 \(Fmt.num(b.open, digits: 2))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                Text("最近 20 个交易日 OHLCV 明细").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                                 Spacer()
-                                Text("高 \(Fmt.num(b.high, digits: 2)) / 低 \(Fmt.num(b.low, digits: 2))").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                                Spacer()
-                                Text("收 \(Fmt.num(b.close, digits: 2))").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(up ? theme.upRed : theme.downGreen)
-                            }.padding(.vertical, 3)
-                            Divider().overlay(theme.hairline)
-                        }
-                    }.radarCard()
+                                FreshnessPill(text: "至 \(bars.last?.dateStr ?? "")", isLive: true)
+                            }
+                            ForEach(Array(bars.suffix(20).reversed())) { b in
+                                let up = b.close >= b.open
+                                HStack {
+                                    Text(b.dateStr).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted).frame(width: 82, alignment: .leading)
+                                    Text("开 \(Fmt.num(b.open, digits: 2))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                    Spacer()
+                                    Text("高 \(Fmt.num(b.high, digits: 2)) / 低 \(Fmt.num(b.low, digits: 2))").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                    Spacer()
+                                    Text("收 \(Fmt.num(b.close, digits: 2))").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(up ? theme.upRed : theme.downGreen)
+                                }.padding(.vertical, 3)
+                                Divider().overlay(theme.hairline)
+                            }
+                        }.radarCard()
+                    }
+                } else if cnTab == 1 {
+                    CNFinancialF10Section(offlineProfile: offlineProfile, financials: f10Bundle.financials, isLoading: isLoadingF10)
+                } else if cnTab == 2 {
+                    CNShareholdersF10Section(offlineProfile: offlineProfile, freeHolders: f10Bundle.freeHolders, freeHolderDate: f10Bundle.freeHolderDate, holderTrend: f10Bundle.holderTrend, isLoading: isLoadingF10)
+                } else if cnTab == 3 {
+                    CNProfileConceptionSection(offlineProfile: offlineProfile, bundle: f10Bundle, isLoading: isLoadingF10)
+                } else {
+                    CNAnnouncementsReportsSection(
+                        consensus: consensusItem,
+                        announcements: f10Bundle.announcements,
+                        reports: f10Bundle.reports,
+                        isLoading: isLoadingF10
+                    )
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 36)
         }
-        .refreshable { await loadBars() }
+        .refreshable {
+            await loadBars()
+            if isCNStock { await loadF10() }
+        }
         .background(AmbientCanvasBackground())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
-        .task { await loadBars() }
+        .task {
+            if isCNStock {
+                offlineProfile = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: symbol)
+                consensusItem = UniverseDB.shared.fetchConsensusForStock(symbolOrCode: symbol)
+                riskSnapshot = UniverseDB.shared.fetchStockRiskSnapshot(symbolOrCode: symbol)
+                // 0ms 离线秒开：直接从 341MB 本地真库预填近 12 期财报、多期股东户数与 5 年分红历史
+                let offFin = UniverseDB.shared.fetchOfflineFinancialHistory(symbolOrCode: symbol)
+                let offHold = UniverseDB.shared.fetchOfflineHolderHistory(symbolOrCode: symbol)
+                let offDiv = UniverseDB.shared.fetchOfflineDividendHistory(symbolOrCode: symbol)
+                if !offFin.isEmpty { f10Bundle.financials = offFin }
+                if !offHold.isEmpty { f10Bundle.holderTrend = offHold }
+                if !offDiv.isEmpty { f10Bundle.bonuses = offDiv }
+            }
+            async let bTask: Void = loadBars()
+            async let fTask: Void = loadF10IfNeeded()
+            _ = await (bTask, fTask)
+        }
+    }
+
+    private func loadF10IfNeeded() async {
+        guard isCNStock else { return }
+        await loadF10()
+    }
+
+    private func loadF10() async {
+        isLoadingF10 = true
+        let prevFin = f10Bundle.financials
+        let prevHold = f10Bundle.holderTrend
+        let prevDiv = f10Bundle.bonuses
+        var res = await AShareF10Engine.fetchFullStockData(symbol: symbol)
+        if res.financials.isEmpty { res.financials = prevFin }
+        if res.holderTrend.isEmpty { res.holderTrend = prevHold }
+        if res.bonuses.isEmpty { res.bonuses = prevDiv }
+        f10Bundle = res
+        isLoadingF10 = false
     }
 
     private func loadBars() async {

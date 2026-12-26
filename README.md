@@ -1,4 +1,4 @@
-# 流动性雷达 v5.0 Apex · 纯原生 SwiftUI iOS 终端
+# 观潮 v5.0 Apex · 纯原生 SwiftUI iOS 终端
 
 彻底推倒重构的 100% 纯原生 SwiftUI + Apple `Swift Charts` 宏观与资金面机构终端（与 Web v5.0 共享同一套 `v2-Institutional` 四维流动性引擎与全量数据模型）。
 

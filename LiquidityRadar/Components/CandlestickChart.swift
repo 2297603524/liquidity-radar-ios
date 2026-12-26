@@ -20,6 +20,7 @@ struct CandlestickChartView: View {
     @State private var scrubbed: OHLCVBar? = nil
     @State private var isScrubbing: Bool = false
     @State private var lastHapticDate: String = ""
+    @Namespace private var subNS
 
     private let haptics = UISelectionFeedbackGenerator()
 
@@ -107,7 +108,9 @@ struct CandlestickChartView: View {
                         Text(Fmt.num(b.close, digits: digits) + unit)
                             .font(.system(size: 25, weight: .bold, design: .monospaced))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(col)
+                            .animation(RadarMotion.snappy, value: b.close)
                         DeltaPill(text: Fmt.signed(chg, digits: 2, suffix: "%"), direction: chg > 0 ? 1 : (chg < 0 ? -1 : 0))
                         Spacer()
                         Text(scrubbed != nil ? "● \(b.dateStr)" : "\(b.dateStr) · 长按查K线")
@@ -229,6 +232,7 @@ struct CandlestickChartView: View {
                 }
             }
             .frame(height: 225)
+            .chartReveal(trigger: windowBars)
 
             // 4. 同步副图指标（VOL / MACD / RSI-14 / KDJ）
             VStack(alignment: .leading, spacing: 6) {
@@ -242,9 +246,12 @@ struct CandlestickChartView: View {
                 }
                 subIndicatorChart
                     .frame(height: 92)
+                    .id(subPanel)
+                    .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .center)))
+                    .animation(RadarMotion.snappy, value: subPanel)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary.opacity(0.65)))
+            .liquidGlassInset(cornerRadius: 14)
 
             // 5. K 线窗口缩放
             FluidSegmentedBar(
@@ -348,13 +355,23 @@ struct CandlestickChartView: View {
         let active = subPanel == idx
         return Button {
             haptics.selectionChanged()
-            withAnimation(.easeOut(duration: 0.18)) { subPanel = idx }
+            withAnimation(RadarMotion.snappy) { subPanel = idx }
         } label: {
             Text(label).font(.system(size: 10.5, weight: .bold, design: .monospaced))
                 .foregroundStyle(active ? theme.onAccent : theme.inkMuted)
-                .padding(.horizontal, 8).padding(.vertical, 3.5)
-                .background(Capsule().fill(active ? theme.accent : theme.card.opacity(0.6)))
+                .padding(.horizontal, 8.5).padding(.vertical, 4)
+                .background {
+                    if active {
+                        Capsule()
+                            .fill(theme.accent)
+                            .matchedGeometryEffect(id: "kSubPill", in: subNS)
+                            .shadow(color: theme.accent.opacity(0.32), radius: 5, x: 0, y: 1)
+                    } else {
+                        Capsule().fill(theme.cardSecondary)
+                    }
+                }
         }
+        .buttonStyle(.plain)
     }
 
     private func formatVol(_ v: Double) -> String {

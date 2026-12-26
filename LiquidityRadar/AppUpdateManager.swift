@@ -17,19 +17,24 @@ final class AppUpdateManager: ObservableObject {
     static let cdnSourceURL = "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/appstore.json"
     static let rawSourceURL = "https://raw.githubusercontent.com/2297603524/liquidity-radar-ios/main/appstore.json"
     static let releasesPageURL = "https://github.com/2297603524/liquidity-radar-ios/releases/latest"
-    static let hotDBCdnURL = "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Resources/titan_universe.db.gz"
-    static let hotDBRawURL = "https://raw.githubusercontent.com/2297603524/liquidity-radar-ios/main/LiquidityRadar/Resources/titan_universe.db.gz"
+    static let dbManifestCdnURL = "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/db_manifest.json"
+    static let dbManifestRawURL = "https://raw.githubusercontent.com/2297603524/liquidity-radar-ios/main/db_manifest.json"
+    static let hotDBRollingURL = "https://github.com/2297603524/liquidity-radar-ios/releases/download/db-latest/titan_universe.db.gz"
+    static let hotDBReleaseURL = "https://github.com/2297603524/liquidity-radar-ios/releases/latest/download/titan_universe.db.gz"
 
     @Published var latestRelease: RemoteAppRelease? = nil
     @Published var isChecking: Bool = false
     @Published var lastCheckMessage: String = "尚未检查更新"
     @Published var bannerDismissedVersion: String = ""
 
-    // 离线数据库免重签热更新状态
+    // 离线数据库免重签热更新状态（自动检测每周云端增量新库）
     @Published var isHotUpdatingDB: Bool = false
     @Published var hotDBProgressText: String = ""
     @Published var hotDBSuccessMessage: String? = nil
     @Published var hotDBErrorMessage: String? = nil
+    @Published var remoteDBVersion: String? = nil
+    @Published var remoteDBDownloadURL: String? = nil
+    @Published var hasNewerOfflineDB: Bool = false
 
     var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "8.0.0"
@@ -51,8 +56,8 @@ final class AppUpdateManager: ObservableObject {
 
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 12
-        cfg.timeoutIntervalForResource = 120
+        cfg.timeoutIntervalForRequest = 18
+        cfg.timeoutIntervalForResource = 300
         return URLSession(configuration: cfg)
     }()
 
@@ -75,6 +80,9 @@ final class AppUpdateManager: ObservableObject {
         if isChecking { return }
         isChecking = true
         defer { isChecking = false }
+
+        // 同步检测云端每周自动增量更新的离线 SQLite 清单（db_manifest.json）
+        Task { await checkOfflineDBManifest() }
 
         // 1. 优先拉取国内高速 CDN 托管的全能签软件源 JSON -> 失败自动回退 GitHub Raw
         let urls = [Self.cdnSourceURL, Self.rawSourceURL]
@@ -135,7 +143,24 @@ final class AppUpdateManager: ObservableObject {
         }
     }
 
-    /// 免重签、免重装 IPA：App 内直接热更新全市场 65MB 离线 SQLite 数据库（股票池 / K线 / 危机 / 研报）
+    func checkOfflineDBManifest() async {
+        let localInstalledVer = UserDefaults.standard.string(forKey: "lr_hot_db_version") ?? "2026.12.26"
+        for uStr in [Self.dbManifestCdnURL, Self.dbManifestRawURL] {
+            guard let url = URL(string: "\(uStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
+            do {
+                let (data, resp) = try await session.data(from: url)
+                guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                      let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let ver = root["version"] as? String else { continue }
+                remoteDBVersion = ver
+                remoteDBDownloadURL = root["downloadURL"] as? String
+                hasNewerOfflineDB = (ver > localInstalledVer)
+                return
+            } catch { continue }
+        }
+    }
+
+    /// 免重签、免重装 IPA：App 内直接热更新全市场 279MB+ 离线 SQLite 数据库（股票池 / 433万K线 / 8季财报 / 危机 / 研报）
     func hotUpdateOfflineDatabase() async -> Bool {
         if isHotUpdatingDB { return false }
         isHotUpdatingDB = true
@@ -144,10 +169,13 @@ final class AppUpdateManager: ObservableObject {
         hotDBProgressText = "正在连接全市场离线数据库镜像…"
         defer { isHotUpdatingDB = false }
 
-        let urls = [Self.hotDBCdnURL, Self.hotDBRawURL]
+        var urls: [String] = []
+        if let custom = remoteDBDownloadURL, !custom.isEmpty { urls.append(custom) }
+        urls.append(Self.hotDBRollingURL)
+        urls.append(Self.hotDBReleaseURL)
         for (idx, uStr) in urls.enumerated() {
             guard let url = URL(string: "\(uStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
-            hotDBProgressText = idx == 0 ? "正在通过高速节点下载最新全市场库（约 21MB）…" : "正在切换备用源下载最新全市场库…"
+            hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新 279MB+ 全市场离线库…" : "正在切换备用源下载全市场库…"
             do {
                 let (localTmp, resp) = try await session.download(from: url)
                 guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { continue }
@@ -157,6 +185,10 @@ final class AppUpdateManager: ObservableObject {
                 }.value
                 try? FileManager.default.removeItem(at: localTmp)
                 if ok {
+                    if let rv = remoteDBVersion {
+                        UserDefaults.standard.set(rv, forKey: "lr_hot_db_version")
+                        hasNewerOfflineDB = false
+                    }
                     let st = UniverseDB.shared.fetchStats()
                     hotDBProgressText = ""
                     hotDBSuccessMessage = "热更新成功！已生效 \(st.stocksCount) A股 · \(st.universeCount) 旗舰 · \(st.klineBarsCount / 10000) 万根 K 线（无需重签）"
@@ -191,7 +223,7 @@ struct AppUpdateCenterSheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("流动性雷达 · 应用更新中心")
+                                Text("观潮 · 应用更新中心")
                                     .font(.system(size: 16, weight: .bold)).foregroundStyle(theme.ink)
                                 Text("当前版本 v\(updater.currentVersion) (Build \(updater.currentBuild))")
                                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(theme.inkMuted)

@@ -1,5 +1,25 @@
 import SwiftUI
 import QuartzCore
+import UIKit
+
+/// 全局液态玻璃导航栏外观配置（所有 1/2/3/4 级页面顶部透明融合 + 滚动毛玻璃折射）
+@MainActor
+private func configureLiquidGlassNavigationChrome() {
+    let scrollEdge = UINavigationBarAppearance()
+    scrollEdge.configureWithTransparentBackground()
+    scrollEdge.shadowColor = .clear
+
+    let standard = UINavigationBarAppearance()
+    standard.configureWithDefaultBackground()
+    standard.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+    standard.backgroundColor = .clear
+    standard.shadowColor = UIColor.white.withAlphaComponent(0.10)
+
+    let nav = UINavigationBar.appearance()
+    nav.scrollEdgeAppearance = scrollEdge
+    nav.standardAppearance = standard
+    nav.compactAppearance = standard
+}
 
 /// 全局 120Hz ProMotion 高刷锁定器（前台锁定 80-120Hz，退后台自动暂停零耗电）
 @MainActor
@@ -56,6 +76,7 @@ struct LiquidityRadarApp: App {
                 .preferredColorScheme(themeTokens.colorScheme)
                 .tint(themeTokens.accent)
                 .onAppear {
+                    configureLiquidGlassNavigationChrome()
                     ProMotion120HzKeeper.shared.setActive(true)
                 }
                 .onChange(of: scenePhase) { phase in
