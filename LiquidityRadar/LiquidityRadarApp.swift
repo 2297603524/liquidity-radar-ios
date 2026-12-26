@@ -27,6 +27,7 @@ struct LiquidityRadarApp: App {
     @StateObject private var store = MarketStore()
     @StateObject private var router = AppRouter()
     @StateObject private var updater = AppUpdateManager()
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("lr.v5.theme") private var themeRaw: String = AppTheme.obsidian.rawValue
     @AppStorage("lr.v5.intlColors") private var intlColors: Bool = false
 
@@ -49,9 +50,14 @@ struct LiquidityRadarApp: App {
                 .onAppear {
                     configureLiquidGlassNavigationChrome()
                 }
+                .onChange(of: scenePhase) { phase in
+                    if phase == .active {
+                        Task { await updater.checkForUpdatesOnForeground() }
+                    }
+                }
                 .task {
                     async let sTask: Void = store.maybeSilentRefreshOnLaunch()
-                    async let uTask: Void = updater.checkForUpdates(silent: true)
+                    async let uTask: Void = updater.checkForUpdates(silent: true, allowAutoPrompt: true)
                     _ = await (sTask, uTask)
                 }
         }

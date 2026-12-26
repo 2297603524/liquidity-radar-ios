@@ -80,6 +80,7 @@ enum AppBottomSheet: Identifiable {
     case addPosition(symbol: String?)
     case newsDetail(NewsWireItem)
     case updateCenter
+    case autoUpdatePrompt
 
     var id: String {
         switch self {
@@ -89,6 +90,7 @@ enum AppBottomSheet: Identifiable {
         case .addPosition(let s): return "add_pos_\(s ?? "any")"
         case .newsDetail(let n): return "news_\(n.id)"
         case .updateCenter: return "update_center"
+        case .autoUpdatePrompt: return "auto_update_prompt"
         }
     }
 }

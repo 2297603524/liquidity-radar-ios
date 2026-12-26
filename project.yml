@@ -28,6 +28,11 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
+        LSApplicationQueriesSchemes:
+          - esign
+          - gbox
+          - scarlet
+          - altstore
         UILaunchScreen:
           UIColorName: LaunchBg
         UIStatusBarStyle: UIStatusBarStyleLightContent

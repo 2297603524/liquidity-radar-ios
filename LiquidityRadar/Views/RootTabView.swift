@@ -116,6 +116,18 @@ struct RootTabView: View {
             }
         }
         .animation(RadarMotion.elastic, value: store.toastMessage)
+        .onChange(of: updater.pendingAutoPromptVersion) { newVer in
+            guard !newVer.isEmpty, router.activeSheet == nil, router.activeModal == nil else { return }
+            updater.markAutoPromptShown(version: newVer)
+            router.activeSheet = .autoUpdatePrompt
+        }
+        .onAppear {
+            let ver = updater.pendingAutoPromptVersion
+            if !ver.isEmpty, router.activeSheet == nil, router.activeModal == nil {
+                updater.markAutoPromptShown(version: ver)
+                router.activeSheet = .autoUpdatePrompt
+            }
+        }
         // 容器形态 2：Bottom Sheet 底部抽屉（半屏/全屏两段拖拽，用于剖析/速览/筛选/快捷表单）
         .sheet(item: $router.activeSheet) { sheet in
             Group {
@@ -132,6 +144,8 @@ struct RootTabView: View {
                     NewsDetailBottomSheet(item: item)
                 case .updateCenter:
                     AppUpdateCenterSheet()
+                case .autoUpdatePrompt:
+                    AppAutoUpdatePromptSheet()
                 }
             }
             .environmentObject(store)

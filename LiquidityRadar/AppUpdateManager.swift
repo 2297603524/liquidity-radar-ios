@@ -26,8 +26,10 @@ final class AppUpdateManager: ObservableObject {
     @Published var isChecking: Bool = false
     @Published var lastCheckMessage: String = "尚未检查更新"
     @Published var bannerDismissedVersion: String = ""
+    /// 检测到 App 新版本且未被忽略时触发自动弹出更新弹窗
+    @Published var pendingAutoPromptVersion: String = ""
 
-    // 离线数据库免重签热更新状态（自动检测每周云端增量新库）
+    // 离线数据库免重签静默热更新状态（后台静默完成，绝不弹弹窗打扰用户）
     @Published var isHotUpdatingDB: Bool = false
     @Published var hotDBProgressText: String = ""
     @Published var hotDBSuccessMessage: String? = nil
@@ -36,8 +38,18 @@ final class AppUpdateManager: ObservableObject {
     @Published var remoteDBDownloadURL: String? = nil
     @Published var hasNewerOfflineDB: Bool = false
 
+    private let ignoredVersionKey = "lr_ignored_app_version"
+    private let hotDBVersionKey = "lr_hot_db_version"
+    private var promptedSessionVersion: String = ""
+    private var lastForegroundCheckAt: Date? = nil
+    private var attemptedSilentDBVersions: Set<String> = []
+
+    var ignoredAppVersion: String {
+        UserDefaults.standard.string(forKey: ignoredVersionKey) ?? ""
+    }
+
     var currentVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "8.0.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "11.0.0"
     }
 
     var currentBuild: String {
@@ -51,7 +63,36 @@ final class AppUpdateManager: ObservableObject {
 
     var shouldShowOverviewBanner: Bool {
         guard hasNewerAppVersion, let rel = latestRelease else { return false }
-        return bannerDismissedVersion != rel.version
+        return bannerDismissedVersion != rel.version && ignoredAppVersion != rel.version
+    }
+
+    func markAutoPromptShown(version: String) {
+        promptedSessionVersion = version
+        if pendingAutoPromptVersion == version {
+            pendingAutoPromptVersion = ""
+        }
+    }
+
+    func ignoreAppVersion(_ version: String) {
+        UserDefaults.standard.set(version, forKey: ignoredVersionKey)
+        bannerDismissedVersion = version
+        promptedSessionVersion = version
+        pendingAutoPromptVersion = ""
+    }
+
+    /// 复制无延迟直连源链接，并尝试直接唤起全能签 / 签名器 App
+    func openSignerOrCopySource(store: MarketStore) {
+        UIPasteboard.general.string = Self.rawSourceURL
+        RadarHaptics.light()
+        let schemes = ["esign://", "gbox://", "scarlet://", "altstore://"]
+        for s in schemes {
+            if let u = URL(string: s), UIApplication.shared.canOpenURL(u) {
+                store.showToast("已复制软件源链接，正在跳转签名工具…")
+                UIApplication.shared.open(u)
+                return
+            }
+        }
+        store.showToast("已复制软件源链接，请打开全能签刷新更新")
     }
 
     private let session: URLSession = {
@@ -76,39 +117,81 @@ final class AppUpdateManager: ObservableObject {
         return false
     }
 
-    func checkForUpdates(silent: Bool = true) async {
+    private nonisolated static func fetchAppRelease(from urlStr: String, session: URLSession) async -> RemoteAppRelease? {
+        guard let url = URL(string: "\(urlStr)?t=\(Int(Date().timeIntervalSince1970))") else { return nil }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let apps = root["apps"] as? [[String: Any]],
+                  let first = apps.first,
+                  let ver = first["version"] as? String, !ver.isEmpty else { return nil }
+            let dl = (first["downloadURL"] as? String) ?? Self.releasesPageURL
+            let desc = (first["versionDescription"] as? String) ?? "性能优化与功能升级"
+            let dt = (first["versionDate"] as? String) ?? ""
+            let sz = (first["size"] as? NSNumber)?.int64Value ?? 0
+            return RemoteAppRelease(version: ver, dateText: String(dt.prefix(10)), notes: desc, downloadURL: dl, sizeBytes: sz)
+        } catch {
+            return nil
+        }
+    }
+
+    private nonisolated static func fetchDBManifest(from urlStr: String, session: URLSession) async -> (version: String, downloadURL: String?)? {
+        guard let url = URL(string: "\(urlStr)?t=\(Int(Date().timeIntervalSince1970))") else { return nil }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let ver = root["version"] as? String, !ver.isEmpty else { return nil }
+            return (ver, root["downloadURL"] as? String)
+        } catch {
+            return nil
+        }
+    }
+
+    /// 切回前台时带 5 分钟防抖检测（冷启动立即检测）
+    func checkForUpdatesOnForeground() async {
+        if let last = lastForegroundCheckAt, Date().timeIntervalSince(last) < 300 {
+            return
+        }
+        await checkForUpdates(silent: true, allowAutoPrompt: true)
+    }
+
+    private func applyDetectedRelease(_ rel: RemoteAppRelease, allowAutoPrompt: Bool) {
+        latestRelease = rel
+        let isNewer = Self.isVersion(rel.version, newerThan: currentVersion)
+        lastCheckMessage = isNewer
+            ? "发现新版本 v\(rel.version)（当前 v\(currentVersion)）"
+            : "已是最新版本 v\(currentVersion)"
+        if isNewer && allowAutoPrompt && ignoredAppVersion != rel.version && promptedSessionVersion != rel.version {
+            pendingAutoPromptVersion = rel.version
+        }
+    }
+
+    func checkForUpdates(silent: Bool = true, allowAutoPrompt: Bool = true) async {
         if isChecking { return }
         isChecking = true
+        lastForegroundCheckAt = Date()
         defer { isChecking = false }
 
-        // 同步检测云端每周自动增量更新的离线 SQLite 清单（db_manifest.json）
-        Task { await checkOfflineDBManifest() }
+        // 后台同步检测离线 SQLite 数据库：若有新版则全程静默热更新，绝不弹弹窗
+        Task { await checkOfflineDBManifestAndSilentUpdate() }
 
-        // 1. 优先拉取国内高速 CDN 托管的全能签软件源 JSON -> 失败自动回退 GitHub Raw
-        let urls = [Self.cdnSourceURL, Self.rawSourceURL]
-        for urlStr in urls {
-            guard let url = URL(string: "\(urlStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
-            do {
-                let (data, resp) = try await session.data(from: url)
-                guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { continue }
-                if let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let apps = root["apps"] as? [[String: Any]],
-                   let first = apps.first,
-                   let ver = first["version"] as? String, !ver.isEmpty {
-                    let dl = (first["downloadURL"] as? String) ?? Self.releasesPageURL
-                    let desc = (first["versionDescription"] as? String) ?? "性能优化与功能升级"
-                    let dt = (first["versionDate"] as? String) ?? ""
-                    let sz = (first["size"] as? NSNumber)?.int64Value ?? 0
-                    let rel = RemoteAppRelease(version: ver, dateText: String(dt.prefix(10)), notes: desc, downloadURL: dl, sizeBytes: sz)
-                    latestRelease = rel
-                    lastCheckMessage = Self.isVersion(ver, newerThan: currentVersion)
-                        ? "发现新版本 v\(ver)（当前 v\(currentVersion)）"
-                        : "已是最新版本 v\(currentVersion)"
-                    return
-                }
-            } catch {
-                continue
+        // 1. 并行拉取 GitHub Raw + jsDelivr CDN，取语义版本号更高的那份（0 秒延迟，无惧 CDN 缓存滞后）
+        let s = session
+        let fetched: [RemoteAppRelease] = await withTaskGroup(of: RemoteAppRelease?.self) { group in
+            for u in [Self.rawSourceURL, Self.cdnSourceURL] {
+                group.addTask { await Self.fetchAppRelease(from: u, session: s) }
             }
+            var list: [RemoteAppRelease] = []
+            for await item in group {
+                if let r = item { list.append(r) }
+            }
+            return list
+        }
+        if let best = fetched.max(by: { Self.isVersion($1.version, newerThan: $0.version) }) {
+            applyDetectedRelease(best, allowAutoPrompt: allowAutoPrompt)
+            return
         }
 
         // 2. 终极兜底：GitHub Releases Latest API
@@ -129,10 +212,8 @@ final class AppUpdateManager: ObservableObject {
                         dl = (ipa["browser_download_url"] as? String) ?? dl
                         sz = (ipa["size"] as? NSNumber)?.int64Value ?? 0
                     }
-                    latestRelease = RemoteAppRelease(version: ver, dateText: dt, notes: notes, downloadURL: dl, sizeBytes: sz)
-                    lastCheckMessage = Self.isVersion(ver, newerThan: currentVersion)
-                        ? "发现新版本 v\(ver)（当前 v\(currentVersion)）"
-                        : "已是最新版本 v\(currentVersion)"
+                    let rel = RemoteAppRelease(version: ver, dateText: dt, notes: notes, downloadURL: dl, sizeBytes: sz)
+                    applyDetectedRelease(rel, allowAutoPrompt: allowAutoPrompt)
                     return
                 }
             } catch {}
@@ -143,31 +224,45 @@ final class AppUpdateManager: ObservableObject {
         }
     }
 
-    func checkOfflineDBManifest() async {
-        let localInstalledVer = UserDefaults.standard.string(forKey: "lr_hot_db_version") ?? "2026.12.26"
-        for uStr in [Self.dbManifestCdnURL, Self.dbManifestRawURL] {
-            guard let url = URL(string: "\(uStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
-            do {
-                let (data, resp) = try await session.data(from: url)
-                guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                      let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let ver = root["version"] as? String else { continue }
-                remoteDBVersion = ver
-                remoteDBDownloadURL = root["downloadURL"] as? String
-                hasNewerOfflineDB = Self.isVersion(ver, newerThan: localInstalledVer)
-                return
-            } catch { continue }
+    func checkOfflineDBManifestAndSilentUpdate() async {
+        // 默认以随包内置库基线版本兜底，防止新装 IPA 重复下载同版本库
+        let localInstalledVer = UserDefaults.standard.string(forKey: hotDBVersionKey) ?? "2026.12.26.2"
+        let s = session
+        let manifests: [(version: String, downloadURL: String?)] = await withTaskGroup(of: (version: String, downloadURL: String?)?.self) { group in
+            for u in [Self.dbManifestRawURL, Self.dbManifestCdnURL] {
+                group.addTask { await Self.fetchDBManifest(from: u, session: s) }
+            }
+            var list: [(version: String, downloadURL: String?)] = []
+            for await m in group {
+                if let hit = m { list.append(hit) }
+            }
+            return list
+        }
+        guard let best = manifests.max(by: { Self.isVersion($1.version, newerThan: $0.version) }) else { return }
+        remoteDBVersion = best.version
+        remoteDBDownloadURL = best.downloadURL
+        hasNewerOfflineDB = Self.isVersion(best.version, newerThan: localInstalledVer)
+
+        // 数据库有新版本时：后台全自动静默下载 + 流式解压 + 原子热替换，绝不跳弹窗打扰用户
+        if hasNewerOfflineDB && !isHotUpdatingDB && !attemptedSilentDBVersions.contains(best.version) {
+            attemptedSilentDBVersions.insert(best.version)
+            _ = await hotUpdateOfflineDatabase(silent: true)
         }
     }
 
-    /// 免重签、免重装 IPA：App 内直接热更新全市场 345MB 离线 SQLite 数据库（34表 / 528万K线 / 12季财报 / 危机 / 研报）
-    func hotUpdateOfflineDatabase() async -> Bool {
+    /// 免重签、免重装 IPA：App 内直接热更新全市场 345MB 离线 SQLite 数据库（支持后台静默模式）
+    func hotUpdateOfflineDatabase(silent: Bool = false) async -> Bool {
         if isHotUpdatingDB { return false }
         isHotUpdatingDB = true
-        hotDBSuccessMessage = nil
-        hotDBErrorMessage = nil
-        hotDBProgressText = "正在连接全市场离线数据库镜像…"
-        defer { isHotUpdatingDB = false }
+        if !silent {
+            hotDBSuccessMessage = nil
+            hotDBErrorMessage = nil
+            hotDBProgressText = "正在连接全市场离线数据库镜像…"
+        }
+        defer {
+            isHotUpdatingDB = false
+            if silent { hotDBProgressText = "" }
+        }
 
         var urls: [String] = []
         if let custom = remoteDBDownloadURL, !custom.isEmpty { urls.append(custom) }
@@ -175,31 +270,42 @@ final class AppUpdateManager: ObservableObject {
         urls.append(Self.hotDBReleaseURL)
         for (idx, uStr) in urls.enumerated() {
             guard let url = URL(string: "\(uStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
-            hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新 345MB 全市场离线库…" : "正在切换备用源下载全市场库…"
+            if !silent {
+                hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新 345MB 全市场离线库…" : "正在切换备用源下载全市场库…"
+            }
             do {
                 let (localTmp, resp) = try await session.download(from: url)
-                guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { continue }
-                hotDBProgressText = "下载完成，正在流式解压并校验 SQLite 数据完整性…"
-                let ok = await Task.detached(priority: .userInitiated) {
+                guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+                    try? FileManager.default.removeItem(at: localTmp)
+                    continue
+                }
+                if !silent {
+                    hotDBProgressText = "下载完成，正在流式解压并校验 SQLite 数据完整性…"
+                }
+                let ok = await Task.detached(priority: .utility) {
                     UniverseDB.shared.installHotDatabase(fromGzippedFile: localTmp)
                 }.value
                 try? FileManager.default.removeItem(at: localTmp)
                 if ok {
                     if let rv = remoteDBVersion {
-                        UserDefaults.standard.set(rv, forKey: "lr_hot_db_version")
+                        UserDefaults.standard.set(rv, forKey: hotDBVersionKey)
                         hasNewerOfflineDB = false
                     }
-                    let st = UniverseDB.shared.fetchStats()
-                    hotDBProgressText = ""
-                    hotDBSuccessMessage = "热更新成功！已生效 \(st.stocksCount) A股 · \(st.universeCount) 旗舰 · \(st.klineBarsCount / 10000) 万根 K 线（无需重签）"
+                    if !silent {
+                        let st = UniverseDB.shared.fetchStats()
+                        hotDBProgressText = ""
+                        hotDBSuccessMessage = "热更新成功！已生效 \(st.stocksCount) A股 · \(st.universeCount) 旗舰 · \(st.klineBarsCount / 10000) 万根 K 线（无需重签）"
+                    }
                     return true
                 }
             } catch {
                 continue
             }
         }
-        hotDBProgressText = ""
-        hotDBErrorMessage = "离线数据库热更新失败，请检查网络连接后重试"
+        if !silent {
+            hotDBProgressText = ""
+            hotDBErrorMessage = "离线数据库热更新失败，请检查网络连接后重试"
+        }
         return false
     }
 }
@@ -231,7 +337,7 @@ struct AppUpdateCenterSheet: View {
                             Spacer()
                             Button {
                                 RadarHaptics.light()
-                                Task { await updater.checkForUpdates(silent: false) }
+                                Task { await updater.checkForUpdates(silent: false, allowAutoPrompt: false) }
                             } label: {
                                 if updater.isChecking {
                                     ProgressView().controlSize(.small)
@@ -390,7 +496,7 @@ struct AppUpdateCenterSheet: View {
             }
             .task {
                 if updater.latestRelease == nil {
-                    await updater.checkForUpdates(silent: true)
+                    await updater.checkForUpdates(silent: true, allowAutoPrompt: false)
                 }
             }
         }
@@ -432,5 +538,144 @@ struct AppUpdateCenterSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(theme.cardSecondary.opacity(0.7)))
+    }
+}
+
+// MARK: - 启动/切前台自动发现新版升级弹窗（仅 App 发新版时弹出，数据库热更保持后台静默）
+
+struct AppAutoUpdatePromptSheet: View {
+    @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var updater: AppUpdateManager
+    @Environment(\.radarTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let rel = updater.latestRelease {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(theme.accent.opacity(0.18))
+                                    .frame(width: 48, height: 48)
+                                Image(systemName: "arrow.down.app.fill")
+                                    .font(.system(size: 23, weight: .bold))
+                                    .foregroundStyle(theme.accent)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("发现观潮新版本 v\(rel.version)")
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundStyle(theme.ink)
+                                let szTxt = rel.sizeBytes > 0 ? String(format: " · %.1f MB", Double(rel.sizeBytes) / 1048576.0) : ""
+                                Text("当前 v\(updater.currentVersion) → 最新 v\(rel.version)\(szTxt)")
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(theme.inkMuted)
+                            }
+                            Spacer()
+                        }
+
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text("本次更新内容")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundStyle(theme.accent)
+                                Spacer()
+                                if !rel.dateText.isEmpty {
+                                    Text(rel.dateText)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(theme.inkMuted)
+                                }
+                            }
+                            Text(rel.notes)
+                                .font(.system(size: 13))
+                                .lineSpacing(4)
+                                .foregroundStyle(theme.inkSecondary)
+                        }
+                        .radarCard(padding: 13)
+
+                        VStack(spacing: 10) {
+                            Button {
+                                RadarHaptics.medium()
+                                if let u = URL(string: rel.downloadURL) {
+                                    openURL(u)
+                                }
+                                dismiss()
+                            } label: {
+                                Label("立即下载新版 IPA（国内高速镜像）", systemImage: "arrow.down.circle.fill")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundStyle(theme.onAccent)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12.5)
+                                    .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(theme.accent))
+                            }
+                            .buttonStyle(ScalePressStyle())
+
+                            Button {
+                                updater.openSignerOrCopySource(store: store)
+                                dismiss()
+                            } label: {
+                                Label("复制软件源并打开全能签覆盖升级", systemImage: "signature")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(theme.ink)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary))
+                            }
+                            .buttonStyle(ScalePressStyle())
+                        }
+
+                        Text("全能签覆盖签名安装后，自选、持仓账本与预警规则 100% 自动保留。离线数据库支持后台静默更新，无需重签。")
+                            .font(.system(size: 11.5))
+                            .lineSpacing(3)
+                            .foregroundStyle(theme.inkMuted)
+
+                        HStack(spacing: 12) {
+                            Button {
+                                RadarHaptics.light()
+                                dismiss()
+                            } label: {
+                                Text("稍后提醒")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(theme.inkSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().frame(height: 16).overlay(theme.hairline)
+
+                            Button {
+                                RadarHaptics.light()
+                                updater.ignoreAppVersion(rel.version)
+                                dismiss()
+                            } label: {
+                                Text("忽略 v\(rel.version)")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(theme.inkMuted)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else {
+                        Text("正在读取最新版本信息…")
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                }
+                .padding(16)
+            }
+            .background(AmbientCanvasBackground())
+            .navigationTitle("发现新版本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }.fontWeight(.semibold)
+                }
+            }
+        }
     }
 }

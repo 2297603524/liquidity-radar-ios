@@ -27,6 +27,13 @@
     <key>NSAllowsArbitraryLoadsInWebContent</key>
     <true/>
   </dict>
+  <key>LSApplicationQueriesSchemes</key>
+  <array>
+    <string>esign</string>
+    <string>gbox</string>
+    <string>scarlet</string>
+    <string>altstore</string>
+  </array>
   <key>UILaunchScreen</key>
   <dict>
     <key>UIColorName</key>
