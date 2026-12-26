@@ -101,7 +101,7 @@ struct ASharePanoramaView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(
                 Capsule().fill(bg)
-                    .overlay(Capsule().strokeBorder(theme.glassBorderTop.opacity(active ? 0.55 : 0.25), lineWidth: 0.7))
+                    .overlay(Capsule().strokeBorder(theme.glassRimHighlight.opacity(active ? 0.55 : 0.25), lineWidth: 0.7))
             )
         }.buttonStyle(.plain)
     }
