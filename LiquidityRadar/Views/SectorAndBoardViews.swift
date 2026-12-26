@@ -154,7 +154,7 @@ struct SectorBoardView: View {
     }
 }
 
-// MARK: - 2. L3 全屏 Push：单行业/概念深度详情页（衔接 L4 个股 K 线与 L5 策略回测！）
+// MARK: - 2. L3 全屏 Push：单行业/概念超详机构详情页（真实 129 行业成分股 + 动态景气研判 + 估值/宽度 + 一键自选）
 
 struct SectorDetailView: View {
     @EnvironmentObject private var store: MarketStore
@@ -165,6 +165,8 @@ struct SectorDetailView: View {
     let sectorName: String
     let isConcept: Bool
 
+    @State private var memberSort: String = "composite" // composite / mktcap / growth / val
+
     private var allPeers: [TitanSectorRow] {
         guard let tf = store.data?.capital.titanFlow else { return [] }
         return isConcept ? tf.concepts : tf.industriesAll
@@ -174,100 +176,178 @@ struct SectorDetailView: View {
         allPeers.first { $0.code == sectorCode || $0.name == sectorName }
     }
 
-    /// 自动从 5,504 只 A 股 SQLite 数据库 + 527 全球旗舰库检索该板块领涨龙头与核心关联股
-    private var relatedStocks: [CNStockItem] {
-        var found: [CNStockItem] = []
-        var seen = Set<String>()
-        if let lead = row?.leadStock, !lead.isEmpty {
-            for s in UniverseDB.shared.queryCNStocks(query: lead, preset: .hotAmount, sort: .amountDesc, limit: 5) {
-                if seen.insert(s.symbol).inserted { found.append(s) }
-            }
+    private var industryStat: AShareIndustryStatItem? {
+        UniverseDB.shared.fetchIndustryStat(industry: sectorName)
+    }
+
+    private var realMembers: [AShareQuantFactorItem] {
+        var found = UniverseDB.shared.fetchIndustryMembers(industry: sectorName, sortBy: memberSort, limit: 35)
+        if found.isEmpty, let lead = row?.leadStock, !lead.isEmpty {
+            found = UniverseDB.shared.queryQuantAlphaStocks(strategyTag: "全部", query: lead, sortBy: memberSort, limit: 15)
         }
-        // 按板块关键字匹配核心代表个股（取前 2 字关键词）
-        let kw = String(sectorName.prefix(2))
-        if kw.count >= 2 {
-            for s in UniverseDB.shared.queryCNStocks(query: kw, preset: .hotAmount, sort: .amountDesc, limit: 10) {
-                if seen.insert(s.symbol).inserted { found.append(s) }
-            }
-        }
-        // 从旗舰池按 sector 字段匹配并回查 stocks_cn
-        let uMatches = UniverseDB.shared.queryUniverseAssets(market: "CN", query: kw, sortBy: "trend")
-        for u in uMatches.prefix(10) {
-            if let st = UniverseDB.shared.queryCNStocks(query: u.symbol, preset: .hotAmount, sort: .amountDesc, limit: 1).first,
-               seen.insert(st.symbol).inserted {
-                found.append(st)
-            }
-        }
-        if found.isEmpty {
-            return UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: .amountDesc, limit: 8)
-        }
-        return Array(found.prefix(15))
+        return found
     }
 
     var body: some View {
+        let r = row
+        let stat = industryStat
+        let members = realMembers
+        let rank = r.flatMap { cur in allPeers.firstIndex(where: { $0.id == cur.id }).map { $0 + 1 } } ?? 0
+        let dynReport = DynamicAnalysisEngine.analyzeSector(row: r, stat: stat, rank: max(1, rank), totalPeers: allPeers.count)
+        let dynColor: Color = dynReport.tone > 0 ? theme.upRed : (dynReport.tone < 0 ? theme.downGreen : theme.accent)
+
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 14) {
-                if let r = row {
-                    let rank = (allPeers.firstIndex(where: { $0.id == r.id }) ?? 0) + 1
-                    let col = r.netYi >= 0 ? theme.upRed : theme.downGreen
-
-                    VStack(alignment: .leading, spacing: 11) {
-                        HStack {
-                            Text(isConcept ? "A 股热门概念板块" : "A 股细分行业板块")
-                                .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
-                                .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(theme.accent.opacity(0.15)))
-                            Spacer()
-                            Text("全市场排名 #\(rank) / \(allPeers.count)")
-                                .font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                // 1) 头部资金与行业体量总览卡
+                VStack(alignment: .leading, spacing: 11) {
+                    HStack(spacing: 6) {
+                        Text(isConcept ? "A 股热门概念板块" : "A 股细分行业板块")
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(theme.accent)
+                            .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(theme.accent.opacity(0.15)))
+                        Text(dynReport.valuationTag)
+                            .font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.blue)
+                            .padding(.horizontal, 7).padding(.vertical, 3).background(Capsule().fill(theme.blue.opacity(0.14)))
+                        Spacer()
+                        if rank > 0 {
+                            Text("资金排名 #\(rank)/\(allPeers.count)")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                        } else if let s = stat {
+                            Text("共 \(s.stockCount) 只成分股")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
                         }
+                    }
+
+                    if let r = r {
+                        let col = r.netYi >= 0 ? theme.upRed : theme.downGreen
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(Fmt.signed(r.netYi, digits: 2, suffix: " 亿"))
-                                .font(.system(size: 32, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                                .font(.system(size: 30, weight: .heavy, design: .monospaced)).foregroundStyle(col)
                             DeltaPill(text: "板块 \(Fmt.signed(r.pct, digits: 2, suffix: "%"))", direction: r.pct > 0 ? 1 : (r.pct < 0 ? -1 : 0))
                         }
+                    } else if let s = stat {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(Fmt.signed(s.avgPct, digits: 2, suffix: "%"))
+                                .font(.system(size: 30, weight: .heavy, design: .monospaced))
+                                .foregroundStyle(s.avgPct >= 0 ? theme.upRed : theme.downGreen)
+                            Text("总市值 \(Fmt.num(s.totalMktcapYi / 10000.0, digits: 2)) 万亿")
+                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                        }
+                    }
+
+                    // 行业估值/盈利/宽度 4 宫格
+                    if let s = stat {
+                        let upRatio = s.stockCount > 0 ? Double(s.upCount) / Double(s.stockCount) : 0.5
+                        HStack(spacing: 6) {
+                            sectorMini("中位 PE", s.medianPe > 0 ? "\(Fmt.num(s.medianPe, digits: 1))x" : "—", s.medianPe > 0 && s.medianPe < 20 ? theme.rawGreen : theme.ink)
+                            sectorMini("中位 PB", "\(Fmt.num(s.medianPb, digits: 2))x", theme.ink)
+                            sectorMini("均 ROE", "\(Fmt.num(s.avgRoe, digits: 1))%", s.avgRoe >= 10 ? theme.upRed : theme.inkSecondary)
+                            sectorMini("均净利", Fmt.signed(s.avgProfitYoy, digits: 0, suffix: "%"), s.avgProfitYoy >= 15 ? theme.upRed : theme.inkSecondary)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("成分股赚钱宽度：上涨 \(s.upCount) / \(s.stockCount) 只 (\(Int(upRatio * 100))%)")
+                                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                                Spacer()
+                                Text("领涨 \(s.leadName) \(Fmt.signed(s.leadPct, digits: 1, suffix: "%"))")
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.upRed)
+                            }
+                            ProgressBarSlim(ratio: upRatio, color: upRatio >= 0.5 ? theme.upRed : theme.downGreen).frame(height: 5.5)
+                        }
+                    } else if let r = r {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
                             StatTile(title: "主力净额占比", value: Fmt.signed(r.netPct, digits: 2), suffix: "%")
                             StatTile(title: "板块领涨龙头", value: r.leadStock ?? "—", suffix: r.leadPct.map { Fmt.signed($0, digits: 1, suffix: "%") } ?? "")
                         }
-                    }.radarCard(highlight: true)
+                    }
+                }.radarCard(padding: 14, highlight: true)
 
-                    // L3 → L4：关联龙头与核心成分股（点入直接进入 10 年 K 线与策略回测）
-                    VStack(alignment: .leading, spacing: 10) {
-                        SectionHeaderRow(title: "板块龙头与核心关联个股", trailing: "点入 L4 看真 K 线")
+                // 2) 实时板块动态景气度研判卡
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles.rectangle.stack.fill").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
+                            Text("实时板块景气度动态研判").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                        }
+                        Spacer()
+                        Text("\(dynReport.stanceLabel) · \(dynReport.score)分")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(dynColor)
+                            .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(dynColor.opacity(0.15)))
+                    }
+                    ProgressBarSlim(ratio: Double(dynReport.score) / 100.0, color: dynColor).frame(height: 5)
+                    Text(dynReport.verdict).font(.system(size: 12)).foregroundStyle(theme.inkSecondary).lineSpacing(3)
+                    ForEach(Array(dynReport.bullets.enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .top, spacing: 6) {
+                            Circle().fill(theme.accent).frame(width: 4.5, height: 4.5).padding(.top, 5.5)
+                            Text(line).font(.system(size: 11.5)).foregroundStyle(theme.inkSecondary).lineSpacing(2.5)
+                        }
+                    }
+                }.radarCard(padding: 13)
+
+                // 3) 真实行业成分股与龙头梯队（支持按量化总分 / 总市值 / 成长 / 低估排序 + 一键加自选）
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeaderRow(title: "板块核心成分股 (\(members.count))", trailing: "点入看六维诊股与K线")
+                    FluidSegmentedBar(
+                        options: [("composite", "量化总分"), ("mktcap", "龙头市值"), ("growth", "成长加速"), ("val", "低估价值")],
+                        selection: $memberSort
+                    )
+
+                    if members.isEmpty {
+                        RadarEmptyStateView(icon: "magnifyingglass", title: "暂无精确成分股映射", message: "可前往 5,504 股全市场选股器直接检索相关主题标的。", primaryTitle: "打开全市场选股器") {
+                            router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃"))
+                        }
+                    } else {
                         LazyVStack(spacing: 8) {
-                            ForEach(relatedStocks) { st in
+                            ForEach(members) { st in
                                 let live = store.liveQuote(for: st.symbol)
                                 let px = live?.price ?? st.price
                                 let pct = live?.pct ?? st.pct
-                                Button {
-                                    router.push(.universeStockDetail(
-                                        symbol: st.symbol, title: st.name,
-                                        subtitle: "A股 \(st.code) · 总市值 \(Fmt.num(st.mktcapYi, digits: 0))亿",
-                                        market: "CN", currency: "¥", price: px, pct: pct
-                                    ))
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 5) {
-                                                Text(st.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                                                Text(st.code).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                let scCol: Color = st.compositeScore >= 72 ? theme.upRed : (st.compositeScore <= 44 ? theme.downGreen : theme.accent)
+                                let watchItem = UniversalWatchItem(
+                                    kind: .stock, key: st.symbol, title: st.name,
+                                    subtitle: "A股 \(st.code) · \(st.industry) · 量化 \(st.compositeScore)分",
+                                    market: "CN", currency: "¥", extraCode: st.code
+                                )
+                                HStack(spacing: 8) {
+                                    Button {
+                                        router.push(.universeStockDetail(
+                                            symbol: st.symbol, title: st.name,
+                                            subtitle: "A股 \(st.code) · \(st.industry) · 总市值 \(Fmt.num(st.mktcapYi, digits: 0))亿",
+                                            market: "CN", currency: "¥", price: px, pct: pct
+                                        ))
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            VStack(alignment: .leading, spacing: 2.5) {
+                                                HStack(spacing: 5) {
+                                                    Text(st.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                                                    Text(st.code).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                                    Text("\(st.compositeScore)分")
+                                                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                                                        .foregroundStyle(theme.onAccent)
+                                                        .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+                                                        .background(Capsule().fill(scCol))
+                                                }
+                                                Text("市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏") · ROE \(Fmt.num(st.roe3yAvg, digits: 1))% · \(st.trendState)")
+                                                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkSecondary).lineLimit(1)
                                             }
-                                            Text("市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏") · 成交 \(Fmt.num(st.amountYi, digits: 1))亿")
-                                                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                            Spacer(minLength: 4)
+                                            VStack(alignment: .trailing, spacing: 2) {
+                                                Text("¥\(Fmt.num(px, digits: 2))").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                                                DeltaPill(text: Fmt.signed(pct, digits: 2, suffix: "%"), direction: pct > 0 ? 1 : (pct < 0 ? -1 : 0))
+                                            }
                                         }
-                                        Spacer()
-                                        VStack(alignment: .trailing, spacing: 2) {
-                                            Text("¥\(Fmt.num(px, digits: 2))").font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
-                                            DeltaPill(text: Fmt.signed(pct, digits: 2, suffix: "%"), direction: pct > 0 ? 1 : (pct < 0 ? -1 : 0))
-                                        }
-                                        Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted.opacity(0.6))
-                                    }.radarCard(padding: 11)
-                                }.buttonStyle(ScalePressStyle())
+                                        .contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+
+                                    UniversalWatchStarButton(item: watchItem)
+                                }
+                                .radarCard(padding: 11)
                             }
                         }
                     }
+                }
 
-                    // 同梯队相邻板块横向对照（支持 L3 → L3 跨板块切换）
+                // 4) 同梯队相邻板块横向对照
+                if let r = r, rank > 0 {
                     let start = max(0, rank - 4), end = min(allPeers.count, rank + 3)
                     let neighbors = Array(allPeers[start..<end])
                     let maxAbs = max(neighbors.map { abs($0.netYi) }.max() ?? 1.0, 1.0)
@@ -293,10 +373,6 @@ struct SectorDetailView: View {
                             }.buttonStyle(.plain)
                         }
                     }.radarCard()
-                } else {
-                    RadarEmptyStateView(icon: "chart.bar.xaxis", title: "板块数据待同步", message: "未找到「\(sectorName)」实时主力资金数据，请前往全市场选股器直接检索个股。", primaryTitle: "打开 5,500 股选股器") {
-                        router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃"))
-                    }
                 }
             }
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 36)
@@ -304,6 +380,25 @@ struct SectorDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(sectorName)
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                UniversalWatchStarButton(item: UniversalWatchItem(
+                    kind: .sector, key: sectorName, title: sectorName,
+                    subtitle: isConcept ? "热门概念板块" : "申万行业板块",
+                    market: "SECTOR", currency: "", extraCode: sectorCode, isConcept: isConcept
+                ))
+            }
+        }
+    }
+
+    private func sectorMini(_ t: String, _ v: String, _ col: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(t).font(.system(size: 9.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+            Text(v).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(col).lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 7).padding(.vertical, 6.5)
+        .liquidGlassInset(cornerRadius: 9)
     }
 }
 

@@ -11,6 +11,8 @@ struct MacroView: View {
     @State private var segment: Int = 0 // 0=63估值, 1=中国经济, 2=美债联储, 3=量化投研
     @State private var evaViewMode: Int = 0
     @State private var evaZone: String = "all"
+    @State private var evaTopGroup: IndexTopGroup = .all
+    @State private var evaCategory: IndexAssetCategory = .all
     @State private var evaSort: Int = 0
     @State private var query: String = ""
     // 高级估值筛选面板状态
@@ -19,9 +21,10 @@ struct MacroView: View {
     @State private var evaMinDiv: Double = 0
     @State private var evaMinRoe: Double = 0
     @State private var evaOnlyWithChart: Bool = false
+    @State private var fedTurnFilter: Int = 0 // 0=全部, 1=加息, 2=降息
 
     private var activeEvaFilterCount: Int {
-        (evaZone != "all" ? 1 : 0) + (evaMaxPePct < 99.5 ? 1 : 0) + (evaMinDiv > 0.1 ? 1 : 0) + (evaMinRoe > 0.1 ? 1 : 0) + (evaOnlyWithChart ? 1 : 0)
+        (evaZone != "all" ? 1 : 0) + (evaTopGroup != .all ? 1 : 0) + (evaCategory != .all ? 1 : 0) + (evaMaxPePct < 99.5 ? 1 : 0) + (evaMinDiv > 0.1 ? 1 : 0) + (evaMinRoe > 0.1 ? 1 : 0) + (evaOnlyWithChart ? 1 : 0)
     }
 
     var body: some View {
@@ -30,7 +33,7 @@ struct MacroView: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
-                            options: [(0, "63 估值"), (1, "中国经济"), (2, "美债联储"), (3, "投研工坊")],
+                            options: [(0, "\(d.eva.items.count) 估值"), (1, "中国经济"), (2, "美债联储"), (3, "投研工坊")],
                             selection: $segment
                         )
 
@@ -39,7 +42,7 @@ struct MacroView: View {
                         } else if segment == 1 {
                             chinaEconomySection(d.cnEconomy, d.cnMacro)
                         } else if segment == 2 {
-                            usRatesAndFedSection(d.usMacro, d.fed)
+                            usRatesAndFedSection(d.usMacro, d.fed, d.netLiquidity)
                         } else {
                             quantHubSection(d.quant)
                         }
@@ -73,36 +76,61 @@ struct MacroView: View {
     }
 
     private func resetEvaFilters() {
-        evaZone = "all"; evaMaxPePct = 100; evaMinDiv = 0; evaMinRoe = 0; evaOnlyWithChart = false; query = ""
+        evaZone = "all"; evaTopGroup = .all; evaCategory = .all; evaMaxPePct = 100; evaMinDiv = 0; evaMinRoe = 0; evaOnlyWithChart = false; query = ""
     }
 
-    // MARK: - 1. 63 指数估值热力矩阵 + 高级筛选抽屉 + 空状态
+    // MARK: - 1. 69 指数估值分类矩阵（宽基 / 行业主题 / 红利策略 / 港股海外）+ 全市场温度计与四象限组合
 
-    private func filteredEva(_ eva: EvaPack) -> [EvaItem] {
+    private func filteredEvaReports(_ eva: EvaPack) -> [ComprehensiveValuationReport] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let base = eva.items.filter { it in
-            (evaZone == "all" || it.zone == evaZone) &&
-            it.pePct <= evaMaxPePct &&
-            it.div >= evaMinDiv &&
-            it.roe >= evaMinRoe &&
-            (!evaOnlyWithChart || eva.peHist[it.code] != nil) &&
-            (q.isEmpty || it.name.lowercased().contains(q) || it.code.lowercased().contains(q))
+        let snap = store.data
+        let base = eva.items.compactMap { it -> ComprehensiveValuationReport? in
+            let prof = ValuationDCAEngine.profile(for: it)
+            guard (evaZone == "all" || it.zone == evaZone),
+                  (evaTopGroup == .all || prof.category.topGroup == evaTopGroup),
+                  (evaCategory == .all || prof.category == evaCategory),
+                  it.pePct <= evaMaxPePct,
+                  it.div >= evaMinDiv,
+                  it.roe >= evaMinRoe,
+                  (!evaOnlyWithChart || eva.peHist[it.code] != nil),
+                  (q.isEmpty || it.name.lowercased().contains(q) || it.code.lowercased().contains(q) || prof.category.rawValue.lowercased().contains(q) || prof.category.topGroup.rawValue.lowercased().contains(q))
+            else { return nil }
+            return ValuationDCAEngine.analyze(item: it, snapshot: snap)
         }
         switch evaSort {
-        case 1: return base.sorted { $0.pbPct < $1.pbPct }
-        case 2: return base.sorted { $0.div > $1.div }
-        case 3: return base.sorted { $0.roe > $1.roe }
-        default: return base.sorted { $0.pePct < $1.pePct }
+        case 1: return base.sorted { $0.totalScore > $1.totalScore }
+        case 2: return base.sorted { $0.bogle.totalExpectedPct > $1.bogle.totalExpectedPct }
+        case 3: return base.sorted { ($0.hasPeDistortion ? 101.0 : $0.item.pePct) < ($1.hasPeDistortion ? 101.0 : $1.item.pePct) }
+        case 4: return base.sorted { $0.item.pbPct < $1.item.pbPct }
+        case 5: return base.sorted { $0.item.div > $1.item.div }
+        case 6: return base.sorted { $0.item.roe > $1.item.roe }
+        default: return base.sorted { $0.temperature < $1.temperature }
+        }
+    }
+
+    private func stageTint(_ stage: DCATempStage) -> Color {
+        switch stage.tone {
+        case 2:  return theme.rawGreen
+        case 1:  return theme.teal
+        case 0:  return theme.accent
+        case -1: return theme.orange
+        default: return theme.rawRed
         }
     }
 
     @ViewBuilder
     private func valuationSection(_ eva: EvaPack) -> some View {
-        let list = filteredEva(eva)
+        let list = filteredEvaReports(eva)
         let lowCnt = eva.items.filter { $0.zone == "low" }.count
         let midCnt = eva.items.filter { $0.zone == "mid" }.count
         let highCnt = eva.items.filter { $0.zone == "high" }.count
 
+        // 1) 全市场 63 指数估值温度计 + 四象限黄金定投组合生成器
+        MarketValuationPulseAndComboCard(eva: eva, snapshot: store.data) { code in
+            router.push(.valuationDetail(code: code))
+        }
+
+        // 2) 10 年智能定投回测实验室入口
         Button { router.push(.dcaSimulator(initialCode: "SH000300")) } label: {
             HStack(spacing: 11) {
                 ZStack {
@@ -110,18 +138,19 @@ struct MacroView: View {
                     Image(systemName: "calendar.badge.clock").font(.system(size: 17, weight: .bold)).foregroundStyle(theme.rawGreen)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("10 年指数估值智能定投模拟器").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("对比普通定投 vs 低估加倍/高估减仓真实超额收益").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    Text("10 年指数估值智能定投实验室").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("4 大机构定投策略 · 真实 ETF 复权行情 · XIRR 年化与止盈再平衡").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
             }.radarCard(padding: 12)
         }.buttonStyle(ScalePressStyle())
 
+        // 3) 搜索与高级筛选栏
         HStack(spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                TextField("搜 63 指数（如 沪深300、红利）", text: $query)
+                TextField("搜 63 指数/类别（如 沪深300、红利、科技）", text: $query)
                     .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
                 if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(theme.inkMuted) } }
             }
@@ -133,6 +162,7 @@ struct MacroView: View {
 
         ActiveFilterChipsBar(
             chips: [
+                evaCategory != .all ? ActiveFilterChip(id: "cat", label: evaCategory.rawValue) { evaCategory = .all } : nil,
                 evaMaxPePct < 99.5 ? ActiveFilterChip(id: "pe", label: "PE分位≤\(Int(evaMaxPePct))%") { evaMaxPePct = 100 } : nil,
                 evaMinDiv > 0.1 ? ActiveFilterChip(id: "div", label: "股息≥\(Fmt.num(evaMinDiv, digits: 1))%") { evaMinDiv = 0 } : nil,
                 evaMinRoe > 0.1 ? ActiveFilterChip(id: "roe", label: "ROE≥\(Int(evaMinRoe))%") { evaMinRoe = 0 } : nil,
@@ -140,13 +170,43 @@ struct MacroView: View {
             ].compactMap { $0 }
         ) { resetEvaFilters() }
 
+        // 4) 一级大类规范分组（宽基指数 / 行业主题 / 红利策略 / 港股海外）+ 二级细分标签
+        FluidSegmentedBar(
+            options: IndexTopGroup.allCases.map { ($0, $0.rawValue) },
+            selection: $evaTopGroup
+        )
+
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                let subCats = IndexAssetCategory.allCases.filter { cat in
+                    cat == .all || evaTopGroup == .all || cat.topGroup == evaTopGroup
+                }
+                ForEach(subCats) { cat in
+                    let active = evaCategory == cat
+                    Button {
+                        RadarHaptics.selection()
+                        evaCategory = cat
+                    } label: {
+                        Text(cat.rawValue)
+                            .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                            .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                            .padding(.horizontal, 11).padding(.vertical, 6)
+                            .background(Capsule().fill(active ? theme.blue : theme.cardSecondary))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+
         HStack(spacing: 8) {
-            FluidSegmentedBar(options: [(0, "热力矩阵"), (1, "详细列表")], selection: $evaViewMode)
+            FluidSegmentedBar(options: [(0, "温度矩阵"), (1, "定投详表")], selection: $evaViewMode)
             Menu {
-                Button("PE分位（低→高）") { evaSort = 0 }
-                Button("PB分位（低→高）") { evaSort = 1 }
-                Button("股息率（高→低）") { evaSort = 2 }
-                Button("ROE（高→低）") { evaSort = 3 }
+                Button("综合温度（低→高 · 推荐）") { evaSort = 0 }
+                Button("定投吸引力（高→低）") { evaSort = 1 }
+                Button("博格隐含年化（高→低）") { evaSort = 2 }
+                Button("PE 分位（低→高）") { evaSort = 3 }
+                Button("PB 分位（低→高）") { evaSort = 4 }
+                Button("股息率（高→低）") { evaSort = 5 }
+                Button("ROE 盈利能力（高→低）") { evaSort = 6 }
             } label: {
                 Image(systemName: "arrow.up.arrow.down").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
                     .frame(width: 42, height: 40).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardSecondary))
@@ -163,80 +223,143 @@ struct MacroView: View {
         if evaViewMode == 0 {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    legendDot("<15% 极低", theme.rawGreen.opacity(0.85))
-                    legendDot("15-30% 低估", theme.rawGreen.opacity(0.45))
-                    legendDot("30-70% 适中", theme.accent.opacity(0.65))
-                    legendDot("70-85% 偏高", theme.rawRed.opacity(0.55))
-                    legendDot(">85% 极高", theme.rawRed.opacity(0.9))
+                    legendDot("<15° 冰点", theme.rawGreen.opacity(0.85))
+                    legendDot("15-30° 低估", theme.teal.opacity(0.75))
+                    legendDot("30-65° 适中", theme.accent.opacity(0.65))
+                    legendDot("65-80° 偏高", theme.orange.opacity(0.75))
+                    legendDot(">80° 过热", theme.rawRed.opacity(0.9))
                 }
             }
         }
 
-        Text("命中 \(list.count) / \(eva.items.count) 只 · 日期 \(eva.date) · 点入看 10 年 PE/PB 分位通道")
+        Text("命中 \(list.count) / \(eva.items.count) 只 · 日期 \(eva.date) · 点入查看 6 档定投纪律与实盘 ETF")
             .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
         if list.isEmpty {
             RadarEmptyStateView(
                 icon: "gauge.with.dots.needle.0percent",
                 title: "没有符合条件的估值指数",
-                message: "当前估值筛选条件较为严格，可放宽 PE 分位、股息率或 ROE 阈值。",
+                message: "当前估值筛选条件较为严格，可放宽资产大类、PE 分位、股息率或 ROE 阈值。",
                 primaryTitle: "重置全部估值筛选",
                 primaryAction: { resetEvaFilters() }
             )
+        } else if evaTopGroup == .all && evaCategory == .all && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // 按「宽基指数 / 行业主题 / 红利策略 / 港股海外」四大类分组展示，结构一目了然
+            let groups: [IndexTopGroup] = [.broad, .sector, .strategy, .overseas]
+            ForEach(groups) { grp in
+                let sub = list.filter { $0.profile.category.topGroup == grp }
+                if !sub.isEmpty {
+                    SectionHeaderRow(title: "\(grp.rawValue) (\(sub.count))", trailing: evaViewMode == 0 ? "温度矩阵" : "定投详表")
+                    if evaViewMode == 0 {
+                        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                        LazyVGrid(columns: cols, spacing: 8) {
+                            ForEach(sub, id: \.item.code) { rep in
+                                evaMatrixTile(rep: rep, hasChart: eva.peHist[rep.item.code] != nil)
+                            }
+                        }
+                    } else {
+                        LazyVStack(spacing: 9) {
+                            ForEach(sub, id: \.item.code) { rep in
+                                evaDetailedRow(rep: rep, hasChart: eva.peHist[rep.item.code] != nil)
+                            }
+                        }
+                    }
+                }
+            }
         } else if evaViewMode == 0 {
             let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
             LazyVGrid(columns: cols, spacing: 8) {
-                ForEach(list) { item in
-                    Button { router.push(.valuationDetail(code: item.code)) } label: {
-                        let zc = theme.zoneColor(item.zone)
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 3) {
-                                Text(item.name).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.75)
-                                Spacer(minLength: 0)
-                                if eva.peHist[item.code] != nil { Image(systemName: "chart.xyaxis.line").font(.system(size: 8.5, weight: .bold)).foregroundStyle(zc) }
-                            }
-                            Text("\(Fmt.num(item.pePct, digits: 1))%").font(.system(size: 17, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(zc)
-                            HStack { Text("PE \(Fmt.num(item.pe, digits: 1))"); Spacer(); Text("息\(Fmt.num(item.div, digits: 1))%") }
-                                .font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkSecondary).lineLimit(1)
-                        }
-                        .padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.heatmapFill(pePct: item.pePct))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(zc.opacity(0.32), lineWidth: 0.9)))
-                    }.buttonStyle(ScalePressStyle())
+                ForEach(list, id: \.item.code) { rep in
+                    evaMatrixTile(rep: rep, hasChart: eva.peHist[rep.item.code] != nil)
                 }
             }
-            .animation(RadarMotion.fluid, value: list.map(\.code))
         } else {
             LazyVStack(spacing: 9) {
-                ForEach(list) { item in
-                    Button { router.push(.valuationDetail(code: item.code)) } label: {
-                        let zc = theme.zoneColor(item.zone)
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                HStack(spacing: 5) {
-                                    Text(item.name).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                                    if eva.peHist[item.code] != nil { Image(systemName: "chart.xyaxis.line").font(.system(size: 10)).foregroundStyle(theme.accent) }
-                                }
-                                Spacer()
-                                Text(theme.zoneTitle(item.zone)).font(.system(size: 11, weight: .bold)).foregroundStyle(zc)
-                                    .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(zc.opacity(0.15)))
-                            }
-                            HStack(spacing: 0) {
-                                evaCol("PE", Fmt.num(item.pe, digits: 2))
-                                evaCol("PB", Fmt.num(item.pb, digits: 2))
-                                evaCol("ROE", "\(Fmt.num(item.roe, digits: 1))%")
-                                evaCol("股息", "\(Fmt.num(item.div, digits: 2))%")
-                            }
-                            HStack(spacing: 8) {
-                                Text("PE分位").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
-                                ProgressBarSlim(ratio: item.pePct / 100.0, color: zc).frame(height: 5.5)
-                                Text("\(Fmt.num(item.pePct, digits: 1))%").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(zc).frame(width: 46, alignment: .trailing)
-                            }
-                        }.radarCard(padding: 13)
-                    }.buttonStyle(ScalePressStyle())
+                ForEach(list, id: \.item.code) { rep in
+                    evaDetailedRow(rep: rep, hasChart: eva.peHist[rep.item.code] != nil)
                 }
             }
         }
+    }
+
+    private func evaMatrixTile(rep: ComprehensiveValuationReport, hasChart: Bool) -> some View {
+        let item = rep.item
+        let zc = stageTint(rep.stage)
+        let badgeTxt = rep.hasPeDistortion ? "失真" : (rep.baseMultiplier <= 0.01 ? "止盈" : "\(Fmt.num(rep.baseMultiplier, digits: 1))×")
+        return Button { router.push(.valuationDetail(code: item.code)) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 3) {
+                    Text(item.name).font(.system(size: 11.8, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                    Spacer(minLength: 0)
+                    if hasChart { Image(systemName: "chart.xyaxis.line").font(.system(size: 8.5, weight: .bold)).foregroundStyle(zc) }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text("\(Fmt.num(rep.temperature, digits: 0))°")
+                        .font(.system(size: 17.5, weight: .heavy, design: .monospaced)).monospacedDigit().foregroundStyle(zc)
+                    Spacer(minLength: 0)
+                    Text(badgeTxt)
+                        .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(rep.hasPeDistortion ? theme.orange : zc)
+                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                        .background(Capsule().fill((rep.hasPeDistortion ? theme.orange : zc).opacity(0.16)))
+                }
+                HStack {
+                    Text(rep.hasPeDistortion ? "PB \(Fmt.num(item.pb, digits: 2))" : "PE \(Fmt.num(item.pe, digits: 1))")
+                    Spacer()
+                    Text("息\(Fmt.num(item.div, digits: 1))%")
+                }
+                .font(.system(size: 9.3, design: .monospaced)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+            }
+            .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.heatmapFill(pePct: rep.temperature))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(zc.opacity(0.32), lineWidth: 0.9)))
+        }.buttonStyle(ScalePressStyle())
+    }
+
+    private func evaDetailedRow(rep: ComprehensiveValuationReport, hasChart: Bool) -> some View {
+        let item = rep.item
+        let zc = stageTint(rep.stage)
+        return Button { router.push(.valuationDetail(code: item.code)) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text(item.name).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                    if hasChart { Image(systemName: "chart.xyaxis.line").font(.system(size: 10)).foregroundStyle(theme.accent) }
+                    Text(rep.profile.category.rawValue)
+                        .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(theme.cardSecondary))
+                    Spacer()
+                    Text("\(Fmt.num(rep.temperature, digits: 1))° · \(rep.stage.title)")
+                        .font(.system(size: 10.5, weight: .bold)).foregroundStyle(zc)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(zc.opacity(0.14)))
+                    Text(rep.hasPeDistortion ? "PE失真" : (rep.baseMultiplier <= 0.01 ? "止盈" : "\(Fmt.num(rep.baseMultiplier, digits: 1))×投"))
+                        .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(theme.onAccent)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(rep.hasPeDistortion ? theme.orange : zc))
+                }
+                HStack(spacing: 0) {
+                    evaCol("PE", rep.hasPeDistortion ? "失真" : Fmt.num(item.pe, digits: 1))
+                    evaCol("PB", Fmt.num(item.pb, digits: 2))
+                    evaCol("ROE", "\(Fmt.num(item.roe, digits: 1))%")
+                    evaCol("股息", "\(Fmt.num(item.div, digits: 2))%")
+                    evaCol("隐含年化", "\(Fmt.num(rep.bogle.totalExpectedPct, digits: 1))%")
+                }
+                HStack(spacing: 10) {
+                    HStack(spacing: 5) {
+                        Text("PE分位").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                        ProgressBarSlim(ratio: (rep.hasPeDistortion ? 0 : item.pePct) / 100.0, color: zc).frame(height: 5)
+                        Text(rep.hasPeDistortion ? "—" : "\(Int(item.pePct))%").font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(zc).frame(width: 32, alignment: .trailing)
+                    }
+                    HStack(spacing: 5) {
+                        Text("PB分位").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                        ProgressBarSlim(ratio: item.pbPct / 100.0, color: theme.blue).frame(height: 5)
+                        Text("\(Int(item.pbPct))%").font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.blue).frame(width: 32, alignment: .trailing)
+                    }
+                }
+            }.radarCard(padding: 13)
+        }.buttonStyle(ScalePressStyle())
     }
 
     private var evaFilterSheet: some View {
@@ -507,10 +630,30 @@ struct MacroView: View {
         }.radarCard()
     }
 
-    // MARK: - 3. 美债收益率全结构 + TIPS + 美国国债 + 美联储 35 年周期
+    // MARK: - 3. 美联储深度研判总控台 + 缩表 QT + 费雪分解 + 美债收益率全结构 + 35 年周期档案
 
     @ViewBuilder
-    private func usRatesAndFedSection(_ us: USMacroPack, _ fed: FedPack) -> some View {
+    private func usRatesAndFedSection(_ us: USMacroPack, _ fed: FedPack, _ netLiq: NetLiquidityPack) -> some View {
+        let fedSnap = FedAnalysisEngine.buildSnapshot(us: us, fed: fed, netLiq: netLiq)
+        let fedImpacts = FedAnalysisEngine.buildAssetImpacts(snap: fedSnap)
+
+        // 1) 美联储货币政策总控台（目标区间 + FOMC 倒计时 + 实际政策利率 + 2Y隐含定价 + 四维压力计 + 35年阶梯图）
+        FedPolicyDashboardCard(fed: fed, snap: fedSnap)
+
+        // 2) 美联储资产负债表 & QT 缩表三驾马车（Fed SOMA / TGA / ON RRP 耗尽监测 / 净流动性双线图）
+        FedBalanceSheetQTCard(netLiq: netLiq, snap: fedSnap) {
+            router.push(.assetDetail(id: "netLiq"))
+        }
+
+        // 3) 美联储政策 → 六大核心资产实时传导矩阵（一键跳转行情）
+        FedAssetImpactMatrixCard(impacts: fedImpacts) { assetId in
+            router.push(.assetDetail(id: assetId))
+        }
+
+        // 4) 美债 10Y 费雪分解（名义 = TIPS 实际利率 + 通胀预期）
+        FedFisherDecompositionCard(snap: fedSnap)
+
+        // 5) 美国 TIPS 实际收益率期限结构 + 10Y TIPS + 10Y vs 2Y 名义曲线 + 联邦国债
         if !us.tipsCurve.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
                 SectionHeaderRow(title: "美国 TIPS 实际收益率期限结构", trailing: "点任意期限看曲线分析")
@@ -535,13 +678,13 @@ struct MacroView: View {
             InteractiveSeriesChart(
                 points: us.realYield.series, accentColor: theme.rawRed, unit: "%", digits: 2, defaultRange: .y5,
                 referenceLines: [ChartRefLine(value: 0.0, label: "0% 零利率", color: theme.inkMuted), ChartRefLine(value: 2.0, label: "2.0% 高压线", color: theme.accent)],
-                height: 210, showIndicators: true, chartTitle: "美国 10Y TIPS"
+                height: 205, showIndicators: true, chartTitle: "美国 10Y TIPS"
             )
         }.radarCard()
 
         VStack(alignment: .leading, spacing: 10) {
             Text("美债 10Y vs 2Y 名义收益率曲线").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-            DualSeriesChart(nameA: "美债10Y", seriesA: us.us10.series, colorA: theme.rawRed, nameB: "美债2Y", seriesB: us.us2.series, colorB: theme.blue, unit: "%", digits: 2, defaultRange: .y3, height: 195)
+            DualSeriesChart(nameA: "美债10Y", seriesA: us.us10.series, colorA: theme.rawRed, nameB: "美债2Y", seriesB: us.us2.series, colorB: theme.blue, unit: "%", digits: 2, defaultRange: .y3, height: 190)
         }.radarCard()
 
         VStack(alignment: .leading, spacing: 10) {
@@ -563,27 +706,29 @@ struct MacroView: View {
                     }.font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawRed)
                 }
             }
-            InteractiveSeriesChart(points: us.debt.series, accentColor: theme.accent, unit: "T$", digits: 2, defaultRange: .y5, height: 185)
+            InteractiveSeriesChart(points: us.debt.series, accentColor: theme.accent, unit: "T$", digits: 2, defaultRange: .y5, height: 180)
         }.radarCard()
 
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("美联储基金目标利率上限 (35年周期)").font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.inkMuted)
-                    Text("\(Fmt.num(fed.series.last?.value, digits: 2))%").font(.system(size: 30, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
-                    Label("上次 \(fed.lastMeeting)", systemImage: "calendar").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
-                    Label("下次 \(fed.nextMeeting)", systemImage: "clock.badge.exclamationmark").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(theme.accent)
-                }
-            }
-            InteractiveSeriesChart(points: fed.series, accentColor: theme.accent, unit: "%", digits: 2, defaultRange: .all, isStep: true, height: 210)
-        }.radarCard(highlight: true)
+        // 6) 1990–2026 美联储 8 大完整周期复盘
+        FedHistoricalCyclesCard()
 
-        SectionHeaderRow(title: "美联储历史政策拐点档案", trailing: "点任意拐点看历史档案")
+        // 7) 美联储 vs 全球主要央行利差 + FOMC 决策 5 大看盘风向标
+        FedGlobalSpreadAndFOMCCard(
+            fedRate: fedSnap.rateUpper,
+            onOpenCalendar: { router.push(.macroCalendar(initialRegion: "美国")) },
+            onOpenCentralBanks: { router.push(.globalDataHub(initialTab: 0)) }
+        )
 
-        let reversedTurns = Array(fed.turns.reversed())
+        // 8) 美联储历史政策拐点档案（支持全部/加息/降息快捷筛选）
+        SectionHeaderRow(title: "美联储历史政策拐点档案 (\(fed.turns.count))", trailing: "点任意拐点看复盘")
+        FluidSegmentedBar(options: [(0, "全部拐点"), (1, "仅看加息"), (2, "仅看降息")], selection: $fedTurnFilter)
+
+        let reversedTurns: [FedTurn] = {
+            let rev = Array(fed.turns.reversed())
+            if fedTurnFilter == 1 { return rev.filter { $0.change > 0 } }
+            if fedTurnFilter == 2 { return rev.filter { $0.change < 0 } }
+            return rev
+        }()
         VStack(spacing: 0) {
             ForEach(Array(reversedTurns.enumerated()), id: \.element.id) { idx, turn in
                 let isCut = turn.change < 0
@@ -631,11 +776,13 @@ struct MacroView: View {
             }.buttonStyle(ScalePressStyle())
         }
 
-        SectionHeaderRow(title: "全市场数据终端", trailing: "341MB 真库 · 实时直连")
+        SectionHeaderRow(title: "全市场数据终端", trailing: "34表真库 · 实时直连")
         VStack(spacing: 0) {
-            groupedHubRow("flame.circle.fill", "A 股全市场全景", "涨停梯队 · 融资融券 · 业绩预告 · 筹码分布", theme.upRed) { router.push(.aSharePanorama(initialTab: 0)) }
+            groupedHubRow("sparkles.rectangle.stack.fill", "A 股量化阿尔法中心", "5,504股 32 维量化选股 · 129 申万行业 · 机构重仓 · 杜邦现金流", theme.accent) { router.push(.aShareAlphaCenter(initialTab: 0)) }
             hubDivider
-            groupedHubRow("binoculars.circle.fill", "A 股机构深水区", "304 可转债 · 机构调研 · 券商预期 · 排雷雷达", theme.purple) { router.push(.aShareDeepHub(initialTab: 0)) }
+            groupedHubRow("flame.circle.fill", "A 股全市场全景", "涨停梯队 · 800两融 · 505业绩预告 · 500筹码 · 1000解禁", theme.upRed) { router.push(.aSharePanorama(initialTab: 0)) }
+            hubDivider
+            groupedHubRow("binoculars.circle.fill", "A 股机构深水区", "304转债 · 800回购 · 1000北向 · 1000质押/商誉排雷", theme.purple) { router.push(.aShareDeepHub(initialTab: 0)) }
             hubDivider
             groupedHubRow("building.columns.circle.fill", "全球央行与主权债", "12 大央行利率政策 · 全球 10Y 国债收益率", theme.accent) { router.push(.globalDataHub(initialTab: 0)) }
             hubDivider

@@ -199,6 +199,7 @@ struct OverviewView: View {
 
     private var unifiedLaunchpadCard: some View {
         let items: [(icon: String, title: String, color: Color, action: () -> Void)] = [
+            ("sparkles.rectangle.stack.fill", "A股阿尔法", theme.accent, { router.push(.aShareAlphaCenter(initialTab: 0)) }),
             ("flame.fill", "A股全景", theme.upRed, { router.push(.aSharePanorama(initialTab: 0)) }),
             ("binoculars.fill", "机构深水", theme.purple, { router.push(.aShareDeepHub(initialTab: 0)) }),
             ("building.columns.fill", "全球中心", theme.accent, { router.push(.globalDataHub(initialTab: 0)) }),
@@ -321,8 +322,8 @@ struct OverviewView: View {
                 }
                 Spacer()
                 if boardTab == 0 {
-                    Button { router.presentSheet(.watchlistManager) } label: {
-                        Text("管理 ›").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.accent)
+                    Button { router.switchTabAndPush(.watchlist) } label: {
+                        Text("全部自选 ›").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.accent)
                     }
                 } else if boardTab == 1 {
                     Button { router.push(.globalQuotesBoard(initialRegion: "全部")) } label: {
@@ -361,28 +362,40 @@ struct OverviewView: View {
                         if idx < assets.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 16) }
                     }
                 } else {
-                    let lowList = Array(d.eva.items.filter { $0.pe > 0 }.sorted { $0.pePct < $1.pePct }.prefix(8))
-                    ForEach(Array(lowList.enumerated()), id: \.element.id) { idx, item in
+                    let ranked = Array(d.eva.items
+                        .map { ValuationDCAEngine.analyze(item: $0, snapshot: d) }
+                        .filter { !$0.hasPeDistortion }
+                        .sorted { $0.temperature < $1.temperature }
+                        .prefix(8))
+                    ForEach(Array(ranked.enumerated()), id: \.element.item.code) { idx, rep in
+                        let item = rep.item
+                        let col = rep.stage.tone > 0 ? theme.rawGreen : (rep.stage.tone < 0 ? theme.rawRed : theme.accent)
                         Button { router.push(.valuationDetail(code: item.code)) } label: {
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2.5) {
-                                    Text(item.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink)
-                                    Text("PE \(Fmt.num(item.pe, digits: 1)) · 息 \(Fmt.num(item.div, digits: 2))% · ROE \(Fmt.num(item.roe, digits: 1))%")
+                                    HStack(spacing: 6) {
+                                        Text(item.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink)
+                                        Text(rep.profile.category.rawValue)
+                                            .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                            .background(Capsule().fill(theme.cardSecondary))
+                                    }
+                                    Text("PE \(Fmt.num(item.pe, digits: 1)) · 息 \(Fmt.num(item.div, digits: 2))% · 年化约 \(Fmt.num(rep.bogle.totalExpectedPct, digits: 1))%")
                                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                 }
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 2.5) {
-                                    Text("分位 \(Fmt.num(item.pePct, digits: 1))%")
+                                    Text("温度 \(Fmt.num(rep.temperature, digits: 0))°")
                                         .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(theme.zoneColor(item.zone))
-                                    Text(theme.zoneTitle(item.zone))
+                                        .foregroundStyle(col)
+                                    Text("\(Fmt.num(rep.baseMultiplier, digits: 1))× \(rep.stage.title)")
                                         .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
                                 }
                             }
                             .padding(.horizontal, 16).padding(.vertical, 12)
                             .contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                        if idx < lowList.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 16) }
+                        if idx < ranked.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 16) }
                     }
                 }
             }

@@ -359,6 +359,7 @@ struct AlertCenterSheet: View {
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var showCreate: Bool = false
+    @State private var editingAlert: PriceAlert? = nil
     @State private var showClearConfirm: Bool = false
 
     var body: some View {
@@ -366,18 +367,41 @@ struct AlertCenterSheet: View {
             List {
                 let hits = store.triggeredAlerts
                 if !hits.isEmpty {
-                    Section("已触发预警 (\(hits.count))") {
+                    Section("已触发预警 (\(hits.count)) · 点按可调阈值") {
                         ForEach(hits) { alert in
                             let cur = store.series(for: alert.assetId).last?.value
                             HStack(spacing: 10) {
-                                Image(systemName: "bell.badge.fill").font(.system(size: 17)).foregroundStyle(theme.rawRed)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("\(alert.assetTitle) \(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(alert.unit)")
-                                        .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                                    Text("现值：\(Fmt.num(cur, digits: 2))\(alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
-                                        .font(.system(size: 11.5)).foregroundStyle(theme.rawRed).lineLimit(1)
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    editingAlert = alert
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "bell.badge.fill").font(.system(size: 17)).foregroundStyle(theme.rawRed)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text("\(alert.assetTitle) \(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(alert.unit)")
+                                                .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                                            Text("现值：\(Fmt.num(cur, digits: 2))\(alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
+                                                .font(.system(size: 11.5)).foregroundStyle(theme.rawRed).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 4)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
-                                Spacer(minLength: 6)
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    editingAlert = alert
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(theme.accent)
+                                        .frame(width: 30, height: 30)
+                                        .background(Circle().fill(theme.accent.opacity(0.14)))
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("修改预警")
+
                                 Button {
                                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                     withAnimation(.easeOut(duration: 0.2)) {
@@ -396,6 +420,10 @@ struct AlertCenterSheet: View {
                                 Button(role: .destructive) {
                                     withAnimation { store.deleteAlert(id: alert.id) }
                                 } label: { Label("删除", systemImage: "trash") }
+                                Button {
+                                    editingAlert = alert
+                                } label: { Label("修改", systemImage: "pencil") }
+                                .tint(theme.accent)
                             }
                         }
                     }
@@ -431,21 +459,45 @@ struct AlertCenterSheet: View {
                         ForEach(store.alerts) { alert in
                             let cur = store.series(for: alert.assetId).last?.value
                             let hit = alert.isTriggered(currentValue: cur)
-                            HStack(spacing: 10) {
-                                Circle().fill(hit ? theme.rawRed : (alert.enabled ? theme.rawGreen : theme.inkMuted.opacity(0.4))).frame(width: 8, height: 8)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(alert.assetTitle).font(.system(size: 14.5, weight: .bold)).lineLimit(1)
-                                        Text("\(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(alert.unit)")
-                                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(hit ? theme.rawRed : theme.accent)
+                            HStack(spacing: 8) {
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    editingAlert = alert
+                                } label: {
+                                    HStack(spacing: 9) {
+                                        Circle().fill(hit ? theme.rawRed : (alert.enabled ? theme.rawGreen : theme.inkMuted.opacity(0.4))).frame(width: 8, height: 8)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(alert.assetTitle).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                                                Text("\(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(alert.unit)")
+                                                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(hit ? theme.rawRed : theme.accent)
+                                            }
+                                            Text("现值 \(Fmt.num(cur, digits: 2))\(alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
+                                                .font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 2)
                                     }
-                                    Text("现值 \(Fmt.num(cur, digits: 2))\(alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
-                                        .font(.system(size: 11.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                                    .contentShape(Rectangle())
                                 }
-                                Spacer(minLength: 4)
+                                .buttonStyle(.plain)
+
                                 Toggle("", isOn: Binding(get: { alert.enabled }, set: { _ in UIImpactFeedbackGenerator(style: .light).impactOccurred(); store.toggleAlert(id: alert.id) }))
                                     .labelsHidden()
-                                    .scaleEffect(0.86)
+                                    .scaleEffect(0.84)
+
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    editingAlert = alert
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(theme.accent)
+                                        .frame(width: 28, height: 28)
+                                        .background(Circle().fill(theme.accent.opacity(0.14)))
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("修改预警")
+
                                 Button {
                                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                     withAnimation(.easeOut(duration: 0.2)) {
@@ -453,9 +505,9 @@ struct AlertCenterSheet: View {
                                     }
                                 } label: {
                                     Image(systemName: "trash")
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(theme.rawRed)
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 28, height: 28)
                                         .background(Circle().fill(theme.rawRed.opacity(0.12)))
                                 }
                                 .buttonStyle(.borderless)
@@ -466,6 +518,10 @@ struct AlertCenterSheet: View {
                                 Button(role: .destructive) {
                                     withAnimation { store.deleteAlert(id: alert.id) }
                                 } label: { Label("删除", systemImage: "trash") }
+                                Button {
+                                    editingAlert = alert
+                                } label: { Label("修改", systemImage: "pencil") }
+                                .tint(theme.accent)
                             }
                         }
                         .onDelete { offsets in
@@ -490,7 +546,7 @@ struct AlertCenterSheet: View {
                     }
                 } footer: {
                     if !store.alerts.isEmpty {
-                        Text("提示：点击每条预警右侧红色垃圾桶图标、向左滑动，或点击右上角「编辑」均可删除。")
+                        Text("提示：点击任意预警行、右侧铅笔图标或向左滑动均可修改标的、方向、阈值与备注；点垃圾桶或右上角「编辑」可删除。")
                             .font(.system(size: 11))
                             .foregroundStyle(theme.inkMuted)
                     }
@@ -531,6 +587,13 @@ struct AlertCenterSheet: View {
                     .preferredColorScheme(theme.colorScheme)
                     .liquidGlassSheetBackdrop()
             }
+            .sheet(item: $editingAlert) { alert in
+                CreateAlertSheet(initialAssetId: alert.assetId, editingAlert: alert)
+                    .environmentObject(store)
+                    .environment(\.radarTheme, theme)
+                    .preferredColorScheme(theme.colorScheme)
+                    .liquidGlassSheetBackdrop()
+            }
         }
     }
 }
@@ -541,12 +604,41 @@ struct CreateAlertSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let initialAssetId: String
-    @State private var selectedId: String = "gold"
-    @State private var condition: AlertCondition = .above
-    @State private var thresholdStr: String = ""
-    @State private var note: String = ""
+    var editingAlert: PriceAlert? = nil
 
+    @State private var selectedId: String
+    @State private var condition: AlertCondition
+    @State private var thresholdStr: String
+    @State private var note: String
+    @State private var enabled: Bool
+    @State private var didLoadInitialValue: Bool = false
+
+    init(initialAssetId: String, editingAlert: PriceAlert? = nil) {
+        self.initialAssetId = initialAssetId
+        self.editingAlert = editingAlert
+        _selectedId = State(initialValue: editingAlert?.assetId ?? initialAssetId)
+        _condition = State(initialValue: editingAlert?.condition ?? .above)
+        _thresholdStr = State(initialValue: "")
+        _note = State(initialValue: editingAlert?.note ?? "")
+        _enabled = State(initialValue: editingAlert?.enabled ?? true)
+    }
+
+    private var isEditing: Bool { editingAlert != nil }
     private var selectedAsset: AssetDestination { store.asset(for: selectedId) ?? MarketStore.catalog[0] }
+    private var currentAssetValue: Double? { store.series(for: selectedId).last?.value }
+
+    private func applyQuickOffset(_ pct: Double) {
+        let base = Double(thresholdStr.trimmingCharacters(in: .whitespacesAndNewlines)) ?? currentAssetValue ?? 0
+        guard base.isFinite else { return }
+        let nextVal: Double
+        if pct == 0, let cur = currentAssetValue {
+            nextVal = cur
+        } else {
+            nextVal = base * (1.0 + pct)
+        }
+        thresholdStr = String(format: "%.\(selectedAsset.digits)f", nextVal)
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
 
     var body: some View {
         NavigationStack {
@@ -558,33 +650,94 @@ struct CreateAlertSheet: View {
                     HStack {
                         Text("当前最新值").foregroundStyle(theme.inkSecondary)
                         Spacer()
-                        Text(Fmt.num(store.series(for: selectedId).last?.value, digits: selectedAsset.digits) + selectedAsset.unit)
+                        Text(Fmt.num(currentAssetValue, digits: selectedAsset.digits) + selectedAsset.unit)
                             .font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
                     }
                 }
                 .listRowBackground(theme.glassListRow)
+
                 Section("触发条件") {
                     Picker("方向", selection: $condition) {
                         ForEach(AlertCondition.allCases) { c in Text(c.label).tag(c) }
                     }.pickerStyle(.segmented)
+
                     HStack {
                         Text("阈值 (\(selectedAsset.unit.isEmpty ? "数值" : selectedAsset.unit))")
-                        TextField("输入数字", text: $thresholdStr).keyboardType(.decimalPad).multilineTextAlignment(.trailing).font(.system(size: 15, weight: .bold, design: .monospaced))
+                        TextField("输入数字", text: $thresholdStr)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
                     }
-                    TextField("备注说明", text: $note)
+
+                    // 快捷微调行（一键 ±2% / ±5% 或恢复现值）
+                    HStack(spacing: 6) {
+                        quickAdjustChip("-5%") { applyQuickOffset(-0.05) }
+                        quickAdjustChip("-2%") { applyQuickOffset(-0.02) }
+                        quickAdjustChip("现值") { applyQuickOffset(0) }
+                        quickAdjustChip("+2%") { applyQuickOffset(0.02) }
+                        quickAdjustChip("+5%") { applyQuickOffset(0.05) }
+                    }
+                    .padding(.vertical, 2)
+
+                    TextField("备注说明（可选）", text: $note)
+
+                    if isEditing {
+                        Toggle("启用该预警规则", isOn: $enabled)
+                            .tint(theme.accent)
+                    }
                 }
                 .listRowBackground(theme.glassListRow)
+
+                if let existing = editingAlert {
+                    Section {
+                        Button(role: .destructive) {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            store.deleteAlert(id: existing.id)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Label("删除该条预警规则", systemImage: "trash")
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                Spacer()
+                            }
+                        }
+                    }
+                    .listRowBackground(theme.glassListRow)
+                }
             }
             .scrollContentBackground(.hidden)
             .background(AmbientCanvasBackground())
-            .navigationTitle("新建智能预警")
+            .navigationTitle(isEditing ? "修改智能预警" : "新建智能预警")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("保存") {
                         if let val = Double(thresholdStr.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                            store.addAlert(PriceAlert(assetId: selectedAsset.id, assetTitle: selectedAsset.title, unit: selectedAsset.unit, condition: condition, threshold: val, enabled: true, note: note))
+                            if let existing = editingAlert {
+                                let updated = PriceAlert(
+                                    id: existing.id,
+                                    assetId: selectedAsset.id,
+                                    assetTitle: selectedAsset.title,
+                                    unit: selectedAsset.unit,
+                                    condition: condition,
+                                    threshold: val,
+                                    enabled: enabled,
+                                    note: note.trimmingCharacters(in: .whitespacesAndNewlines)
+                                )
+                                store.updateAlert(updated)
+                            } else {
+                                store.addAlert(PriceAlert(
+                                    assetId: selectedAsset.id,
+                                    assetTitle: selectedAsset.title,
+                                    unit: selectedAsset.unit,
+                                    condition: condition,
+                                    threshold: val,
+                                    enabled: true,
+                                    note: note.trimmingCharacters(in: .whitespacesAndNewlines)
+                                ))
+                            }
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                             dismiss()
                         }
@@ -592,8 +745,14 @@ struct CreateAlertSheet: View {
                 }
             }
             .onAppear {
-                selectedId = initialAssetId
-                if let cur = store.series(for: initialAssetId).last?.value { thresholdStr = String(format: "%.\(selectedAsset.digits)f", cur) }
+                guard !didLoadInitialValue else { return }
+                didLoadInitialValue = true
+                if let existing = editingAlert {
+                    let digits = store.asset(for: existing.assetId)?.digits ?? 2
+                    thresholdStr = String(format: "%.\(digits)f", existing.threshold)
+                } else if let cur = store.series(for: selectedId).last?.value {
+                    thresholdStr = String(format: "%.\(selectedAsset.digits)f", cur)
+                }
             }
             .onChange(of: selectedId) { newId in
                 if let cur = store.series(for: newId).last?.value {
@@ -601,6 +760,18 @@ struct CreateAlertSheet: View {
                 }
             }
         }
+    }
+
+    private func quickAdjustChip(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(theme.accent)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.accent.opacity(0.12)))
+        }
+        .buttonStyle(.borderless)
     }
 }
 

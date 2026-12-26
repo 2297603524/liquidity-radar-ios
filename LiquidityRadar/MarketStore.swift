@@ -10,6 +10,7 @@ final class MarketStore: ObservableObject {
     @Published var toastMessage: String? = nil
     @Published var channels: [ChannelStatus] = []
     @Published var watchlistIds: [String] = []
+    @Published var universalWatchlist: [UniversalWatchItem] = []
     @Published var alerts: [PriceAlert] = []
     @Published var notificationsAuthorized: Bool = false
 
@@ -20,6 +21,7 @@ final class MarketStore: ObservableObject {
     @Published var liveQuoteMap: [String: LiveQuotePatch] = [:]
 
     private let watchlistKey = "lr.v5.watchlist.ids"
+    private let universalWatchlistKey = "lr.v11.universal.watchlist"
     private let alertsKey = "lr.v5.price.alerts"
     private let lastSyncEpochKey = "lr.v8.lastSyncEpoch"
     private let syncPolicyKey = "lr.v5.syncPolicy"
@@ -37,7 +39,7 @@ final class MarketStore: ObservableObject {
         return URLSession(configuration: cfg)
     }()
 
-    /// 全量 45 项宏观 / K线宽基 / 全球大宗外汇 / 利差 / ERP 注册表
+    /// 全量 61 项宏观 / A股宽基(含北证50/中证A500/科创100/国证2000) / A股10大行业主题 / 全球大宗外汇 / 利差 / ERP 注册表
     static let catalog: [AssetDestination] = [
         AssetDestination(id: "gold", title: "COMEX 黄金", subtitle: "国际黄金主力期货 (美元/盎司 · 含K线)", unit: "$", digits: 1, accentHex: "gold", summary: "兼具避险、抗滞胀与去美元化央行购金三重逻辑；央行连增期间回调往往具备强劲底仓承接。", refLine: nil, refLabel: nil),
         AssetDestination(id: "silver", title: "COMEX 白银", subtitle: "贵金属与光伏工业双属性 (美元/盎司 · 含K线)", unit: "$", digits: 2, accentHex: "silver", summary: "弹性高于黄金，在贵金属主升浪后半段及工业复苏周期往往出现补涨行情。", refLine: nil, refLabel: nil),
@@ -45,13 +47,31 @@ final class MarketStore: ObservableObject {
         AssetDestination(id: "brent", title: "布伦特原油", subtitle: "全球海运原油贸易基准 (美元/桶 · 含K线)", unit: "$", digits: 2, accentHex: "orange", summary: "相比 WTI 更敏感地反映中东地缘风险与欧亚原油现货供需。", refLine: nil, refLabel: nil),
         AssetDestination(id: "natgas", title: "天然气 NG", subtitle: "北美/全球能源期货 (美元/MMBtu · 含K线)", unit: "$", digits: 3, accentHex: "teal", summary: "兼具季节性供暖波动与 AI 数据中心燃气发电增量需求。", refLine: nil, refLabel: nil),
         AssetDestination(id: "copper", title: "COMEX 铜价", subtitle: "铜博士 · 全球制造业与 AI 电网 (美元/吨 · 含K线)", unit: "$/t", digits: 0, accentHex: "orange", summary: "对全球补库周期、新能源电网与算力基建需求极度敏感。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "sh000001", title: "上证指数", subtitle: "上海证券交易所综合指数 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "A 股最具代表性的综合大盘晴雨表，银行/能源/央国企权重较高。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "hs300", title: "沪深 300 指数", subtitle: "A 股核心大盘蓝筹基准 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "反映国内核心资产盈利周期与公募/宽基 ETF 配置流向。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "sz399006", title: "创业板指", subtitle: "新能源与医药成长龙头 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "purple", summary: "A 股高景气成长与景气度风向标，对流动性与风险偏好弹性极强。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "sh000688", title: "科创 50", subtitle: "硬科技半导体与 AI 国产替代 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "blue", summary: "聚焦国内硬科技与半导体周期，高弹性自主可控核心宽基。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "sh000905", title: "中证 500", subtitle: "A 股中盘成长核心代表 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "teal", summary: "覆盖细分制造与中盘科技制造龙头，均衡配置中坚力量。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "sh000852", title: "中证 1000", subtitle: "小盘成长与专精特新风向 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "orange", summary: "对两融活跃度与国内流动性边际改善最为敏感的小盘弹性宽基。", refLine: nil, refLabel: nil),
-        AssetDestination(id: "sh000922", title: "中证红利", subtitle: "高股息现金流防御核心 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "downGreen", summary: "低利率时代险资与稳健配置盘的压舱石，股债性价比优势突出。", refLine: nil, refLabel: nil),
+        // A股宽基指数（13只 · 全量日K）
+        AssetDestination(id: "sh000001", title: "上证指数", subtitle: "A股宽基 · 沪市综合大盘晴雨表 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "A 股最具代表性的综合大盘晴雨表，银行/能源/央国企权重较高。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "hs300", title: "沪深 300 指数", subtitle: "A股宽基 · 核心大盘蓝筹基准 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "反映国内核心资产盈利周期与公募/宽基 ETF 配置流向。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000510", title: "中证 A500", subtitle: "A股宽基 · 新一代全行业核心龙头标杆 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "按行业均衡覆盖各细分领域龙头，新质生产力权重高于沪深 300。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000016", title: "上证 50", subtitle: "A股宽基 · 沪市超大盘蓝筹核心 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "accent", summary: "超大盘金融、消费与央国企龙头代表，低估高息属性突出。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399001", title: "深证成指", subtitle: "A股宽基 · 深市核心500制造与科技 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "teal", summary: "制造业、消费电子与新能源占比高，对国内景气复苏敏感。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399006", title: "创业板指", subtitle: "A股宽基 · 新能源与医药成长龙头 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "purple", summary: "A 股高景气成长与景气度风向标，对流动性与风险偏好弹性极强。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000688", title: "科创 50", subtitle: "A股宽基 · 硬科技半导体与AI自主可控 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "blue", summary: "聚焦国内硬科技与半导体周期，高弹性自主可控核心宽基。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000698", title: "科创 100", subtitle: "A股宽基 · 科创板中小盘高弹性成长 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "blue", summary: "覆盖科创板中等市值硬科技与创新药先锋，贝塔弹性高于科创 50。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "bj899050", title: "北证 50", subtitle: "A股宽基 · 北交所专精特新核心指数 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "orange", summary: "北交所 50 只流动性最佳的专精特新龙头，30%涨跌幅机制下对市场成交额与小微盘流动性极度敏感。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000905", title: "中证 500", subtitle: "A股宽基 · 中盘成长与高端制造代表 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "teal", summary: "覆盖细分制造与中盘科技制造龙头，均衡配置中坚力量。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000852", title: "中证 1000", subtitle: "A股宽基 · 小盘成长与专精特新风向 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "orange", summary: "对两融活跃度与国内流动性边际改善最为敏感的小盘弹性宽基。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399303", title: "国证 2000", subtitle: "A股宽基 · 小微盘风险偏好温度计 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "orange", summary: "A 股小微盘情绪与游资/量化流动性最敏锐的先行指标。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000922", title: "中证红利", subtitle: "策略红利 · 高股息现金流防御核心 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "downGreen", summary: "低利率时代险资与稳健配置盘的压舱石，受中债 10Y 收益率下行驱动最为直接。", refLine: nil, refLabel: nil),
+        // A股行业主题指数（10只 · 全量日K）
+        AssetDestination(id: "sh000993", title: "全指信息", subtitle: "行业指数 · 半导体/软件/AI信息技术 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "blue", summary: "覆盖全市场软硬件硬科技与半导体周期，受美债实际利率与 AI 资本开支共振影响。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399417", title: "新能源车", subtitle: "行业指数 · 动力电池与智能电动车链 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "teal", summary: "涵盖锂电材料、动力电池与整车龙头，受产能周期与全球电动车渗透率驱动。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399967", title: "中证军工", subtitle: "行业指数 · 国防航空航天与装备制造 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "purple", summary: "高弹性主题成长赛道，受国防预算、地缘事件与市场风险偏好主导。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399997", title: "中证白酒", subtitle: "行业指数 · 高ROE内需消费标杆 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "极高 ROE 与强现金流商业模式，受国内社零消费、CPI 通胀预期与外资流向影响最大。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000932", title: "主要消费", subtitle: "行业指数 · 必选消费食品饮料农牧 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "内需刚性消费龙头组合，盈利周期与居民消费复苏高度同步。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399989", title: "中证医疗", subtitle: "行业指数 · 医疗器械与CXO创新服务 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "teal", summary: "受全球生物医药投融资利率（美债 TIPS）与国内集采政策周期双重影响。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000991", title: "全指医药", subtitle: "行业指数 · 医药卫生与创新药全覆盖 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "teal", summary: "老龄化刚需与创新药出海双逻辑，对无风险利率与医保政策高度敏感。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399975", title: "证券公司", subtitle: "行业指数 · 牛市旗手/高贝塔金融 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "upRed", summary: "最纯正的股市流动性放大器，受两市日成交额与两融余额变化影响最大！", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sz399986", title: "中证银行", subtitle: "行业指数 · 低PB高股息大盘防御底座 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "downGreen", summary: "受中债 10Y 收益率、净息差与高股息类债重估驱动，熊市抗跌属性极强。", refLine: nil, refLabel: nil),
+        AssetDestination(id: "sh000819", title: "有色金属", subtitle: "行业指数 · 铜金铝稀土顺周期资源 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "orange", summary: "强顺周期资源板块，受美元指数 DXY、全球制造业补库与铜金价格直接定价。", refLine: nil, refLabel: nil),
         AssetDestination(id: "hkHSI", title: "恒生指数", subtitle: "香港市场旗舰综合指数 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "accent", summary: "兼具离岸美元流动性与国内基本面双重定价逻辑。", refLine: nil, refLabel: nil),
         AssetDestination(id: "hkHSTECH", title: "恒生科技", subtitle: "中国互联网与 AI 平台龙头 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "purple", summary: "全球最敏锐的中国科技风险资产，对中美利差与南向资金极度敏感。", refLine: nil, refLabel: nil),
         AssetDestination(id: "nasdaq", title: "纳斯达克 100", subtitle: "全球 AI 与科技成长总龙头 (含OHLCV日K线)", unit: "", digits: 1, accentHex: "blue", summary: "锚定 AI 资本开支周期与美元长端真实利率。", refLine: nil, refLabel: nil),
@@ -156,6 +176,26 @@ final class MarketStore: ObservableObject {
         } else {
             watchlistIds = ["gold", "silver", "oil", "dxy", "hs300Erp", "margin", "netLiq"]
         }
+        if let rawW = UserDefaults.standard.data(forKey: universalWatchlistKey),
+           let decodedW = try? JSONDecoder().decode([UniversalWatchItem].self, from: rawW),
+           !decodedW.isEmpty {
+            universalWatchlist = decodedW
+        } else {
+            // 无缝迁移旧版 45 项自选，并补充旗舰 A 股 / 估值指数 / 场内 ETF 示例
+            var migrated: [UniversalWatchItem] = watchlistIds.compactMap { cid in
+                guard let dest = Self.catalog.first(where: { $0.id == cid }) else { return nil }
+                return UniversalWatchItem(kind: .catalog, key: dest.id, title: dest.title, subtitle: dest.subtitle, market: "MACRO", currency: dest.unit)
+            }
+            migrated.append(contentsOf: [
+                UniversalWatchItem(kind: .stock, key: "sh600519", title: "贵州茅台", subtitle: "A股 600519 · 白酒", market: "CN", currency: "¥", extraCode: "600519"),
+                UniversalWatchItem(kind: .stock, key: "sz300750", title: "宁德时代", subtitle: "A股 300750 · 电池", market: "CN", currency: "¥", extraCode: "300750"),
+                UniversalWatchItem(kind: .etf, key: "sh510300", title: "沪深300ETF华泰柏瑞", subtitle: "ETF 510300", market: "ETF", currency: "¥", extraCode: "510300"),
+                UniversalWatchItem(kind: .valuation, key: "SH000300", title: "沪深300", subtitle: "宽基蓝筹估值", market: "EVA", currency: "", extraCode: "SH000300"),
+                UniversalWatchItem(kind: .valuation, key: "HKHSTECH", title: "恒生科技", subtitle: "港股科技估值", market: "EVA", currency: "", extraCode: "HKHSTECH")
+            ])
+            universalWatchlist = migrated
+            saveUniversalWatchlist()
+        }
         if let raw = UserDefaults.standard.data(forKey: alertsKey),
            let decoded = try? JSONDecoder().decode([PriceAlert].self, from: raw) {
             alerts = decoded
@@ -171,21 +211,82 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    func restoreDefaultWatchlist() {
-        watchlistIds = ["gold", "silver", "oil", "dxy", "hs300Erp", "margin", "netLiq"]
+    func saveUniversalWatchlist() {
+        if let encoded = try? JSONEncoder().encode(universalWatchlist) {
+            UserDefaults.standard.set(encoded, forKey: universalWatchlistKey)
+        }
+        // 同步旧版 watchlistIds，确保总览页等旧入口完全一致
+        let syncedCatalog = universalWatchlist.filter { $0.kind == .catalog }.map(\.key)
+        watchlistIds = syncedCatalog
         UserDefaults.standard.set(watchlistIds, forKey: watchlistKey)
-        showToast("已恢复 7 项核心推荐自选")
     }
 
-    func isWatched(_ id: String) -> Bool { watchlistIds.contains(id) }
+    func restoreDefaultWatchlist() {
+        let defaults: [UniversalWatchItem] = [
+            "gold", "hs300Erp", "realYield", "dxy", "margin", "netLiq", "nasdaq"
+        ].compactMap { cid in
+            guard let d = Self.catalog.first(where: { $0.id == cid }) else { return nil }
+            return UniversalWatchItem(kind: .catalog, key: d.id, title: d.title, subtitle: d.subtitle, market: "MACRO", currency: d.unit)
+        } + [
+            UniversalWatchItem(kind: .stock, key: "sh600519", title: "贵州茅台", subtitle: "A股 600519 · 白酒", market: "CN", currency: "¥", extraCode: "600519"),
+            UniversalWatchItem(kind: .stock, key: "sz300750", title: "宁德时代", subtitle: "A股 300750 · 电池", market: "CN", currency: "¥", extraCode: "300750"),
+            UniversalWatchItem(kind: .etf, key: "sh510300", title: "沪深300ETF华泰柏瑞", subtitle: "ETF 510300", market: "ETF", currency: "¥", extraCode: "510300"),
+            UniversalWatchItem(kind: .valuation, key: "SH000300", title: "沪深300", subtitle: "宽基蓝筹估值", market: "EVA", currency: "", extraCode: "SH000300"),
+            UniversalWatchItem(kind: .valuation, key: "HKHSTECH", title: "恒生科技", subtitle: "港股科技估值", market: "EVA", currency: "", extraCode: "HKHSTECH")
+        ]
+        universalWatchlist = defaults
+        saveUniversalWatchlist()
+        showToast("已恢复 12 项全市场旗舰自选")
+    }
+
+    func isWatched(_ id: String) -> Bool {
+        universalWatchlist.contains { $0.kind == .catalog && $0.key == id } || watchlistIds.contains(id)
+    }
+
+    func isUniversalWatched(kind: WatchAssetKind, key: String) -> Bool {
+        universalWatchlist.contains { $0.kind == kind && $0.key.caseInsensitiveCompare(key) == .orderedSame }
+    }
+
+    func toggleUniversalWatch(_ item: UniversalWatchItem) {
+        if let idx = universalWatchlist.firstIndex(where: { $0.kind == item.kind && $0.key.caseInsensitiveCompare(item.key) == .orderedSame }) {
+            universalWatchlist.remove(at: idx)
+            saveUniversalWatchlist()
+            showToast("已移出自选：\(item.title)")
+        } else {
+            universalWatchlist.insert(item, at: 0)
+            saveUniversalWatchlist()
+            showToast("已加入自选：\(item.title)")
+        }
+    }
+
+    func removeUniversalWatch(id: String) {
+        universalWatchlist.removeAll { $0.id == id }
+        saveUniversalWatchlist()
+    }
+
+    func pinUniversalWatchToTop(id: String) {
+        guard let idx = universalWatchlist.firstIndex(where: { $0.id == id }), idx > 0 else { return }
+        let item = universalWatchlist.remove(at: idx)
+        universalWatchlist.insert(item, at: 0)
+        saveUniversalWatchlist()
+        showToast("已置顶：\(item.title)")
+    }
+
+    func moveUniversalWatch(from source: IndexSet, to destination: Int) {
+        universalWatchlist.move(fromOffsets: source, toOffset: destination)
+        saveUniversalWatchlist()
+    }
 
     func toggleWatchlist(_ id: String) {
-        if let idx = watchlistIds.firstIndex(of: id) {
+        if let dest = Self.catalog.first(where: { $0.id == id }) {
+            toggleUniversalWatch(UniversalWatchItem(kind: .catalog, key: dest.id, title: dest.title, subtitle: dest.subtitle, market: "MACRO", currency: dest.unit))
+        } else if let idx = watchlistIds.firstIndex(of: id) {
             watchlistIds.remove(at: idx)
+            UserDefaults.standard.set(watchlistIds, forKey: watchlistKey)
         } else {
             watchlistIds.insert(id, at: 0)
+            UserDefaults.standard.set(watchlistIds, forKey: watchlistKey)
         }
-        UserDefaults.standard.set(watchlistIds, forKey: watchlistKey)
     }
 
     func saveAlerts() {
@@ -198,6 +299,16 @@ final class MarketStore: ObservableObject {
         alerts.insert(alert, at: 0)
         saveAlerts()
         showToast("已添加预警：\(alert.assetTitle)")
+    }
+
+    func updateAlert(_ updated: PriceAlert) {
+        if let idx = alerts.firstIndex(where: { $0.id == updated.id }) {
+            alerts[idx] = updated
+            saveAlerts()
+            showToast("已更新预警：\(updated.assetTitle)")
+        } else {
+            addAlert(updated)
+        }
     }
 
     func deleteAlert(id: String) {
@@ -721,8 +832,10 @@ final class MarketStore: ObservableObject {
     private nonisolated func fetchTencentHs300AndIndices() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
         let pairs: [(id: String, code: String)] = [
-            ("hs300", "sh000300"), ("sh000001", "sh000001"), ("sz399006", "sz399006"),
-            ("sh000688", "sh000688"), ("hkHSI", "hkHSI"), ("hkHSTECH", "hkHSTECH"),
+            ("hs300", "sh000300"), ("sh000001", "sh000001"), ("sh000510", "sh000510"),
+            ("bj899050", "bj899050"), ("sz399006", "sz399006"), ("sh000688", "sh000688"),
+            ("sh000698", "sh000698"), ("sz399303", "sz399303"), ("sh000016", "sh000016"),
+            ("sz399001", "sz399001"), ("hkHSI", "hkHSI"), ("hkHSTECH", "hkHSTECH"),
             ("nasdaq", "us.NDX"), ("usINX", "us.INX")
         ]
         var fetchedBars: [String: [OHLCVBar]] = [:]

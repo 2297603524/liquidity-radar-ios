@@ -9,26 +9,29 @@ import UIKit
 
 enum RootTab: Int, CaseIterable, Identifiable {
     case overview = 0
-    case liquidity = 1
-    case capital = 2
-    case markets = 3
-    case macro = 4
+    case watchlist = 1
+    case liquidity = 2
+    case capital = 3
+    case markets = 4
+    case macro = 5
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
         case .overview:  return "总览"
-        case .liquidity: return "流动性"
-        case .capital:   return "资金面"
-        case .markets:   return "跨资产"
-        case .macro:     return "宏观投研"
+        case .watchlist: return "自选"
+        case .liquidity: return "流动"
+        case .capital:   return "资金"
+        case .markets:   return "市场"
+        case .macro:     return "投研"
         }
     }
 
     var icon: String {
         switch self {
         case .overview:  return "waveform.path.ecg"
+        case .watchlist: return "star.fill"
         case .liquidity: return "drop.fill"
         case .capital:   return "chart.bar.xaxis"
         case .markets:   return "chart.xyaxis.line"
@@ -37,7 +40,7 @@ enum RootTab: Int, CaseIterable, Identifiable {
     }
 }
 
-/// 全部 27 条 L2 / L3 / L4 全屏 Push 强类型路由（0 死链 · 全链路互跳）
+/// 全部 28 条 L2 / L3 / L4 全屏 Push 强类型路由（0 死链 · 全链路互跳）
 enum AppRoute: Hashable {
     case assetDetail(id: String, defaultRangeRaw: String = "1Y", isStep: Bool = false)
     case universeStockDetail(symbol: String, title: String, subtitle: String, market: String, currency: String, price: Double, pct: Double)
@@ -48,6 +51,7 @@ enum AppRoute: Hashable {
     case globalDataHub(initialTab: Int = 0)
     case aSharePanorama(initialTab: Int = 0)
     case aShareDeepHub(initialTab: Int = 0)
+    case aShareAlphaCenter(initialTab: Int = 0)
     case strategyBacktest(symbol: String, name: String)
     case portfolioLedger
     case portfolioLab
@@ -114,8 +118,9 @@ enum AppFullModal: Identifiable {
 final class AppRouter: ObservableObject {
     @Published var selectedTab: RootTab = .overview
 
-    // 5 个主 Tab 各自维护独立 NavigationPath，切 Tab 永不丢失多级下钻栈
+    // 6 个主 Tab 各自维护独立 NavigationPath，切 Tab 永不丢失多级下钻栈
     @Published var pathOverview = NavigationPath()
+    @Published var pathWatchlist = NavigationPath()
     @Published var pathLiquidity = NavigationPath()
     @Published var pathCapital = NavigationPath()
     @Published var pathMarkets = NavigationPath()
@@ -128,6 +133,7 @@ final class AppRouter: ObservableObject {
     var currentDepth: Int {
         switch selectedTab {
         case .overview:  return pathOverview.count
+        case .watchlist: return pathWatchlist.count
         case .liquidity: return pathLiquidity.count
         case .capital:   return pathCapital.count
         case .markets:   return pathMarkets.count
@@ -140,6 +146,7 @@ final class AppRouter: ObservableObject {
     func bindingForTab(_ tab: RootTab) -> Binding<NavigationPath> {
         switch tab {
         case .overview:  return Binding(get: { self.pathOverview }, set: { self.pathOverview = $0 })
+        case .watchlist: return Binding(get: { self.pathWatchlist }, set: { self.pathWatchlist = $0 })
         case .liquidity: return Binding(get: { self.pathLiquidity }, set: { self.pathLiquidity = $0 })
         case .capital:   return Binding(get: { self.pathCapital }, set: { self.pathCapital = $0 })
         case .markets:   return Binding(get: { self.pathMarkets }, set: { self.pathMarkets = $0 })
@@ -148,9 +155,10 @@ final class AppRouter: ObservableObject {
     }
 
     func push(_ route: AppRoute) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        RadarHaptics.light()
         switch selectedTab {
         case .overview:  pathOverview.append(route)
+        case .watchlist: pathWatchlist.append(route)
         case .liquidity: pathLiquidity.append(route)
         case .capital:   pathCapital.append(route)
         case .markets:   pathMarkets.append(route)
@@ -162,12 +170,10 @@ final class AppRouter: ObservableObject {
     func switchTabAndPush(_ tab: RootTab, _ route: AppRoute? = nil) {
         activeSheet = nil
         activeModal = nil
-        UISelectionFeedbackGenerator().selectionChanged()
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-            selectedTab = tab
-        }
+        RadarHaptics.selection()
+        selectedTab = tab
         if let route = route {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 self.push(route)
             }
         }
@@ -187,6 +193,7 @@ final class AppRouter: ObservableObject {
         let target = tab ?? selectedTab
         switch target {
         case .overview:  pathOverview = NavigationPath()
+        case .watchlist: pathWatchlist = NavigationPath()
         case .liquidity: pathLiquidity = NavigationPath()
         case .capital:   pathCapital = NavigationPath()
         case .markets:   pathMarkets = NavigationPath()
@@ -286,6 +293,9 @@ struct AppRouteDestinationView: View {
 
         case .aShareDeepHub(let tab):
             AShareDeepHubView(initialTab: tab, hidesDock: false)
+
+        case .aShareAlphaCenter(let tab):
+            AShareAlphaCenterView(initialTab: tab, hidesDock: false)
 
         case .strategyBacktest(let sym, let name):
             StrategyBacktestView(initialSymbol: sym, initialName: name, hidesDock: false)

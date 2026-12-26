@@ -56,10 +56,13 @@ struct RootTabView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 5 个主 Tab 各自保有独立 NavigationStack(path:) 多级下钻栈与滚动位置
+            // 6 个主 Tab 各自保有独立 NavigationStack(path:) 多级下钻栈与滚动位置
             ZStack {
                 tabShell(.overview) {
                     OverviewView(activeSheet: legacySheetBinding, selectedTab: legacyTabBinding)
+                }
+                tabShell(.watchlist) {
+                    WatchlistTabView(activeSheet: legacySheetBinding)
                 }
                 tabShell(.liquidity) {
                     LiquidityView(activeSheet: legacySheetBinding)

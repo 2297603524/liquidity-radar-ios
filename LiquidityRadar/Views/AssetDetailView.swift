@@ -101,6 +101,17 @@ struct AssetDetailView: View {
                     )
                 }
 
+                // 核心驱动归因卡（「本指数受什么影响最大？」· 实时权重与多空灯 · 点因子直达）
+                IndexDriverAttributionCard(
+                    report: DynamicAnalysisEngine.analyzeIndexDrivers(
+                        codeOrId: dest.id, name: dest.title, snapshot: store.data
+                    )
+                ) { linkedId in
+                    if linkedId != dest.id {
+                        router.push(.assetDetail(id: linkedId))
+                    }
+                }
+
                 // 量化技术面综合诊断卡
                 if let sig = techSignal {
                     let scoreCol = sig.trendScore >= 65 ? theme.upRed : (sig.trendScore <= 35 ? theme.downGreen : theme.accent)
@@ -240,51 +251,73 @@ struct EtfDetailView: View {
         .navigationTitle(fund.name)
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                UniversalWatchStarButton(item: UniversalWatchItem(
+                    kind: .etf, key: fund.code.hasPrefix("5") ? "sh\(fund.code)" : "sz\(fund.code)",
+                    title: fund.name, subtitle: "\(fund.cat) · \(fund.code)",
+                    market: "ETF", currency: "¥", extraCode: fund.code
+                ))
+            }
+        }
     }
 }
 
 struct ValuationDetailView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     let item: EvaItem
     var hidesDock: Bool = true
     @State private var metricTab: Int = 0
+    @State private var linkedETFs: [CNFundItem] = []
 
     private var peSeries: [TimePoint] { store.data?.eva.peHist[item.code] ?? [] }
     private var pbSeries: [TimePoint] { store.data?.eva.pbHist[item.code] ?? [] }
     private var activeSeries: [TimePoint] { metricTab == 0 ? peSeries : pbSeries }
 
+    private var report: ComprehensiveValuationReport {
+        ValuationDCAEngine.analyze(item: item, snapshot: store.data)
+    }
+
     private var activeRefs: [ChartRefLine] {
         guard activeSeries.count >= 10 else { return [] }
         var lines: [ChartRefLine] = []
-        if let q30 = activeSeries.quantile(0.3) { lines.append(ChartRefLine(value: q30, label: "30%低估 \(Fmt.num(q30, digits: 1))", color: theme.rawGreen)) }
+        if let q20 = activeSeries.quantile(0.2) { lines.append(ChartRefLine(value: q20, label: "20%极低 \(Fmt.num(q20, digits: 1))", color: theme.rawGreen)) }
         if let q50 = activeSeries.quantile(0.5) { lines.append(ChartRefLine(value: q50, label: "中位 \(Fmt.num(q50, digits: 1))", color: theme.accent)) }
-        if let q70 = activeSeries.quantile(0.7) { lines.append(ChartRefLine(value: q70, label: "70%高估 \(Fmt.num(q70, digits: 1))", color: theme.rawRed)) }
+        if let q80 = activeSeries.quantile(0.8) { lines.append(ChartRefLine(value: q80, label: "80%警戒 \(Fmt.num(q80, digits: 1))", color: theme.rawRed)) }
         return lines
     }
 
     var body: some View {
+        let rep = report
+        let has10Y = peSeries.count >= 60
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(item.code).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                        Spacer()
-                        let zc = theme.zoneColor(item.zone)
-                        Text(theme.zoneTitle(item.zone) + "区间").font(.system(size: 12, weight: .bold)).foregroundStyle(zc)
-                            .padding(.horizontal, 10).padding(.vertical, 4).background(Capsule().fill(zc.opacity(0.15)))
-                    }
-                    HStack(spacing: 12) {
-                        LiquidityGaugeBar(title: "PE 历史分位", value: item.pePct, tag: "\(Fmt.num(item.pe, digits: 2))x")
-                        LiquidityGaugeBar(title: "PB 历史分位", value: item.pbPct, tag: "\(Fmt.num(item.pb, digits: 2))x")
-                    }
-                }.radarCard()
+                // 1. 综合估值温度仪表盘 + 方法论 + PE/PB 双分位 + 背离警示
+                ValuationTemperatureHeroCard(report: rep)
 
-                // 动态估值 × 流动性定价与智能定投倍率分析卡
-                ValuationDynamicAnalysisCard(
-                    report: DynamicAnalysisEngine.analyzeValuation(item: item, snapshot: store.data)
-                )
+                // 1.5 核心驱动归因卡（「本指数受什么影响最大？」· 流动性/利率/成交/汇率实时权重）
+                IndexDriverAttributionCard(
+                    report: DynamicAnalysisEngine.analyzeIndexDrivers(
+                        codeOrId: item.code, name: item.name, snapshot: store.data
+                    )
+                ) { linkedId in
+                    router.push(.assetDetail(id: linkedId))
+                }
 
+                // 2. 交互式专属智能定投作战台（预算/频率/风险偏好实时演算 + 止盈方案 + 一键回测）
+                InteractiveDCAPlanCard(report: rep, hasTenYearChart: has10Y) {
+                    router.push(.dcaSimulator(initialCode: has10Y ? item.code : "SH000300"))
+                }
+
+                // 3. 6 档全周期「买-持-卖」触发纪律阶梯表
+                DCADisciplineLadderCard(report: rep)
+
+                // 4. 博格公式预期年化收益拆解 + 格雷厄姆安全边际 + 四维机构打分
+                BogleAndFourDimCard(report: rep)
+
+                // 5. 10 年历史估值分位通道图 + 精密统计带（Z-Score / 7 档分位 / 盈亏比）
                 if !peSeries.isEmpty || !pbSeries.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -298,24 +331,59 @@ struct ValuationDetailView: View {
                             height: 250, showIndicators: true, showPeriodStats: true, chartTitle: "\(item.name) \(metricTab == 0 ? "PE" : "PB")"
                         )
                     }.radarCard()
+
+                    if let band = (metricTab == 0 ? (rep.peBand ?? rep.pbBand) : (rep.pbBand ?? rep.peBand)) {
+                        ValuationBandStatsCard(band: band)
+                    }
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("实时估值快照").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("展示蛋卷最新实时 PE/PB 分位、ROE 与股息率；带折线图标的 22 只核心指数附带 10 年历史 PE/PB 分位通道曲线。").font(.system(size: 13)).foregroundStyle(theme.inkSecondary).lineSpacing(3)
+                        Text("实时多维估值锚快照").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("该指数采用最新全市场实时 PE/PB 分位、ROE、股息率与无风险利率利差综合定温；带折线图标的 22 只旗舰宽基/行业指数额外附带 10 年历史 PE/PB 通道与精确分位回归测算。")
+                            .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary).lineSpacing(3.2)
                     }.frame(maxWidth: .infinity, alignment: .leading).radarCard()
                 }
 
+                // 6. 实盘场内主力跟踪 ETF 直达卡（点入直达完整 K 线）
+                LinkedETFsCard(indexName: item.name, etfs: linkedETFs) { etf in
+                    router.push(.universeStockDetail(
+                        symbol: etf.symbol, title: etf.name,
+                        subtitle: "\(etf.fundType) \(etf.code) · 跟踪 \(item.name)",
+                        market: "ETF", currency: "¥", price: etf.price, pct: etf.pct
+                    ))
+                }
+
+                // 7. 基础核心财务指标 4 宫格
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    StatTile(title: "市盈率 PE-TTM", value: Fmt.num(item.pe, digits: 2), suffix: "倍")
+                    StatTile(title: "市盈率 PE-TTM", value: rep.hasPeDistortion ? "失真" : Fmt.num(item.pe, digits: 2), suffix: rep.hasPeDistortion ? "" : "倍")
                     StatTile(title: "市净率 PB", value: Fmt.num(item.pb, digits: 2), suffix: "倍")
                     StatTile(title: "净资产收益率 ROE", value: Fmt.num(item.roe, digits: 2), suffix: "%")
                     StatTile(title: "股息率 Dividend", value: Fmt.num(item.div, digits: 2), suffix: "%")
                 }
+
+                // 8. 专属风控与避坑指南
+                ValuationRiskChecklistCard(warnings: rep.riskWarnings)
             }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 36)
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                UniversalWatchStarButton(item: UniversalWatchItem(
+                    kind: .valuation, key: item.code, title: item.name,
+                    subtitle: "\(item.code) · PE \(Fmt.num(item.pe, digits: 1))",
+                    market: "EVA", currency: "", extraCode: item.code
+                ))
+            }
+        }
+        .onAppear {
+            if linkedETFs.isEmpty {
+                linkedETFs = ValuationDCAEngine.resolveETFs(for: item)
+            }
+            if rep.hasPeDistortion && !pbSeries.isEmpty {
+                metricTab = 1
+            }
+        }
     }
 }

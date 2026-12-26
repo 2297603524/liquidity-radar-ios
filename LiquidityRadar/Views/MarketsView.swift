@@ -13,7 +13,12 @@ struct MarketsView: View {
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
-    @State private var segment: Int = 0 // 0=自选股指, 1=大宗金属, 2=外汇加密, 3=相关性
+    @State private var segment: Int = 0 // 0=分类股指, 1=大宗金属, 2=外汇加密, 3=相关性
+    @State private var indexClassFilter: Int = 0 // 0=全部, 1=宽基指数, 2=行业主题, 3=港股海外
+
+    private let cnBroadIds = ["sh000001", "hs300", "sh000510", "sh000016", "sz399001", "sz399006", "sh000688", "sh000698", "bj899050", "sh000905", "sh000852", "sz399303", "sh000922"]
+    private let cnSectorIds = ["sh000993", "sz399417", "sz399967", "sz399997", "sh000932", "sz399989", "sh000991", "sz399975", "sz399986", "sh000819"]
+    private let overseasIdxIds = ["hkHSI", "hkHSTECH", "nasdaq", "usINX", "usDJI"]
 
     var body: some View {
         Group {
@@ -21,14 +26,24 @@ struct MarketsView: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
-                            options: [(0, "自选股指"), (1, "大宗金属"), (2, "外汇加密"), (3, "相关性")],
+                            options: [(0, "分类股指"), (1, "大宗金属"), (2, "外汇加密"), (3, "相关性")],
                             selection: $segment
                         )
 
                         if segment == 0 {
-                            myWatchlistSection
-                            watchlistGroup(title: "A 股核心宽基（全量日K）", ids: ["sh000001", "hs300", "sz399006", "sh000688", "sh000905", "sh000852", "sh000922"])
-                            watchlistGroup(title: "港股与美股旗舰（全量日K）", ids: ["hkHSI", "hkHSTECH", "nasdaq", "usINX", "usDJI"])
+                            FluidSegmentedBar(
+                                options: [(0, "全部 28"), (1, "宽基 13"), (2, "行业 10"), (3, "港美 5")],
+                                selection: $indexClassFilter
+                            )
+                            if indexClassFilter == 0 || indexClassFilter == 1 {
+                                watchlistGroup(title: "A 股宽基指数 · 含北证50/中证A500/科创100 (13)", ids: cnBroadIds)
+                            }
+                            if indexClassFilter == 0 || indexClassFilter == 2 {
+                                watchlistGroup(title: "A 股核心行业主题指数 · 全量日K (10)", ids: cnSectorIds)
+                            }
+                            if indexClassFilter == 0 || indexClassFilter == 3 {
+                                watchlistGroup(title: "港股与美股旗舰宽基 · 全量日K (5)", ids: overseasIdxIds)
+                            }
                         } else if segment == 1 {
                             goldReserveBanner(d.markets.goldReserve)
                             watchlistGroup(title: "贵金属与全球能源大宗", ids: ["gold", "silver", "goldSilverRatio", "oil", "brent", "natgas"])

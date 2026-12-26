@@ -34,6 +34,8 @@ struct DCAYearRow: Identifiable {
     let normVal: Double
     let smartInv: Double
     let smartVal: Double
+    var avgTempPct: Double = 50.0
+    var realizedCash: Double = 0.0
 }
 
 enum DrillDownTarget: Identifiable {
@@ -1109,28 +1111,40 @@ struct DrillDownSheetView: View {
 
     @ViewBuilder
     private func dcaBreakdownBody(indexName: String, rows: [DCAYearRow]) -> some View {
+        let hasCash = rows.contains { $0.realizedCash > 100 }
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(indexName) · 逐年定投本金与市值对照").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
-            Text("单位：万元 · 严格无未来函数（仅使用当月及之前历史 PE 分位决定定投倍数）").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+            Text("\(indexName) · 逐年定投本金、总资产与温度对照").font(.system(size: 15.5, weight: .bold)).foregroundStyle(theme.ink)
+            Text("单位：万元 · 严格无未来函数（仅使用当月及之前历史估值分位决定扣款与止盈）\(hasCash ? " · 智能总值已含落袋现金池" : "")")
+                .font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineSpacing(2.5)
 
             HStack {
-                Text("年份").frame(width: 44, alignment: .leading)
+                Text("年份").frame(width: 40, alignment: .leading)
+                Text("均温").frame(width: 38, alignment: .trailing)
                 Text("智能本/值").frame(maxWidth: .infinity, alignment: .trailing)
                 Text("普通本/值").frame(maxWidth: .infinity, alignment: .trailing)
-                Text("超额").frame(width: 58, alignment: .trailing)
+                Text("超额").frame(width: 54, alignment: .trailing)
             }
-            .font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.inkMuted)
+            .font(.system(size: 10, weight: .bold)).foregroundStyle(theme.inkMuted)
             .padding(.bottom, 4)
 
             ForEach(rows) { r in
                 let sRet = r.smartInv > 0 ? (r.smartVal / r.smartInv - 1) * 100 : 0
                 let nRet = r.normInv > 0 ? (r.normVal / r.normInv - 1) * 100 : 0
                 let alpha = sRet - nRet
-                HStack {
-                    Text(r.year).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink).frame(width: 44, alignment: .leading)
-                    Text("\(Fmt.num(r.smartInv / 10000, digits: 1))/\(Fmt.num(r.smartVal / 10000, digits: 1))").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.rawGreen).frame(maxWidth: .infinity, alignment: .trailing)
-                    Text("\(Fmt.num(r.normInv / 10000, digits: 1))/\(Fmt.num(r.normVal / 10000, digits: 1))").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkSecondary).frame(maxWidth: .infinity, alignment: .trailing)
-                    Text(Fmt.signed(alpha, digits: 1, suffix: "%")).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(alpha >= 0 ? theme.upRed : theme.downGreen).frame(width: 58, alignment: .trailing)
+                let tCol: Color = r.avgTempPct < 30 ? theme.rawGreen : (r.avgTempPct > 70 ? theme.rawRed : theme.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(r.year).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink).frame(width: 40, alignment: .leading)
+                        Text("\(Int(r.avgTempPct))°").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(tCol).frame(width: 38, alignment: .trailing)
+                        Text("\(Fmt.num(r.smartInv / 10000, digits: 1))/\(Fmt.num(r.smartVal / 10000, digits: 1))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.rawGreen).frame(maxWidth: .infinity, alignment: .trailing)
+                        Text("\(Fmt.num(r.normInv / 10000, digits: 1))/\(Fmt.num(r.normVal / 10000, digits: 1))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary).frame(maxWidth: .infinity, alignment: .trailing)
+                        Text(Fmt.signed(alpha, digits: 1, suffix: "%")).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(alpha >= 0 ? theme.upRed : theme.downGreen).frame(width: 54, alignment: .trailing)
+                    }
+                    if r.realizedCash > 100 {
+                        Text("截至年末止盈现金池累计：¥\(Fmt.num(r.realizedCash / 10000, digits: 2))万（按 2.2% 货基滚存）")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(theme.teal)
+                    }
                 }
                 .padding(.vertical, 5)
                 Divider().overlay(theme.hairline)

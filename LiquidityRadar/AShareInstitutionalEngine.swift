@@ -480,3 +480,332 @@ enum AShareDeepLiveEngine {
         }
     }
 }
+
+
+// MARK: - v11.0 终极 A 股 4 大新增机构级数据表模型与毫秒级 SQLite 查询
+
+struct AShareQuantFactorItem: Identifiable, Hashable {
+    var id: String { code }
+    let code: String
+    let symbol: String
+    let name: String
+    let industry: String
+    let price: Double
+    let pct: Double
+    let mktcapYi: Double
+    let pe: Double
+    let pb: Double
+    let ma20: Double
+    let ma60: Double
+    let ma250: Double
+    let ret5d: Double
+    let ret20d: Double
+    let ret60d: Double
+    let ret1y: Double
+    let rsi14: Double
+    let macdHist: Double
+    let dd52w: Double
+    let volRatio5d: Double
+    let annVol: Double
+    let sharpe: Double
+    let trendState: String
+    let roe3yAvg: Double
+    let profitAccel: Double
+    let peg: Double
+    let divYears: Int
+    let ocfToProfit: Double
+    let upsidePct: Double
+    let riskFlags: Int
+    let riskSummary: String
+    let techScore: Int
+    let fundScore: Int
+    let valScore: Int
+    let growthScore: Int
+    let chipScore: Int
+    let safetyScore: Int
+    let compositeScore: Int
+    let strategyTags: String
+}
+
+struct AShareIndustryStatItem: Identifiable, Hashable {
+    var id: String { industry }
+    let industry: String
+    let stockCount: Int
+    let totalMktcapYi: Double
+    let totalAmountYi: Double
+    let avgPct: Double
+    let upCount: Int
+    let medianPe: Double
+    let medianPb: Double
+    let avgRoe: Double
+    let avgProfitYoy: Double
+    let avgScore: Double
+    let leadCode: String
+    let leadName: String
+    let leadPct: Double
+}
+
+struct AShareInstHoldingItem: Identifiable, Hashable {
+    var id: String { code }
+    let code: String
+    let symbol: String
+    let name: String
+    let reportDate: String
+    let orgCount: Int
+    let fundCount: Int
+    let holdSharesYi: Double
+    let holdMvYi: Double
+    let floatRatioPct: Double
+    let qoqChgPct: Double
+}
+
+struct AShareCashflowQualityItem: Identifiable, Hashable {
+    var id: String { code }
+    let code: String
+    let symbol: String
+    let name: String
+    let reportDate: String
+    let ocfPerShare: Double
+    let ocfToProfit: Double
+    let netMargin: Double
+    let assetTurnover: Double
+    let equityMultiplier: Double
+    let roe: Double
+    let qualityGrade: String
+}
+
+extension UniverseDB {
+
+    private func cleanCode6(_ symbolOrCode: String) -> String {
+        symbolOrCode.lowercased()
+            .replacingOccurrences(of: "sh", with: "")
+            .replacingOccurrences(of: "sz", with: "")
+            .replacingOccurrences(of: "bj", with: "")
+    }
+
+    private func parseQuantRow(_ stmt: OpaquePointer?) -> AShareQuantFactorItem {
+        AShareQuantFactorItem(
+            code: colText(stmt, 0), symbol: colText(stmt, 1), name: colText(stmt, 2), industry: colText(stmt, 3),
+            price: sqlite3_column_double(stmt, 4), pct: sqlite3_column_double(stmt, 5), mktcapYi: sqlite3_column_double(stmt, 6),
+            pe: sqlite3_column_double(stmt, 7), pb: sqlite3_column_double(stmt, 8),
+            ma20: sqlite3_column_double(stmt, 9), ma60: sqlite3_column_double(stmt, 10), ma250: sqlite3_column_double(stmt, 11),
+            ret5d: sqlite3_column_double(stmt, 12), ret20d: sqlite3_column_double(stmt, 13),
+            ret60d: sqlite3_column_double(stmt, 14), ret1y: sqlite3_column_double(stmt, 15),
+            rsi14: sqlite3_column_double(stmt, 16), macdHist: sqlite3_column_double(stmt, 17),
+            dd52w: sqlite3_column_double(stmt, 18), volRatio5d: sqlite3_column_double(stmt, 19),
+            annVol: sqlite3_column_double(stmt, 20), sharpe: sqlite3_column_double(stmt, 21),
+            trendState: colText(stmt, 22), roe3yAvg: sqlite3_column_double(stmt, 23),
+            profitAccel: sqlite3_column_double(stmt, 24), peg: sqlite3_column_double(stmt, 25),
+            divYears: Int(sqlite3_column_int(stmt, 26)), ocfToProfit: sqlite3_column_double(stmt, 27),
+            upsidePct: sqlite3_column_double(stmt, 28), riskFlags: Int(sqlite3_column_int(stmt, 29)),
+            riskSummary: colText(stmt, 30),
+            techScore: Int(sqlite3_column_int(stmt, 31)), fundScore: Int(sqlite3_column_int(stmt, 32)),
+            valScore: Int(sqlite3_column_int(stmt, 33)), growthScore: Int(sqlite3_column_int(stmt, 34)),
+            chipScore: Int(sqlite3_column_int(stmt, 35)), safetyScore: Int(sqlite3_column_int(stmt, 36)),
+            compositeScore: Int(sqlite3_column_int(stmt, 37)), strategyTags: colText(stmt, 38)
+        )
+    }
+
+    func fetchQuantFactor(code symbolOrCode: String) -> AShareQuantFactorItem? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return nil }
+        let code = cleanCode6(symbolOrCode)
+        let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM a_share_quant_factors WHERE code = ? LIMIT 1"
+        var stmt: OpaquePointer?
+        var out: AShareQuantFactorItem? = nil
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, code, -1, transient)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                out = parseQuantRow(stmt)
+            }
+        }
+        sqlite3_finalize(stmt)
+        return out
+    }
+
+    func queryQuantAlphaStocks(strategyTag: String = "全部", industry: String = "", query: String = "", sortBy: String = "composite", limit: Int = 80) -> [AShareQuantFactorItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        var clauses: [String] = ["price > 0"]
+        var binds: [String] = []
+
+        if strategyTag != "全部" && !strategyTag.isEmpty {
+            clauses.append("strategy_tags LIKE ?")
+            binds.append("%\(strategyTag)%")
+        }
+        if !industry.isEmpty {
+            clauses.append("industry LIKE ?")
+            binds.append("%\(industry)%")
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            clauses.append("(code LIKE ? OR name LIKE ? OR industry LIKE ?)")
+            let p = "%\(q)%"
+            binds.append(contentsOf: [p, p, p])
+        }
+
+        let orderBy: String
+        switch sortBy {
+        case "growth":   orderBy = "growth_score DESC, profit_accel DESC"
+        case "val":      orderBy = "val_score DESC, pe ASC"
+        case "upside":   orderBy = "upside_pct DESC, composite_score DESC"
+        case "chip":     orderBy = "chip_score DESC, composite_score DESC"
+        case "risk":     orderBy = "risk_flags DESC, safety_score ASC"
+        case "mktcap":   orderBy = "mktcap_yi DESC"
+        default:         orderBy = "composite_score DESC, mktcap_yi DESC"
+        }
+
+        let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM a_share_quant_factors WHERE \(clauses.joined(separator: " AND ")) ORDER BY \(orderBy) LIMIT \(limit)"
+        var stmt: OpaquePointer?
+        var out: [AShareQuantFactorItem] = []
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            for (idx, b) in binds.enumerated() {
+                sqlite3_bind_text(stmt, Int32(idx + 1), b, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(parseQuantRow(stmt))
+            }
+        }
+        sqlite3_finalize(stmt)
+        return out
+    }
+
+    func fetchIndustryStats(query: String = "", sortBy: String = "score", limit: Int = 130) -> [AShareIndustryStatItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let whereSql = q.isEmpty ? "" : "WHERE industry LIKE ? OR lead_name LIKE ?"
+        let orderSql: String
+        switch sortBy {
+        case "pct":    orderSql = "avg_pct DESC"
+        case "peAsc":  orderSql = "CASE WHEN median_pe > 0 THEN median_pe ELSE 999 END ASC"
+        case "roe":    orderSql = "avg_roe DESC"
+        case "mktcap": orderSql = "total_mktcap_yi DESC"
+        case "amount": orderSql = "total_amount_yi DESC"
+        default:       orderSql = "avg_score DESC, total_mktcap_yi DESC"
+        }
+        let sql = "SELECT industry,stock_count,total_mktcap_yi,total_amount_yi,avg_pct,up_count,median_pe,median_pb,avg_roe,avg_profit_yoy,avg_score,lead_code,lead_name,lead_pct FROM a_share_industry_stats \(whereSql) ORDER BY \(orderSql) LIMIT \(limit)"
+        var stmt: OpaquePointer?
+        var out: [AShareIndustryStatItem] = []
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            if !q.isEmpty {
+                let p = "%\(q)%"
+                sqlite3_bind_text(stmt, 1, p, -1, transient)
+                sqlite3_bind_text(stmt, 2, p, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(AShareIndustryStatItem(
+                    industry: colText(stmt, 0), stockCount: Int(sqlite3_column_int(stmt, 1)),
+                    totalMktcapYi: sqlite3_column_double(stmt, 2), totalAmountYi: sqlite3_column_double(stmt, 3),
+                    avgPct: sqlite3_column_double(stmt, 4), upCount: Int(sqlite3_column_int(stmt, 5)),
+                    medianPe: sqlite3_column_double(stmt, 6), medianPb: sqlite3_column_double(stmt, 7),
+                    avgRoe: sqlite3_column_double(stmt, 8), avgProfitYoy: sqlite3_column_double(stmt, 9),
+                    avgScore: sqlite3_column_double(stmt, 10), leadCode: colText(stmt, 11),
+                    leadName: colText(stmt, 12), leadPct: sqlite3_column_double(stmt, 13)
+                ))
+            }
+        }
+        sqlite3_finalize(stmt)
+        return out
+    }
+
+    func fetchIndustryStat(industry: String) -> AShareIndustryStatItem? {
+        let exact = fetchIndustryStats(query: industry, sortBy: "mktcap", limit: 10)
+        return exact.first(where: { $0.industry == industry }) ?? exact.first
+    }
+
+    func fetchIndustryMembers(industry: String, sortBy: String = "score", limit: Int = 40) -> [AShareQuantFactorItem] {
+        let exact = queryQuantAlphaStocks(strategyTag: "全部", industry: industry, sortBy: sortBy, limit: limit)
+        if !exact.isEmpty { return exact }
+        let kw = String(industry.prefix(2))
+        return kw.count >= 2 ? queryQuantAlphaStocks(strategyTag: "全部", industry: kw, sortBy: sortBy, limit: limit) : []
+    }
+
+    func fetchInstHoldings(query: String = "", limit: Int = 150) -> [AShareInstHoldingItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let whereSql = q.isEmpty ? "" : "WHERE code LIKE ? OR name LIKE ?"
+        let sql = "SELECT code,symbol,name,report_date,org_count,fund_count,hold_shares_yi,hold_mv_yi,float_ratio_pct,qoq_chg_pct FROM a_share_inst_holdings \(whereSql) ORDER BY org_count DESC, hold_mv_yi DESC LIMIT \(limit)"
+        var stmt: OpaquePointer?
+        var out: [AShareInstHoldingItem] = []
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            if !q.isEmpty {
+                let p = "%\(q)%"
+                sqlite3_bind_text(stmt, 1, p, -1, transient)
+                sqlite3_bind_text(stmt, 2, p, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(AShareInstHoldingItem(
+                    code: colText(stmt, 0), symbol: colText(stmt, 1), name: colText(stmt, 2),
+                    reportDate: colText(stmt, 3), orgCount: Int(sqlite3_column_int(stmt, 4)),
+                    fundCount: Int(sqlite3_column_int(stmt, 5)), holdSharesYi: sqlite3_column_double(stmt, 6),
+                    holdMvYi: sqlite3_column_double(stmt, 7), floatRatioPct: sqlite3_column_double(stmt, 8),
+                    qoqChgPct: sqlite3_column_double(stmt, 9)
+                ))
+            }
+        }
+        sqlite3_finalize(stmt)
+        return out
+    }
+
+    func fetchCashflowQuality(code symbolOrCode: String) -> AShareCashflowQualityItem? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return nil }
+        let code = cleanCode6(symbolOrCode)
+        let sql = "SELECT code,symbol,name,report_date,ocf_per_share,ocf_to_profit,net_margin,asset_turnover,equity_multiplier,roe,quality_grade FROM a_share_cashflow_quality WHERE code = ? LIMIT 1"
+        var stmt: OpaquePointer?
+        var out: AShareCashflowQualityItem? = nil
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, code, -1, transient)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                out = AShareCashflowQualityItem(
+                    code: colText(stmt, 0), symbol: colText(stmt, 1), name: colText(stmt, 2),
+                    reportDate: colText(stmt, 3), ocfPerShare: sqlite3_column_double(stmt, 4),
+                    ocfToProfit: sqlite3_column_double(stmt, 5), netMargin: sqlite3_column_double(stmt, 6),
+                    assetTurnover: sqlite3_column_double(stmt, 7), equityMultiplier: sqlite3_column_double(stmt, 8),
+                    roe: sqlite3_column_double(stmt, 9), qualityGrade: colText(stmt, 10)
+                )
+            }
+        }
+        sqlite3_finalize(stmt)
+        return out
+    }
+
+    func queryCashflowQualityList(gradeFilter: String = "全部", query: String = "", limit: Int = 120) -> [AShareCashflowQualityItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        var clauses: [String] = ["1=1"]
+        var binds: [String] = []
+        if gradeFilter != "全部" {
+            clauses.append("quality_grade = ?")
+            binds.append(gradeFilter)
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            clauses.append("(code LIKE ? OR name LIKE ?)")
+            let p = "%\(q)%"
+            binds.append(contentsOf: [p, p])
+        }
+        let orderSql = gradeFilter == "纸面利润预警" ? "ocf_to_profit ASC, roe DESC" : "roe DESC, ocf_to_profit DESC"
+        let sql = "SELECT code,symbol,name,report_date,ocf_per_share,ocf_to_profit,net_margin,asset_turnover,equity_multiplier,roe,quality_grade FROM a_share_cashflow_quality WHERE \(clauses.joined(separator: " AND ")) ORDER BY \(orderSql) LIMIT \(limit)"
+        var stmt: OpaquePointer?
+        var out: [AShareCashflowQualityItem] = []
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            for (idx, b) in binds.enumerated() {
+                sqlite3_bind_text(stmt, Int32(idx + 1), b, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(AShareCashflowQualityItem(
+                    code: colText(stmt, 0), symbol: colText(stmt, 1), name: colText(stmt, 2),
+                    reportDate: colText(stmt, 3), ocfPerShare: sqlite3_column_double(stmt, 4),
+                    ocfToProfit: sqlite3_column_double(stmt, 5), netMargin: sqlite3_column_double(stmt, 6),
+                    assetTurnover: sqlite3_column_double(stmt, 7), equityMultiplier: sqlite3_column_double(stmt, 8),
+                    roe: sqlite3_column_double(stmt, 9), qualityGrade: colText(stmt, 10)
+                ))
+            }
+        }
+        sqlite3_finalize(stmt)
+        return out
+    }
+}

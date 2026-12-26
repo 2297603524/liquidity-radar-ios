@@ -1,0 +1,636 @@
+import SwiftUI
+import UIKit
+
+// MARK: - 全局可复用一键加自选星标按钮（覆盖全 App 8,000+ 标的/宏观/估值/板块）
+
+struct UniversalWatchStarButton: View {
+    @EnvironmentObject private var store: MarketStore
+    @Environment(\.radarTheme) private var theme
+    let item: UniversalWatchItem
+
+    private var watched: Bool {
+        store.isUniversalWatched(kind: item.kind, key: item.key)
+    }
+
+    var body: some View {
+        Button {
+            RadarHaptics.light()
+            store.toggleUniversalWatch(item)
+        } label: {
+            Image(systemName: watched ? "star.fill" : "star")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(watched ? theme.accent : theme.inkMuted)
+        }
+        .accessibilityLabel(watched ? "移出自选" : "加入自选")
+    }
+}
+
+// MARK: - 底部导航栏「自选」全宇宙自选中心 Tab（A股 / ETF / 估值指数 / 宏观跨资产 / 全球 / 行业概念全打通）
+
+struct WatchlistTabView: View {
+    @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.radarTheme) private var theme
+    @Binding var activeSheet: ActiveProSheet?
+
+    @State private var selectedFilter: String = "全部"
+    @State private var sortMode: Int = 0 // 0=自定义顺序, 1=涨幅↓, 2=跌幅↑, 3=按类别
+    @State private var showAddSheet: Bool = false
+    @State private var isEditingOrder: Bool = false
+    @State private var quantScores: [String: (score: Int, riskFlags: Int, industry: String)] = [:]
+
+    private let filterTabs: [String] = ["全部", "A股", "ETF", "估值", "宏观", "全球", "板块"]
+
+    private var filteredItems: [UniversalWatchItem] {
+        let base = store.universalWatchlist.filter { it in
+            selectedFilter == "全部" || it.kind.shortLabel == selectedFilter
+        }
+        switch sortMode {
+        case 1: return base.sorted { (changePct(for: $0) ?? -999) > (changePct(for: $1) ?? -999) }
+        case 2: return base.sorted { (changePct(for: $0) ?? 999) < (changePct(for: $1) ?? 999) }
+        case 3: return base.sorted { $0.kind.rawValue < $1.kind.rawValue }
+        default: return base
+        }
+    }
+
+    private func changePct(for item: UniversalWatchItem) -> Double? {
+        switch item.kind {
+        case .catalog:
+            return store.series(for: item.key).dayPct
+        case .stock, .etf, .global:
+            if let live = store.liveQuote(for: item.key) { return live.pct }
+            if item.kind == .stock, let st = UniverseDB.shared.queryCNStocks(query: item.extraCode.isEmpty ? item.key : item.extraCode, preset: .hotAmount, sort: .amountDesc, limit: 1).first {
+                return st.pct
+            }
+            if item.kind == .etf, let fn = UniverseDB.shared.queryCNFunds(query: item.extraCode.isEmpty ? item.key : item.extraCode, limit: 1).first {
+                return fn.pct
+            }
+            if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: item.key).first {
+                return u.pct1d
+            }
+            return nil
+        case .sector:
+            guard let tf = store.data?.capital.titanFlow else { return nil }
+            let list = item.isConcept ? tf.concepts : tf.industriesAll
+            if let hit = list.first(where: { $0.name == item.title || $0.code == item.extraCode }) {
+                return hit.pct
+            }
+            return UniverseDB.shared.fetchIndustryStat(industry: item.title)?.avgPct
+        case .valuation:
+            return nil
+        }
+    }
+
+    private func openWatchItem(_ item: UniversalWatchItem) {
+        switch item.kind {
+        case .catalog:
+            router.push(.assetDetail(id: item.key))
+        case .valuation:
+            router.push(.valuationDetail(code: item.key))
+        case .sector:
+            router.push(.sectorDetail(code: item.extraCode, name: item.title, isConcept: item.isConcept))
+        case .stock, .etf, .global:
+            let live = store.liveQuote(for: item.key)
+            let px = live?.price ?? 0
+            let pct = live?.pct ?? 0
+            router.push(.universeStockDetail(
+                symbol: item.key, title: item.title,
+                subtitle: item.subtitle.isEmpty ? item.kind.rawValue : item.subtitle,
+                market: item.market, currency: item.currency, price: px, pct: pct
+            ))
+        }
+    }
+
+    private func refreshWatchQuotes() async {
+        let targets: [(String, String)] = store.universalWatchlist.compactMap { it in
+            switch it.kind {
+            case .stock:  return (it.key, "CN")
+            case .etf:    return (it.key, "ETF")
+            case .global: return (it.key, it.market)
+            default:      return nil
+            }
+        }
+        if !targets.isEmpty {
+            await store.refreshLiveBatchQuotes(symbols: targets)
+        }
+    }
+
+    private func reloadQuantMeta() {
+        let codes = store.universalWatchlist.filter { $0.kind == .stock }.map { it -> String in
+            let raw = it.extraCode.isEmpty ? it.key : it.extraCode
+            return raw.lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
+        }
+        var map: [String: (Int, Int, String)] = [:]
+        for c in codes {
+            if let qf = UniverseDB.shared.fetchQuantFactor(code: c) {
+                map[c] = (qf.compositeScore, qf.riskFlags, qf.industry)
+            }
+        }
+        quantScores = map
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 13) {
+                summaryHeroCard
+
+                // 类型分组筛选条
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(filterTabs, id: \.self) { tab in
+                            let active = selectedFilter == tab
+                            let cnt = tab == "全部" ? store.universalWatchlist.count : store.universalWatchlist.filter { $0.kind.shortLabel == tab }.count
+                            Button {
+                                RadarHaptics.selection()
+                                selectedFilter = tab
+                            } label: {
+                                Text(cnt > 0 ? "\(tab) \(cnt)" : tab)
+                                    .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                                    .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                    .padding(.horizontal, 11).padding(.vertical, 6.5)
+                                    .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                // 排序与快捷管理栏
+                HStack(spacing: 8) {
+                    Menu {
+                        Button("默认自定义顺序") { sortMode = 0 }
+                        Button("今日涨幅（高→低）") { sortMode = 1 }
+                        Button("今日跌幅（低→高）") { sortMode = 2 }
+                        Button("按资产类别分组") { sortMode = 3 }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.up.arrow.down")
+                            Text(["默认排序", "涨幅优先", "跌幅优先", "分类排序"][sortMode])
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.inkSecondary)
+                        .padding(.horizontal, 10).padding(.vertical, 6.5)
+                        .background(Capsule().fill(theme.cardSecondary))
+                    }
+
+                    Button {
+                        RadarHaptics.light()
+                        isEditingOrder.toggle()
+                    } label: {
+                        Text(isEditingOrder ? "完成管理" : "管理自选")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(isEditingOrder ? theme.onAccent : theme.inkSecondary)
+                            .padding(.horizontal, 10).padding(.vertical, 6.5)
+                            .background(Capsule().fill(isEditingOrder ? theme.accent : theme.cardSecondary))
+                    }.buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        RadarHaptics.light()
+                        showAddSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.circle.fill")
+                            Text("添加任意指标")
+                        }
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(theme.onAccent)
+                        .padding(.horizontal, 11).padding(.vertical, 6.5)
+                        .background(Capsule().fill(theme.accent))
+                    }
+                    .buttonStyle(ScalePressStyle())
+                }
+
+                // 自选列表主体
+                let rows = filteredItems
+                if rows.isEmpty {
+                    RadarEmptyStateView(
+                        icon: "star.slash",
+                        title: selectedFilter == "全部" ? "自选池暂无标的" : "该分类下暂无自选",
+                        message: "支持将全市场 5,504 只 A 股、2,041 只 ETF、63 只估值指数、45 项宏观指标、527 只全球旗舰及 129 个行业全部加入自选。",
+                        primaryTitle: "搜索添加自选标的",
+                        primaryAction: { showAddSheet = true },
+                        secondaryTitle: selectedFilter == "全部" ? "恢复 12 项旗舰推荐" : nil,
+                        secondaryAction: selectedFilter == "全部" ? { store.restoreDefaultWatchlist() } : nil
+                    )
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { idx, item in
+                            watchRow(item)
+                            if idx < rows.count - 1 {
+                                Divider().overlay(theme.hairline).padding(.leading, 14)
+                            }
+                        }
+                    }
+                    .radarCard(padding: 0)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 118)
+        }
+        .background(AmbientCanvasBackground())
+        .navigationTitle("全市场自选")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RadarToolbarControls(activeSheet: $activeSheet)
+            }
+        }
+        .refreshable {
+            await store.refreshAll(silent: false)
+            await refreshWatchQuotes()
+            reloadQuantMeta()
+        }
+        .onAppear {
+            reloadQuantMeta()
+            Task { await refreshWatchQuotes() }
+        }
+        .onChange(of: store.universalWatchlist.count) { _ in
+            reloadQuantMeta()
+            Task { await refreshWatchQuotes() }
+        }
+        .sheet(isPresented: $showAddSheet) {
+            UniversalAddWatchSheet()
+                .environmentObject(store)
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(theme.colorScheme)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
+        }
+    }
+
+    private var summaryHeroCard: some View {
+        let all = store.universalWatchlist
+        let chgs = all.compactMap { changePct(for: $0) }
+        let upCnt = chgs.filter { $0 > 0.001 }.count
+        let dnCnt = chgs.filter { $0 < -0.001 }.count
+        let stockCnt = all.filter { $0.kind == .stock || $0.kind == .etf }.count
+        let macroCnt = all.filter { $0.kind == .catalog || $0.kind == .valuation }.count
+        let hits = store.triggeredAlerts.count
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("我的全宇宙自选组合").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("A股/ETF \(stockCnt) · 宏观/估值 \(macroCnt) · 共 \(all.count) 项")
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                }
+                Spacer()
+                Button {
+                    router.presentModal(.alertCenter)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: hits > 0 ? "bell.badge.fill" : "bell")
+                        Text(hits > 0 ? "触发 \(hits)" : "预警")
+                    }
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(hits > 0 ? theme.rawRed : theme.accent)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(Capsule().fill((hits > 0 ? theme.rawRed : theme.accent).opacity(0.14)))
+                }.buttonStyle(.plain)
+            }
+
+            HStack(spacing: 7) {
+                statMini("上涨", "\(upCnt) 项", theme.upRed)
+                statMini("下跌", "\(dnCnt) 项", theme.downGreen)
+                statMini("A股量化均分", quantScores.isEmpty ? "—" : "\(quantScores.values.map(\.score).reduce(0, +) / max(1, quantScores.count))分", theme.accent)
+                Button {
+                    router.push(.aShareAlphaCenter(initialTab: 0))
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("A股阿尔法").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+                        Text("选股雷达 →").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.blue)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8).padding(.vertical, 7)
+                    .liquidGlassInset(cornerRadius: 9)
+                }.buttonStyle(.plain)
+            }
+        }
+        .radarCard(padding: 13, highlight: true)
+    }
+
+    @ViewBuilder
+    private func watchRow(_ item: UniversalWatchItem) -> some View {
+        let code6 = (item.extraCode.isEmpty ? item.key : item.extraCode)
+            .lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
+        HStack(spacing: 10) {
+            if isEditingOrder {
+                VStack(spacing: 6) {
+                    Button {
+                        RadarHaptics.light()
+                        store.pinUniversalWatchToTop(id: item.id)
+                    } label: {
+                        Image(systemName: "arrow.up.to.line.circle.fill")
+                            .font(.system(size: 18)).foregroundStyle(theme.accent)
+                    }.buttonStyle(.plain)
+                    Button {
+                        RadarHaptics.medium()
+                        store.removeUniversalWatch(id: item.id)
+                    } label: {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.system(size: 18)).foregroundStyle(theme.rawRed)
+                    }.buttonStyle(.plain)
+                }
+            }
+
+            Button {
+                openWatchItem(item)
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(item.kind.shortLabel)
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(badgeColor(for: item.kind))
+                                .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+                                .background(Capsule().fill(badgeColor(for: item.kind).opacity(0.14)))
+                            Text(item.title)
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                            if item.kind == .stock, let qm = quantScores[code6] {
+                                Text("\(qm.score)分")
+                                    .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                                    .foregroundStyle(qm.score >= 70 ? theme.upRed : (qm.score <= 45 ? theme.downGreen : theme.accent))
+                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                    .background(Capsule().fill(theme.cardSecondary))
+                            }
+                        }
+                        Text(rowSubtitle(item, code6: code6))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(theme.inkMuted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    rowRightValue(item)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(theme.inkMuted.opacity(0.5))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 11.5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func rowSubtitle(_ item: UniversalWatchItem, code6: String) -> String {
+        switch item.kind {
+        case .valuation:
+            if let eva = store.data?.eva.items.first(where: { $0.code == item.key }) {
+                let rep = ValuationDCAEngine.analyze(item: eva, snapshot: store.data)
+                return "PE \(rep.hasPeDistortion ? "失真" : Fmt.num(eva.pe, digits: 1)) · 息 \(Fmt.num(eva.div, digits: 2))% · \(rep.stage.title)"
+            }
+            return item.key
+        case .stock:
+            if let qm = quantScores[code6] {
+                return "\(code6) · \(qm.industry) · \(qm.riskFlags == 0 ? "排雷全绿" : "\(qm.riskFlags)项风控预警")"
+            }
+            return item.subtitle.isEmpty ? code6 : item.subtitle
+        case .catalog:
+            return store.asset(for: item.key)?.subtitle ?? item.subtitle
+        default:
+            return item.subtitle.isEmpty ? item.key : item.subtitle
+        }
+    }
+
+    @ViewBuilder
+    private func rowRightValue(_ item: UniversalWatchItem) -> some View {
+        switch item.kind {
+        case .valuation:
+            if let eva = store.data?.eva.items.first(where: { $0.code == item.key }) {
+                let rep = ValuationDCAEngine.analyze(item: eva, snapshot: store.data)
+                let col: Color = rep.stage.tone > 0 ? theme.rawGreen : (rep.stage.tone < 0 ? theme.rawRed : theme.accent)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("\(Fmt.num(rep.temperature, digits: 1))°")
+                        .font(.system(size: 14.5, weight: .heavy, design: .monospaced)).foregroundStyle(col)
+                    Text(rep.baseMultiplier <= 0.01 ? "止盈" : "\(Fmt.num(rep.baseMultiplier, digits: 1))× 定投")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                }
+            } else {
+                Text("—").font(.system(size: 13, design: .monospaced)).foregroundStyle(theme.inkMuted)
+            }
+
+        case .catalog:
+            let s = store.series(for: item.key)
+            let dest = store.asset(for: item.key)
+            let pct = s.dayPct
+            let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(Fmt.num(s.last?.value, digits: dest?.digits ?? 2) + (dest?.unit ?? ""))
+                    .font(.system(size: 14.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                if let p = pct {
+                    Text(Fmt.signed(p, digits: 2, suffix: "%"))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(dir > 0 ? theme.upRed : (dir < 0 ? theme.downGreen : theme.inkMuted))
+                }
+            }
+
+        case .sector:
+            let stat = UniverseDB.shared.fetchIndustryStat(industry: item.title)
+            let liveRow = (item.isConcept ? store.data?.capital.titanFlow?.concepts : store.data?.capital.titanFlow?.industriesAll)?
+                .first(where: { $0.name == item.title || $0.code == item.extraCode })
+            let pct = liveRow?.pct ?? stat?.avgPct ?? 0
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(liveRow.map { Fmt.signed($0.netYi, digits: 2, suffix: "亿") } ?? "\(stat?.stockCount ?? 0)股")
+                    .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle((liveRow?.netYi ?? 0) >= 0 ? theme.upRed : theme.downGreen)
+                Text(Fmt.signed(pct, digits: 2, suffix: "%"))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(pct >= 0 ? theme.upRed : theme.downGreen)
+            }
+
+        case .stock, .etf, .global:
+            let live = store.liveQuote(for: item.key)
+            let fallbackPx: Double = {
+                if let lp = live?.price { return lp }
+                if item.kind == .stock {
+                    return UniverseDB.shared.queryCNStocks(query: item.extraCode.isEmpty ? item.key : item.extraCode, preset: .hotAmount, sort: .amountDesc, limit: 1).first?.price ?? 0
+                }
+                if item.kind == .etf {
+                    return UniverseDB.shared.queryCNFunds(query: item.extraCode.isEmpty ? item.key : item.extraCode, limit: 1).first?.price ?? 0
+                }
+                return UniverseDB.shared.queryUniverseAssets(market: "ALL", query: item.key).first?.price ?? 0
+            }()
+            let pct = changePct(for: item) ?? 0
+            let digits = item.kind == .etf ? 3 : 2
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(fallbackPx > 0 ? "\(item.currency)\(Fmt.num(fallbackPx, digits: digits))" : "—")
+                    .font(.system(size: 14.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                Text(Fmt.signed(pct, digits: 2, suffix: "%"))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(pct > 0 ? theme.upRed : (pct < 0 ? theme.downGreen : theme.inkMuted))
+            }
+        }
+    }
+
+    private func badgeColor(for kind: WatchAssetKind) -> Color {
+        switch kind {
+        case .stock:     return theme.upRed
+        case .etf:       return theme.blue
+        case .valuation: return theme.rawGreen
+        case .catalog:   return theme.accent
+        case .global:    return theme.purple
+        case .sector:    return theme.teal
+        }
+    }
+
+    private func statMini(_ t: String, _ v: String, _ col: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(t).font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+            Text(v).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(col).lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .liquidGlassInset(cornerRadius: 9)
+    }
+}
+
+// MARK: - 全宇宙 8,000+ 标的秒搜添加自选 Sheet（支持所有 A股/ETF/63估值/45宏观/527全球/129行业）
+
+struct UniversalAddWatchSheet: View {
+    @EnvironmentObject private var store: MarketStore
+    @Environment(\.radarTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var query: String = ""
+    @State private var tab: Int = 0 // 0=A股, 1=ETF, 2=63估值, 3=45宏观, 4=全球, 5=行业概念
+
+    private var qTrim: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(theme.inkMuted)
+                    TextField("搜全市场 8,000+ 标的（代码/简称/宏观/指数/行业）", text: $query)
+                        .font(.system(size: 14)).foregroundStyle(theme.ink).autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .liquidGlassInset(cornerRadius: 12)
+                .padding(.horizontal, 16)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach([(0, "A股 5504"), (1, "ETF 2041"), (2, "估值 63"), (3, "宏观 45"), (4, "全球 527"), (5, "行业 129")], id: \.0) { idx, title in
+                            let active = tab == idx
+                            Button {
+                                RadarHaptics.selection()
+                                tab = idx
+                            } label: {
+                                Text(title)
+                                    .font(.system(size: 12, weight: active ? .bold : .medium))
+                                    .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                    .padding(.horizontal, 11).padding(.vertical, 6.5)
+                                    .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                List {
+                    switch tab {
+                    case 0:
+                        let stocks = UniverseDB.shared.queryCNStocks(query: qTrim, preset: .hotAmount, sort: .amountDesc, limit: 60)
+                        ForEach(stocks) { st in
+                            addRow(UniversalWatchItem(
+                                kind: .stock, key: st.symbol, title: st.name,
+                                subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏")",
+                                market: "CN", currency: "¥", extraCode: st.code
+                            ))
+                        }
+                    case 1:
+                        let funds = UniverseDB.shared.queryCNFunds(query: qTrim, limit: 60)
+                        ForEach(funds) { fn in
+                            addRow(UniversalWatchItem(
+                                kind: .etf, key: fn.symbol, title: fn.name,
+                                subtitle: "\(fn.fundType) \(fn.code) · 日额 \(Fmt.num(fn.amountYi, digits: 2))亿",
+                                market: "ETF", currency: "¥", extraCode: fn.code
+                            ))
+                        }
+                    case 2:
+                        let evas = (store.data?.eva.items ?? []).filter {
+                            qTrim.isEmpty || $0.name.localizedCaseInsensitiveContains(qTrim) || $0.code.localizedCaseInsensitiveContains(qTrim)
+                        }
+                        ForEach(evas) { ev in
+                            addRow(UniversalWatchItem(
+                                kind: .valuation, key: ev.code, title: ev.name,
+                                subtitle: "\(ev.code) · PE \(Fmt.num(ev.pe, digits: 1)) · 息 \(Fmt.num(ev.div, digits: 2))%",
+                                market: "EVA", currency: "", extraCode: ev.code
+                            ))
+                        }
+                    case 3:
+                        let cats = MarketStore.catalog.filter {
+                            qTrim.isEmpty || $0.title.localizedCaseInsensitiveContains(qTrim) || $0.subtitle.localizedCaseInsensitiveContains(qTrim) || $0.id.localizedCaseInsensitiveContains(qTrim)
+                        }
+                        ForEach(cats) { d in
+                            addRow(UniversalWatchItem(
+                                kind: .catalog, key: d.id, title: d.title,
+                                subtitle: d.subtitle, market: "MACRO", currency: d.unit
+                            ))
+                        }
+                    case 4:
+                        let globals = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: qTrim, sortBy: "trend").prefix(60)
+                        ForEach(Array(globals)) { u in
+                            let cur: String = (u.market == "US" || u.market == "CRYPTO") ? "$" : (u.market == "HK" ? "HK$" : "¥")
+                            addRow(UniversalWatchItem(
+                                kind: .global, key: u.symbol, title: u.name,
+                                subtitle: "\(u.market) · \(u.sector) · \(u.signalTag)",
+                                market: u.market, currency: cur, extraCode: u.symbol
+                            ))
+                        }
+                    default:
+                        let inds = UniverseDB.shared.fetchIndustryStats(query: qTrim, sortBy: "score", limit: 80)
+                        ForEach(inds) { ind in
+                            addRow(UniversalWatchItem(
+                                kind: .sector, key: ind.industry, title: ind.industry,
+                                subtitle: "\(ind.stockCount)只成分股 · 中位PE \(Fmt.num(ind.medianPe, digits: 1)) · 均ROE \(Fmt.num(ind.avgRoe, digits: 1))%",
+                                market: "SECTOR", currency: "", extraCode: ind.industry, isConcept: false
+                            ))
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            .padding(.top, 8)
+            .background(AmbientCanvasBackground())
+            .navigationTitle("添加任意指标至自选")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }.fontWeight(.bold)
+                }
+            }
+        }
+    }
+
+    private func addRow(_ item: UniversalWatchItem) -> some View {
+        let watched = store.isUniversalWatched(kind: item.kind, key: item.key)
+        return Button {
+            RadarHaptics.light()
+            store.toggleUniversalWatch(item)
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(item.title).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                    Text(item.subtitle).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: watched ? "star.fill" : "star")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(watched ? theme.accent : theme.inkMuted.opacity(0.6))
+            }
+            .padding(.vertical, 3)
+        }
+        .listRowBackground(theme.glassListRow)
+    }
+}

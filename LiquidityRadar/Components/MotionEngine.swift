@@ -3,41 +3,12 @@ import UIKit
 
 // MARK: - 120Hz ProMotion 旗舰动效组件库（纯 GPU 加速 · 零滚动阻塞 · 尊重减弱动态效果）
 
-/// Apple Stocks 同款图表从左到右丝滑扫掠显现（切换周期或首次呈现时触发）
+/// 零遮罩直出（避免 ScrollView 内对 Swift Charts 施加 GeometryReader + mask 离屏重绘导致掉帧）
 struct ChartRevealModifier<T: Equatable>: ViewModifier {
     let trigger: T
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var progress: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
-            .mask(
-                GeometryReader { geo in
-                    Rectangle()
-                        .frame(width: max(0, geo.size.width * progress), height: geo.size.height + 24)
-                        .offset(y: -12)
-                }
-            )
-            .onAppear {
-                if reduceMotion {
-                    progress = 1
-                } else {
-                    progress = 0.01
-                    withAnimation(.spring(response: 0.48, dampingFraction: 0.88)) {
-                        progress = 1
-                    }
-                }
-            }
-            .onChange(of: trigger) { _ in
-                if reduceMotion {
-                    progress = 1
-                } else {
-                    progress = 0.08
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                        progress = 1
-                    }
-                }
-            }
     }
 }
 
@@ -47,12 +18,11 @@ extension View {
     }
 }
 
-/// 120Hz 弹性水平资金流 / 权重进度条（支持切换方向时丝滑形变）
+/// 120Hz 轻量水平资金流 / 权重进度条（零 onAppear 动画重排，丝滑 120fps）
 struct AnimatedFlowBar: View {
     let ratio: Double // 0...1
     let color: Color
     var height: CGFloat = 5.5
-    @State private var shownRatio: Double = 0
 
     private var clamped: Double { min(max(ratio, 0.02), 1.0) }
 
@@ -62,35 +32,18 @@ struct AnimatedFlowBar: View {
                 Capsule()
                     .fill(color.opacity(0.14))
                 Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [color.opacity(0.75), color],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(6, geo.size.width * shownRatio))
+                    .fill(color)
+                    .frame(width: max(6, geo.size.width * clamped))
             }
         }
         .frame(height: height)
-        .onAppear {
-            withAnimation(RadarMotion.hero) {
-                shownRatio = clamped
-            }
-        }
-        .onChange(of: ratio) { _ in
-            withAnimation(RadarMotion.fluid) {
-                shownRatio = clamped
-            }
-        }
     }
 }
 
-/// A 股红绿涨跌宽度丝滑动态对比条
+/// A 股红绿涨跌宽度轻量对比条（零滚动入屏重排）
 struct AnimatedBreadthBar: View {
     @Environment(\.radarTheme) private var theme
     let upRatio: Double // 0...100
-    @State private var animatedUp: Double = 50
 
     private var clamped: Double { min(max(upRatio, 4), 96) / 100.0 }
 
@@ -98,35 +51,13 @@ struct AnimatedBreadthBar: View {
         GeometryReader { geo in
             HStack(spacing: 2.5) {
                 Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [theme.upRed.opacity(0.85), theme.upRed],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(8, geo.size.width * animatedUp))
+                    .fill(theme.upRed)
+                    .frame(width: max(8, geo.size.width * clamped))
                 Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [theme.downGreen, theme.downGreen.opacity(0.82)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
+                    .fill(theme.downGreen)
             }
         }
         .frame(height: 7.5)
-        .onAppear {
-            withAnimation(RadarMotion.hero) {
-                animatedUp = clamped
-            }
-        }
-        .onChange(of: upRatio) { _ in
-            withAnimation(RadarMotion.fluid) {
-                animatedUp = clamped
-            }
-        }
     }
 }
 

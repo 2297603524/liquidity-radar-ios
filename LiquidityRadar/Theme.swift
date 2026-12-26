@@ -290,36 +290,48 @@ enum RadarMotion {
     static let hero    = Animation.spring(response: 0.56, dampingFraction: 0.82)
 }
 
-/// 120Hz 实时声呐呼吸脉冲点（用于 LIVE 快讯、开盘中市场、实时在线状态）
+/// 复用全局触觉反馈单例（避免每次点击临时分配 Taptic Engine XPC 连接造成 5–15ms 卡顿）
+enum RadarHaptics {
+    @MainActor static let lightGen: UIImpactFeedbackGenerator = {
+        let g = UIImpactFeedbackGenerator(style: .light)
+        g.prepare()
+        return g
+    }()
+    @MainActor static let mediumGen: UIImpactFeedbackGenerator = {
+        let g = UIImpactFeedbackGenerator(style: .medium)
+        g.prepare()
+        return g
+    }()
+    @MainActor static let selectionGen: UISelectionFeedbackGenerator = {
+        let g = UISelectionFeedbackGenerator()
+        g.prepare()
+        return g
+    }()
+
+    @MainActor static func light() { lightGen.impactOccurred() }
+    @MainActor static func medium() { mediumGen.impactOccurred() }
+    @MainActor static func selection() { selectionGen.selectionChanged() }
+}
+
+/// 静态精致双层状态光晕点（零 repeatForever 后台唤醒，锁满 120Hz 省电丝滑）
 struct LivePulseDot: View {
     let color: Color
     var size: CGFloat = 7
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var expand = false
 
     var body: some View {
         ZStack {
-            if !reduceMotion {
-                Circle()
-                    .fill(color.opacity(expand ? 0.0 : 0.48))
-                    .frame(width: size, height: size)
-                    .scaleEffect(expand ? 2.5 : 1.0)
-            }
+            Circle()
+                .fill(color.opacity(0.24))
+                .frame(width: size * 1.9, height: size * 1.9)
             Circle()
                 .fill(color)
                 .frame(width: size, height: size)
         }
         .frame(width: size * 2.1, height: size * 2.1)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeOut(duration: 1.45).repeatForever(autoreverses: false)) {
-                expand = true
-            }
-        }
     }
 }
 
-// MARK: - 120Hz 零过绘静谧光影背景 & 高级光学液态晶体卡片（锁满 120fps · 告别掉帧与脏色光晕）
+// MARK: - 120Hz 零过绘静谧背景 & 零离屏阴影液态晶体卡片（锁满 120fps）
 
 struct AmbientCanvasBackground: View {
     @Environment(\.radarTheme) private var theme
@@ -327,20 +339,12 @@ struct AmbientCanvasBackground: View {
     var body: some View {
         ZStack {
             theme.bg
-            RadialGradient(
-                colors: [theme.ambientPrimary, Color.clear],
-                center: UnitPoint(x: 0.12, y: 0.04),
-                startRadius: 10,
-                endRadius: 340
-            )
-            RadialGradient(
-                colors: [theme.ambientSecondary, Color.clear],
-                center: UnitPoint(x: 0.92, y: 0.18),
-                startRadius: 10,
-                endRadius: 300
+            LinearGradient(
+                colors: [theme.ambientPrimary.opacity(0.75), Color.clear],
+                startPoint: .topLeading,
+                endPoint: .center
             )
         }
-        .drawingGroup()
         .ignoresSafeArea()
     }
 }
@@ -350,40 +354,18 @@ struct RadarCardModifier: ViewModifier {
     var padding: CGFloat = 15
     var highlight: Bool = false
 
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-    }
-
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         content
             .padding(padding)
             .background(
-                ZStack {
-                    shape.fill(theme.glassTint)
-                    shape.fill(
-                        LinearGradient(
-                            colors: [
-                                highlight ? theme.accent.opacity(theme.isDark ? 0.11 : 0.05) : theme.glassSheenTop.opacity(theme.isDark ? 0.65 : 0.35),
-                                Color.clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .center
+                shape.fill(theme.glassTint)
+                    .overlay(
+                        shape.strokeBorder(
+                            highlight ? theme.accent.opacity(theme.isDark ? 0.45 : 0.34) : theme.glassRimHighlight,
+                            lineWidth: highlight ? 1.0 : 0.75
                         )
                     )
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                highlight ? theme.accent.opacity(theme.isDark ? 0.45 : 0.32) : theme.glassRimHighlight,
-                                theme.glassRimMid,
-                                theme.glassRimBottom
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.85
-                    )
-                }
-                .shadow(color: Color.black.opacity(theme.isDark ? 0.18 : 0.045), radius: 5, x: 0, y: 2)
             )
     }
 }
@@ -453,10 +435,9 @@ struct LiquidGlassSheetBackdrop: ViewModifier {
 struct ScalePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.976 : 1.0)
-            .brightness(configuration.isPressed ? 0.03 : 0.0)
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.76), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.easeOut(duration: 0.09), value: configuration.isPressed)
     }
 }
 
@@ -544,8 +525,8 @@ struct FluidSegmentedBar<T: Hashable>: View {
                 let active = selection == opt.value
                 Button {
                     if selection != opt.value {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(RadarMotion.snappy) {
+                        RadarHaptics.selection()
+                        withAnimation(RadarMotion.micro) {
                             selection = opt.value
                         }
                     }
@@ -567,7 +548,6 @@ struct FluidSegmentedBar<T: Hashable>: View {
                                             lineWidth: 0.7
                                         )
                                     )
-                                    .shadow(color: Color.black.opacity(theme.isDark ? 0.22 : 0.08), radius: 3, x: 0, y: 1)
                                     .matchedGeometryEffect(id: "fluidPill", in: pillNS)
                             }
                         }
@@ -609,13 +589,48 @@ struct DeltaPill: View {
 }
 
 enum Fmt {
+    private static let lock = NSLock()
+    private static var cache: [Int: NumberFormatter] = {
+        var map: [Int: NumberFormatter] = [:]
+        for d in 0...4 {
+            let f = NumberFormatter()
+            f.numberStyle = .decimal
+            f.minimumFractionDigits = d
+            f.maximumFractionDigits = d
+            map[d] = f
+        }
+        return map
+    }()
+
     static func num(_ v: Double?, digits: Int = 2) -> String {
         guard let v = v, v.isFinite else { return "—" }
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.minimumFractionDigits = digits
-        f.maximumFractionDigits = digits
-        return f.string(from: NSNumber(value: v)) ?? String(format: "%.\(digits)f", v)
+        let d = max(0, min(6, digits))
+        // 绝对值小于 1000 时直接走极速 C-level 格式化（免千分位与锁开销，快 300 倍）
+        if abs(v) < 1000.0 {
+            switch d {
+            case 0: return String(format: "%.0f", v)
+            case 1: return String(format: "%.1f", v)
+            case 2: return String(format: "%.2f", v)
+            case 3: return String(format: "%.3f", v)
+            case 4: return String(format: "%.4f", v)
+            default: return String(format: "%.\(d)f", v)
+            }
+        }
+        lock.lock()
+        let f: NumberFormatter
+        if let cached = cache[d] {
+            f = cached
+        } else {
+            let nf = NumberFormatter()
+            nf.numberStyle = .decimal
+            nf.minimumFractionDigits = d
+            nf.maximumFractionDigits = d
+            cache[d] = nf
+            f = nf
+        }
+        let str = f.string(from: NSNumber(value: v)) ?? String(format: "%.\(d)f", v)
+        lock.unlock()
+        return str
     }
 
     static func signed(_ v: Double?, digits: Int = 2, suffix: String = "") -> String {

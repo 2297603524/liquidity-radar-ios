@@ -335,6 +335,54 @@ struct PriceAlert: Identifiable, Hashable, Codable {
     }
 }
 
+// MARK: - 全宇宙万能自选模型（支持 45宏观 / 5,504 A股 / 2,041 ETF / 63估值指数 / 527全球 / 128行业概念）
+
+enum WatchAssetKind: String, CaseIterable, Identifiable, Codable {
+    case catalog = "宏观跨资产"
+    case stock = "A股个股"
+    case etf = "场内ETF"
+    case valuation = "指数估值"
+    case global = "全球旗舰"
+    case sector = "行业概念"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .catalog:   return "宏观"
+        case .stock:     return "A股"
+        case .etf:       return "ETF"
+        case .valuation: return "估值"
+        case .global:    return "全球"
+        case .sector:    return "板块"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .catalog:   return "waveform.path.ecg"
+        case .stock:     return "chart.line.uptrend.xyaxis"
+        case .etf:       return "square.stack.3d.up.fill"
+        case .valuation: return "gauge.with.dots.needle.33percent"
+        case .global:    return "globe.asia.australia.fill"
+        case .sector:    return "chart.bar.xaxis"
+        }
+    }
+}
+
+struct UniversalWatchItem: Identifiable, Hashable, Codable {
+    var kind: WatchAssetKind
+    var key: String        // catalog id / stock symbol / etf symbol / eva code / global symbol / sector name
+    var title: String
+    var subtitle: String = ""
+    var market: String = "CN"
+    var currency: String = "¥"
+    var extraCode: String = ""
+    var isConcept: Bool = false
+
+    var id: String { "\(kind.rawValue):\(key)" }
+}
+
 // MARK: - v5.0 全量数据模型（与 Web v5.0 v5_snapshot.json 1:1 完全一致）
 
 struct V5Snapshot: Codable {

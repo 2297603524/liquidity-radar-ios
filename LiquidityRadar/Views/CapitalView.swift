@@ -64,6 +64,21 @@ struct CapitalView: View {
         let activeRows = sectorMode == 0 ? indRows : conRows
         let maxAbs = max(activeRows.map { abs($0.netYi) }.max() ?? 1.0, 1.0)
 
+        Button { router.push(.aShareAlphaCenter(initialTab: 0)) } label: {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.accent.opacity(0.16)).frame(width: 40, height: 40)
+                    Image(systemName: "sparkles.rectangle.stack.fill").font(.system(size: 17, weight: .bold)).foregroundStyle(theme.accent)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("A 股量化阿尔法 & 129 申万行业中心").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("5,504 股 32 维量化打分 · 机构重仓 · 现金流杜邦排雷").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
+            }.radarCard(padding: 12, highlight: true)
+        }.buttonStyle(ScalePressStyle())
+
         HStack(spacing: 8) {
             Button { sectorMode = 0 } label: {
                 Text("全部行业 (\(indRows.count))").font(.system(size: 12, weight: .bold))

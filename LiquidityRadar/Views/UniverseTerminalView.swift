@@ -778,6 +778,16 @@ struct UniverseStockDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                let kind: WatchAssetKind = isCNStock ? .stock : (market == "ETF" ? .etf : .global)
+                let cleanCode = symbol.lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
+                UniversalWatchStarButton(item: UniversalWatchItem(
+                    kind: kind, key: symbol, title: title, subtitle: subtitle,
+                    market: market, currency: currency, extraCode: cleanCode
+                ))
+            }
+        }
         .task {
             if isCNStock {
                 offlineProfile = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: symbol)

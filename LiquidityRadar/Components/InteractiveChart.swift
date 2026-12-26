@@ -129,28 +129,26 @@ struct InteractiveSeriesChart: View {
     @State private var showQuantiles: Bool = false
     @State private var showFullScreen: Bool = false
 
-    private let haptics = UISelectionFeedbackGenerator()
-
     private var sliced: [TimePoint] { points.sliced(selectedRange) }
-    private var displayPoints: [TimePoint] { sliced.renderSampled(maxPoints: 220) }
+    private var displayPoints: [TimePoint] { sliced.renderSampled(maxPoints: 120) }
     private var activePoint: TimePoint? { scrubbed ?? sliced.last }
 
     private var ma20Full: [TimePoint] {
         guard showIndicators && showMA20, let start = sliced.first?.date else { return [] }
-        return points.movingAverage(window: 20).filter { $0.date >= start }.renderSampled(maxPoints: 180)
+        return points.movingAverage(window: 20).filter { $0.date >= start }.renderSampled(maxPoints: 110)
     }
 
     private var ma60Full: [TimePoint] {
         guard showIndicators && showMA60, let start = sliced.first?.date else { return [] }
-        return points.movingAverage(window: 60).filter { $0.date >= start }.renderSampled(maxPoints: 180)
+        return points.movingAverage(window: 60).filter { $0.date >= start }.renderSampled(maxPoints: 110)
     }
 
     private var bollPoints: [BollingerPoint] {
         guard showIndicators && showBoll, let start = sliced.first?.date else { return [] }
         let sub = points.bollingerBands(window: 20, k: 2.0).filter { $0.date >= start }
-        if sub.count <= 140 { return sub }
-        let step = Double(sub.count - 1) / 139.0
-        return (0..<140).map { sub[min(sub.count - 1, Int((Double($0) * step).rounded()))] }
+        if sub.count <= 100 { return sub }
+        let step = Double(sub.count - 1) / 99.0
+        return (0..<100).map { sub[min(sub.count - 1, Int((Double($0) * step).rounded()))] }
     }
 
     private var effectiveRefLines: [ChartRefLine] {
@@ -426,7 +424,7 @@ struct InteractiveSeriesChart: View {
                 ChartScrubOverlay(
                     onBegin: { _ in
                         isScrubbing = true
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        RadarHaptics.medium()
                     },
                     onChange: { loc in
                         let plot = geo[proxy.plotAreaFrame]
@@ -435,7 +433,7 @@ struct InteractiveSeriesChart: View {
                            let nearest = nearestPoint(to: targetDate, in: displayPoints) {
                             if nearest.dateStr != lastHapticDate {
                                 lastHapticDate = nearest.dateStr
-                                haptics.selectionChanged()
+                                RadarHaptics.selection()
                             }
                             scrubbed = nearest
                         }
@@ -630,8 +628,8 @@ struct DualSeriesChart: View {
     @State private var initialized = false
     private let haptics = UISelectionFeedbackGenerator()
 
-    private var dispA: [TimePoint] { seriesA.sliced(range).renderSampled(maxPoints: 180) }
-    private var dispB: [TimePoint] { seriesB.sliced(range).renderSampled(maxPoints: 180) }
+    private var dispA: [TimePoint] { seriesA.sliced(range).renderSampled(maxPoints: 110) }
+    private var dispB: [TimePoint] { seriesB.sliced(range).renderSampled(maxPoints: 110) }
     private var activeA: TimePoint? { scrubbedDate.flatMap { d in dispA.first { $0.dateStr == d } } ?? dispA.last }
     private var activeB: TimePoint? { scrubbedDate.flatMap { d in dispB.first { $0.dateStr == d } } ?? dispB.last }
 
