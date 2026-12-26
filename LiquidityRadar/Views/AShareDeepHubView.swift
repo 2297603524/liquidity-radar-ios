@@ -45,69 +45,9 @@ struct AShareDeepHubView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 13) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(tabs, id: \.0) { idx, title, icon in
-                            let active = tab == idx
-                            Button {
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                withAnimation(RadarMotion.snappy) { tab = idx }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: icon).font(.system(size: 11.5, weight: .bold))
-                                    Text(title).font(.system(size: 12.5, weight: .bold))
-                                }
-                                .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
-                                .padding(.horizontal, 12).padding(.vertical, 8)
-                                .background(
-                                    Capsule().fill(active ? AnyShapeStyle(theme.accent) : AnyShapeStyle(theme.cardSecondary))
-                                        .overlay(Capsule().strokeBorder(theme.glassBorderTop.opacity(active ? 0.55 : 0.25), lineWidth: 0.7))
-                                )
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                        TextField("搜索名称、代码、行业或机构…", text: $query)
-                            .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
-                        if !query.isEmpty {
-                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
-                        }
-                    }
-                    .padding(.horizontal, 11).padding(.vertical, 9)
-                    .liquidGlassInset(cornerRadius: 13)
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await refreshTab(force: true) }
-                    } label: {
-                        if isRefreshing {
-                            SyncSpinRing(size: 15).frame(width: 36, height: 36).liquidGlassBubble(highlighted: true)
-                        } else {
-                            Image(systemName: "arrow.clockwise").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
-                                .frame(width: 36, height: 36).liquidGlassBubble()
-                        }
-                    }.buttonStyle(ScalePressStyle())
-                }
-
-                Group {
-                    switch tab {
-                    case 0: cbondsSection
-                    case 1: surveySection
-                    case 2: consensusSection
-                    case 3: buybackSection
-                    case 4: insiderSection
-                    case 5: northboundSection
-                    case 6: pledgeSection
-                    default: goodwillSection
-                    }
-                }
-                .id(tab)
-                .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
-                .animation(RadarMotion.fluid, value: tab)
+                topTabStrip
+                searchActionBar
+                activeTabBody
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -124,6 +64,82 @@ struct AShareDeepHubView: View {
         .task(id: tab) {
             await refreshTab(force: false)
         }
+    }
+
+    private var topTabStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(tabs, id: \.0) { item in
+                    deepTabChip(idx: item.0, title: item.1, icon: item.2)
+                }
+            }
+        }
+    }
+
+    private func deepTabChip(idx: Int, title: String, icon: String) -> some View {
+        let active = tab == idx
+        let bg: Color = active ? theme.accent : theme.cardSecondary
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(RadarMotion.snappy) { tab = idx }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11.5, weight: .bold))
+                Text(title).font(.system(size: 12.5, weight: .bold))
+            }
+            .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(
+                Capsule().fill(bg)
+                    .overlay(Capsule().strokeBorder(theme.glassBorderTop.opacity(active ? 0.55 : 0.25), lineWidth: 0.7))
+            )
+        }.buttonStyle(.plain)
+    }
+
+    private var searchActionBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
+                TextField("搜索名称、代码、行业或机构…", text: $query)
+                    .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
+                }
+            }
+            .padding(.horizontal, 11).padding(.vertical, 9)
+            .liquidGlassInset(cornerRadius: 13)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Task { await refreshTab(force: true) }
+            } label: {
+                if isRefreshing {
+                    SyncSpinRing(size: 15).frame(width: 36, height: 36).liquidGlassBubble(highlighted: true)
+                } else {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
+                        .frame(width: 36, height: 36).liquidGlassBubble()
+                }
+            }.buttonStyle(ScalePressStyle())
+        }
+    }
+
+    @ViewBuilder
+    private var activeTabBody: some View {
+        Group {
+            switch tab {
+            case 0: cbondsSection
+            case 1: surveySection
+            case 2: consensusSection
+            case 3: buybackSection
+            case 4: insiderSection
+            case 5: northboundSection
+            case 6: pledgeSection
+            default: goodwillSection
+            }
+        }
+        .id(tab)
+        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
+        .animation(RadarMotion.fluid, value: tab)
     }
 
     private func openStock(_ sym: String, _ code: String, _ name: String, _ sub: String, _ px: Double = 0, _ pct: Double = 0) {
@@ -461,14 +477,15 @@ struct AShareDeepHubView: View {
     }
 
     private func pill(_ title: String, _ active: Bool, action: @escaping () -> Void) -> some View {
-        Button {
+        let bg: Color = active ? theme.accent : theme.cardSecondary
+        return Button {
             UISelectionFeedbackGenerator().selectionChanged()
             action()
         } label: {
             Text(title).font(.system(size: 12, weight: .bold))
                 .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
                 .padding(.horizontal, 11).padding(.vertical, 6.5)
-                .background(Capsule().fill(active ? AnyShapeStyle(theme.accent) : AnyShapeStyle(theme.cardSecondary)))
+                .background(Capsule().fill(bg))
         }.buttonStyle(.plain)
     }
 }

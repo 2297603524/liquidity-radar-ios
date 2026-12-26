@@ -55,70 +55,9 @@ struct ASharePanoramaView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 13) {
-                // 顶部 7 大模块液态玻璃横滑标签栏
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(tabs, id: \.0) { idx, title, icon in
-                            let active = tab == idx
-                            Button {
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                withAnimation(RadarMotion.snappy) { tab = idx }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: icon).font(.system(size: 11.5, weight: .bold))
-                                    Text(title).font(.system(size: 12.5, weight: .bold))
-                                }
-                                .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
-                                .padding(.horizontal, 12).padding(.vertical, 8)
-                                .background(
-                                    Capsule().fill(active ? AnyShapeStyle(theme.accent) : AnyShapeStyle(theme.cardSecondary))
-                                        .overlay(Capsule().strokeBorder(theme.glassBorderTop.opacity(active ? 0.55 : 0.25), lineWidth: 0.7))
-                                )
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                // 液态玻璃搜索框 + 实时刷新按钮
-                HStack(spacing: 8) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                        TextField("搜索股票名称、6位代码或行业…", text: $query)
-                            .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
-                        if !query.isEmpty {
-                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
-                        }
-                    }
-                    .padding(.horizontal, 11).padding(.vertical, 9)
-                    .liquidGlassInset(cornerRadius: 13)
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await refreshCurrentTab(force: true) }
-                    } label: {
-                        if isRefreshing {
-                            SyncSpinRing(size: 15).frame(width: 36, height: 36).liquidGlassBubble(highlighted: true)
-                        } else {
-                            Image(systemName: "arrow.clockwise").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
-                                .frame(width: 36, height: 36).liquidGlassBubble()
-                        }
-                    }.buttonStyle(ScalePressStyle())
-                }
-
-                Group {
-                    switch tab {
-                    case 0: ztPoolSection
-                    case 1: marginSection
-                    case 2: forecastSection
-                    case 3: holderChgSection
-                    case 4: dividendSection
-                    case 5: unlockSection
-                    default: ipoSection
-                    }
-                }
-                .id(tab)
-                .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
-                .animation(RadarMotion.fluid, value: tab)
+                topTabStrip
+                searchActionBar
+                activeTabBody
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -135,6 +74,81 @@ struct ASharePanoramaView: View {
         .task(id: tab) {
             await refreshCurrentTab(force: false)
         }
+    }
+
+    private var topTabStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(tabs, id: \.0) { item in
+                    panoramaTabChip(idx: item.0, title: item.1, icon: item.2)
+                }
+            }
+        }
+    }
+
+    private func panoramaTabChip(idx: Int, title: String, icon: String) -> some View {
+        let active = tab == idx
+        let bg: Color = active ? theme.accent : theme.cardSecondary
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(RadarMotion.snappy) { tab = idx }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11.5, weight: .bold))
+                Text(title).font(.system(size: 12.5, weight: .bold))
+            }
+            .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(
+                Capsule().fill(bg)
+                    .overlay(Capsule().strokeBorder(theme.glassBorderTop.opacity(active ? 0.55 : 0.25), lineWidth: 0.7))
+            )
+        }.buttonStyle(.plain)
+    }
+
+    private var searchActionBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
+                TextField("搜索股票名称、6位代码或行业…", text: $query)
+                    .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
+                }
+            }
+            .padding(.horizontal, 11).padding(.vertical, 9)
+            .liquidGlassInset(cornerRadius: 13)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Task { await refreshCurrentTab(force: true) }
+            } label: {
+                if isRefreshing {
+                    SyncSpinRing(size: 15).frame(width: 36, height: 36).liquidGlassBubble(highlighted: true)
+                } else {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
+                        .frame(width: 36, height: 36).liquidGlassBubble()
+                }
+            }.buttonStyle(ScalePressStyle())
+        }
+    }
+
+    @ViewBuilder
+    private var activeTabBody: some View {
+        Group {
+            switch tab {
+            case 0: ztPoolSection
+            case 1: marginSection
+            case 2: forecastSection
+            case 3: holderChgSection
+            case 4: dividendSection
+            case 5: unlockSection
+            default: ipoSection
+            }
+        }
+        .id(tab)
+        .transition(.opacity.combined(with: .scale(scale: 0.99, anchor: .top)))
+        .animation(RadarMotion.fluid, value: tab)
     }
 
     private func openStock(symbol: String, code: String, name: String, subtitle: String, price: Double, pct: Double) {
@@ -497,14 +511,15 @@ struct ASharePanoramaView: View {
     }
 
     private func filterPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button {
+        let bg: Color = active ? theme.accent : theme.cardSecondary
+        return Button {
             UISelectionFeedbackGenerator().selectionChanged()
             action()
         } label: {
             Text(title).font(.system(size: 12, weight: .bold))
                 .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
                 .padding(.horizontal, 11).padding(.vertical, 7)
-                .background(Capsule().fill(active ? AnyShapeStyle(theme.accent) : AnyShapeStyle(theme.cardSecondary)))
+                .background(Capsule().fill(bg))
         }.buttonStyle(.plain)
     }
 }
