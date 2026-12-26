@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "11.0.29",
-      "versionDate": "2026-12-26T18:36:07+08:00",
-      "versionDescription": "观潮 v11.0.29 旗舰更新：\n1. 57 只核心主流指数双源估值矩阵（蛋卷+中证官网直连，18 只主流宽基含北证50/中证A500/中证A50/科创100/中证2000，彻底剔除冷门定制）；\n2. 内置 345MB 34 表全市场离线 SQLite 数据库（5,504 A股 / 2,041 基金 / 527 全球旗舰 / 528 万真 K 线 / 129 申万行业 / 杜邦现金流排雷）；\n3. 全面完成 33 项全仓安全、线程、金融计算、本地预警推送与 120Hz 性能闭环修复。",
+      "version": "11.0.30",
+      "versionDate": "2026-12-26T18:53:46+08:00",
+      "versionDescription": "观潮 v11.0.30 旗舰更新：\n1. 57 只核心主流指数双源估值矩阵（蛋卷+中证官网直连，18 只主流宽基含北证50/中证A500/中证A50/科创100/中证2000，彻底剔除冷门定制）；\n2. 内置 345MB 34 表全市场离线 SQLite 数据库（5,504 A股 / 2,041 基金 / 527 全球旗舰 / 528 万真 K 线 / 129 申万行业 / 杜邦现金流排雷）；\n3. 全面完成 33 项全仓安全、线程、金融计算、本地预警推送与 120Hz 性能闭环修复。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、527 全球旗舰 10-16 年蜡烛 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.29/GuanChao-v11.0.29.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.30/GuanChao-v11.0.30.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 117065701,
+      "size": 117107501,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "11.0.29",
-          "date": "2026-12-26T18:36:07+08:00",
-          "localizedDescription": "观潮 v11.0.29 旗舰更新：\n1. 57 只核心主流指数双源估值矩阵（蛋卷+中证官网直连，18 只主流宽基含北证50/中证A500/中证A50/科创100/中证2000，彻底剔除冷门定制）；\n2. 内置 345MB 34 表全市场离线 SQLite 数据库（5,504 A股 / 2,041 基金 / 527 全球旗舰 / 528 万真 K 线 / 129 申万行业 / 杜邦现金流排雷）；\n3. 全面完成 33 项全仓安全、线程、金融计算、本地预警推送与 120Hz 性能闭环修复。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.29/GuanChao-v11.0.29.ipa",
-          "size": 117065701
+          "version": "11.0.30",
+          "date": "2026-12-26T18:53:46+08:00",
+          "localizedDescription": "观潮 v11.0.30 旗舰更新：\n1. 57 只核心主流指数双源估值矩阵（蛋卷+中证官网直连，18 只主流宽基含北证50/中证A500/中证A50/科创100/中证2000，彻底剔除冷门定制）；\n2. 内置 345MB 34 表全市场离线 SQLite 数据库（5,504 A股 / 2,041 基金 / 527 全球旗舰 / 528 万真 K 线 / 129 申万行业 / 杜邦现金流排雷）；\n3. 全面完成 33 项全仓安全、线程、金融计算、本地预警推送与 120Hz 性能闭环修复。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.30/GuanChao-v11.0.30.ipa",
+          "size": 117107501
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v11.0.29 已发布",
-      "identifier": "news_11.0.29",
-      "date": "2026-12-26T18:36:07+08:00",
+      "title": "观潮 v11.0.30 已发布",
+      "identifier": "news_11.0.30",
+      "date": "2026-12-26T18:53:46+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v11.0.29 旗舰更新：\n1. 57 只核心主流指数双源估值矩阵（蛋卷+中证官网直连，18 只主流宽基含北证50/中证A500/中证A50/科创100/中证2000，彻底剔除冷门定制）；\n2. 内置 345MB 34 表全市场离线 SQLite 数据库（5,504 A股 / 2,041 基金 / 527 全球旗舰 / 528 万真 K 线 / 129 申万行业 / 杜邦现金流排雷）；\n3. 全面完成 33 项全仓安全、线程、金融计算、本地预警推送与 120Hz 性能闭环修复。",
+      "body": "观潮 v11.0.30 旗舰更新：\n1. 57 只核心主流指数双源估值矩阵（蛋卷+中证官网直连，18 只主流宽基含北证50/中证A500/中证A50/科创100/中证2000，彻底剔除冷门定制）；\n2. 内置 345MB 34 表全市场离线 SQLite 数据库（5,504 A股 / 2,041 基金 / 527 全球旗舰 / 528 万真 K 线 / 129 申万行业 / 杜邦现金流排雷）；\n3. 全面完成 33 项全仓安全、线程、金融计算、本地预警推送与 120Hz 性能闭环修复。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v11.0.29"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v11.0.30"
     }
   ]
 }
