@@ -252,7 +252,7 @@ final class UniverseDB {
            let attrs = try? fm.attributesOfItem(atPath: hotDBURL.path),
            let sz = attrs[.size] as? NSNumber, sz.int64Value > 1_000_000 {
             let hotMeta = readMetaVersionInfo(atPath: hotDBURL.path)
-            let bundleMeta = bundleURL.map { readMetaVersionInfo(atPath: $0.path) } ?? (0, "")
+            let bundleMeta = bundleURL.map { readMetaVersionInfo(atPath: $0.path) } ?? (tablesCount: 0, generatedAt: "")
             let hotIsNewer = hotMeta.tablesCount >= bundleMeta.tablesCount && hotMeta.generatedAt > bundleMeta.generatedAt
             if hotIsNewer {
                 var ptr: OpaquePointer?

@@ -27,7 +27,7 @@ struct StockScreenerView: View {
     // GC-025: 后台异步加载 SQLite 结果与个股画像字典，杜绝列表滚动时逐行同步查库
     @State private var stats: UniverseDBStats = UniverseDBStats(stocksCount: 5504, fundsCount: 2041, universeCount: 527, klineBarsCount: 5280046, crisesCount: 30, chaptersCount: 60, calendarCount: 28, generatedAt: "")
     @State private var stockRows: [CNStockItem] = []
-    @State private var profileCache: [String: CNStockProfile] = [:]
+    @State private var profileCache: [String: CNStockRichProfile] = [:]
     @State private var fundRows: [CNFundItem] = []
 
     private var screenerReloadKey: String {
@@ -226,7 +226,7 @@ struct StockScreenerView: View {
             let m = mode, q = query, pr = preset, sr = sort, ft = fundType
             let mpe = maxPE, mpb = maxPB, mcap = minCapYi, mto = minTurnover
             if m == 0 {
-                let (rows, profs) = await Task.detached(priority: .userInitiated) { () -> ([CNStockItem], [String: CNStockProfile]) in
+                let (rows, profs) = await Task.detached(priority: .userInitiated) { () -> ([CNStockItem], [String: CNStockRichProfile]) in
                     let base = UniverseDB.shared.queryCNStocks(query: q, preset: pr, sort: sr, limit: 180)
                     let filtered = base.filter { st in
                         (mpe >= 199.5 || (st.pe > 0 && st.pe <= mpe)) &&
@@ -234,7 +234,7 @@ struct StockScreenerView: View {
                         (mcap <= 0.1 || st.mktcapYi >= mcap) &&
                         (mto <= 0.05 || st.turnover >= mto)
                     }
-                    var pMap: [String: CNStockProfile] = [:]
+                    var pMap: [String: CNStockRichProfile] = [:]
                     pMap.reserveCapacity(filtered.count)
                     for st in filtered {
                         if let p = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: st.code) {
