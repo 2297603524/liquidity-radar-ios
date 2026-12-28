@@ -92,6 +92,7 @@ struct StrategyBacktestView: View {
     @State private var useATRStop: Bool = true     // 2×ATR 追踪止损
     @State private var bars: [OHLCVBar] = []
     @State private var isLoadingBars: Bool = false
+    @State private var insufficientKey: String?
     @State private var barsRevision: Int = 0
     @State private var result: StrategyBacktestResult? = nil
     @State private var showPicker: Bool = false
@@ -117,7 +118,7 @@ struct StrategyBacktestView: View {
         }
     }
 
-    private static func runBacktest(
+    nonisolated private static func runBacktest(
         bars: [OHLCVBar],
         strategy: QuantStrategyType,
         horizon: BacktestHorizon,
@@ -471,6 +472,10 @@ struct StrategyBacktestView: View {
                     Text("暂未获取到该标的历史行情，请检查网络或切换标的。")
                         .font(.footnote).foregroundStyle(theme.inkSecondary).radarCard()
                 }
+                if !isLoadingBars && !bars.isEmpty && insufficientKey == computeKey {
+                    Text("有效交易日不足，无法完成指标预热和回测。请更换标的或策略。")
+                        .font(.footnote).foregroundStyle(theme.inkSecondary).radarCard()
+                }
                 if let res = result {
                     let alpha = res.totalRet - res.benchRet
                     VStack(alignment: .leading, spacing: 11) {
@@ -583,6 +588,7 @@ struct StrategyBacktestView: View {
             await loadFullHistory(for: selectedSymbol)
         }
         .task(id: computeKey) {
+            insufficientKey = nil
             let requestedKey = computeKey
             let curBars = bars
             let curStrat = strategy
@@ -602,6 +608,7 @@ struct StrategyBacktestView: View {
             }.value
             await MainActor.run {
                 guard !Task.isCancelled, computeKey == requestedKey else { return }
+                if computed == nil { insufficientKey = requestedKey }
                 self.result = computed
             }
         }

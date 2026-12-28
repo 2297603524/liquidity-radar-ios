@@ -15,7 +15,6 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run core Swift regression checks
-        if: always()
         shell: bash
         run: |
           set -eu
@@ -26,7 +25,7 @@ jobs:
             sed -n '/^enum PinyinHelper {/,/^}/p' PinyinSearchEngine.swift
             sed -n '/^enum QuantStrategyType:/,/^struct StrategyBacktestView:/p' Views/StrategyBacktestView.swift | sed '$d'
             echo 'enum BacktestChecks {'
-            sed -n '/^    private static func runBacktest(/,/^    }[[:space:]]*$/p' Views/StrategyBacktestView.swift | sed 's/private static func/static func/'
+            sed -n '/^    nonisolated private static func runBacktest(/,/^    }[[:space:]]*$/p' Views/StrategyBacktestView.swift | sed 's/nonisolated private static func/static func/'
             echo '}'
           } > "$RUNNER_TEMP/Extracted.swift"
           cat > "$RUNNER_TEMP/main.swift" <<'SWIFT'
@@ -49,6 +48,9 @@ jobs:
               OHLCVBar(dateStr: day, open: px, high: px+1, low: px-1, close: px, volume: 100)
           }
           let daily = [bar("2026-01-29", 10),bar("2026-01-30", 11),bar("2026-02-02", 12)]
+          let bad = OHLCVBar(dateStr:"2026-01-29", open:0, high:0, low:0, close:27.58, volume:0)
+          precondition(FullHistoryKlineLoader.mergeBars(daily,[bad]).first?.close == 10)
+          precondition(BacktestChecks.runBacktest(bars: daily, strategy: .ma20_120, horizon: .all, feeRate: 0, useATRStop: false) == nil)
           let bundle = FullHistoryKlineLoader.combined(daily)
           let updated = FullHistoryKlineLoader.combined([bar("2026-02-02", 13),bar("2026-02-03", 14)], with: bundle)
           precondition(updated.daily.count == 4 && updated.daily[2].close == 13)
@@ -74,3 +76,74 @@ jobs:
           SWIFT
           swiftc Models.swift UserDataVault.swift FullHistoryKlineLoader.swift "$RUNNER_TEMP/Extracted.swift" "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/verify"
           "$RUNNER_TEMP/verify"
+
+      - name: Install prebuilt XcodeGen (fast)
+        run: |
+          if curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip; then
+            unzip -q xcodegen.zip -d xcodegen_bin
+            XCG_BIN=$(find xcodegen_bin -type f -name xcodegen | head -n 1)
+            XCG_SHARE=$(find xcodegen_bin -type d -path "*/share/xcodegen" | head -n 1)
+            chmod +x "$XCG_BIN"
+            sudo mv "$XCG_BIN" /usr/local/bin/xcodegen
+            if [ -n "$XCG_SHARE" ]; then
+              sudo mkdir -p /usr/local/share/xcodegen
+              sudo cp -R "$XCG_SHARE"/* /usr/local/share/xcodegen/
+            fi
+            rm -rf xcodegen.zip xcodegen_bin
+          else
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Reassemble & Decompress Mega SQLite Universe DB & Generate Xcode project
+        run: |
+          APP_VER="11.0.${{ github.run_number }}"
+          BUILD_NUM="$(date +%Y%m%d)${{ github.run_number }}"
+          sed -i '' "s/CFBundleShortVersionString: \".*\"/CFBundleShortVersionString: \"${APP_VER}\"/" project.yml
+          sed -i '' "s/CFBundleVersion: \".*\"/CFBundleVersion: \"${BUILD_NUM}\"/" project.yml
+          echo "Injected version ${APP_VER} (${BUILD_NUM}) into project.yml"
+          if ls LiquidityRadar/Resources/db_parts/titan_universe.db.gz.* 1>/dev/null 2>&1; then
+            cat LiquidityRadar/Resources/db_parts/titan_universe.db.gz.* > LiquidityRadar/Resources/titan_universe.db.gz
+            ls -lh LiquidityRadar/Resources/titan_universe.db.gz
+          fi
+          if [ -f LiquidityRadar/Resources/titan_universe.db.gz ]; then
+            gunzip -kf LiquidityRadar/Resources/titan_universe.db.gz
+            ls -lh LiquidityRadar/Resources/titan_universe.db
+          fi
+          xcodegen generate
+
+      - name: Build unsigned ARM64 Release .app
+        run: |
+          xcodebuild \
+            -project LiquidityRadar.xcodeproj \
+            -scheme LiquidityRadar \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package .ipa and verify ARM64 binary
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/LiquidityRadar.app"
+          test -d "$APP_PATH"
+          file "$APP_PATH/LiquidityRadar"
+          lipo -verify_arch arm64 "$APP_PATH/LiquidityRadar"
+          test "$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Info.plist")" = "11.0.${{ github.run_number }}"
+          test "$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Info.plist")" = "com.liquidityradar.app"
+          cmp "$APP_PATH/titan_universe.db" LiquidityRadar/Resources/titan_universe.db
+          cmp "$APP_PATH/baseline.json" LiquidityRadar/Resources/baseline.json
+          ls -lh "$APP_PATH/baseline.json"
+          ls -lh "$APP_PATH/titan_universe.db"
+          IPA_NAME="GuanChao-v11.0.${{ github.run_number }}.ipa"
+          rm -rf Payload "$IPA_NAME" LiquidityRadar-v8.0.0.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "$IPA_NAME" Payload
+          unzip -tq "$IPA_NAME"
+          ls -lh "$IPA_NAME"
+

@@ -32,20 +32,19 @@ struct NationalTeamETFCore: Identifiable, Hashable {
     let symbol: String
     let name: String
     let indexLabel: String
-    let roleNote: String
 }
 
 enum NationalTeamEngine {
     /// 中央汇金与国家队重点增持的 8 只核心宽基 ETF 护盘风向标
     static let coreBroadETFs: [NationalTeamETFCore] = [
-        NationalTeamETFCore(code: "510300", symbol: "sh510300", name: "沪深300ETF华泰柏瑞", indexLabel: "沪深300", roleNote: "汇金第一大核心护盘宽基"),
-        NationalTeamETFCore(code: "510310", symbol: "sh510310", name: "沪深300ETF易方达", indexLabel: "沪深300", roleNote: "汇金重点增持宽基主力"),
-        NationalTeamETFCore(code: "510330", symbol: "sh510330", name: "沪深300ETF华夏", indexLabel: "沪深300", roleNote: "汇金重仓蓝筹压舱石"),
-        NationalTeamETFCore(code: "159919", symbol: "sz159919", name: "沪深300ETF嘉实", indexLabel: "沪深300", roleNote: "深市沪深300护盘主力"),
-        NationalTeamETFCore(code: "510050", symbol: "sh510050", name: "上证50ETF华夏", indexLabel: "上证50", roleNote: "超大盘权重定海神针"),
-        NationalTeamETFCore(code: "510500", symbol: "sh510500", name: "中证500ETF南方", indexLabel: "中证500", roleNote: "中盘成长流动性托底"),
-        NationalTeamETFCore(code: "512100", symbol: "sh512100", name: "中证1000ETF南方", indexLabel: "中证1000", roleNote: "小盘流动性危机托底主力"),
-        NationalTeamETFCore(code: "588000", symbol: "sh588000", name: "科创50ETF华夏", indexLabel: "科创50", roleNote: "国新/汇金硬科技战略增持")
+        NationalTeamETFCore(code: "510300", symbol: "sh510300", name: "沪深300ETF华泰柏瑞", indexLabel: "沪深300"),
+        NationalTeamETFCore(code: "510310", symbol: "sh510310", name: "沪深300ETF易方达", indexLabel: "沪深300"),
+        NationalTeamETFCore(code: "510330", symbol: "sh510330", name: "沪深300ETF华夏", indexLabel: "沪深300"),
+        NationalTeamETFCore(code: "159919", symbol: "sz159919", name: "沪深300ETF嘉实", indexLabel: "沪深300"),
+        NationalTeamETFCore(code: "510050", symbol: "sh510050", name: "上证50ETF华夏", indexLabel: "上证50"),
+        NationalTeamETFCore(code: "510500", symbol: "sh510500", name: "中证500ETF南方", indexLabel: "中证500"),
+        NationalTeamETFCore(code: "512100", symbol: "sh512100", name: "中证1000ETF南方", indexLabel: "中证1000"),
+        NationalTeamETFCore(code: "588000", symbol: "sh588000", name: "科创50ETF华夏", indexLabel: "科创50")
     ]
 
     private static let entities: [(holder: String, group: NationalTeamGroup, pageSize: Int)] = [
@@ -77,7 +76,7 @@ enum NationalTeamEngine {
         return 0
     }
 
-    /// 实时并发拉取 6 大国家队实体最新季度十大流通股东持仓明细（东财数据中心已实测 100% 畅通）
+    /// 实时并发拉取 6 大国家队实体最新季度十大流通股东持仓明细
     static func fetchLiveNationalTeamHoldings() async -> [NationalTeamHoldingItem] {
         let fetched: [[NationalTeamHoldingItem]] = await withTaskGroup(of: [NationalTeamHoldingItem].self) { group in
             for ent in entities {
@@ -123,9 +122,10 @@ enum NationalTeamEngine {
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] else { return [] }
 
-        // 只保留每只股票最新一期报告数据
+        // 按机构取最新一期，避免旧季度的已退出持仓混进当期。
+        guard let latest = rows.compactMap({ $0["END_DATE"] as? String }).max() else { return [] }
         var latestByCode: [String: NationalTeamHoldingItem] = [:]
-        for r in rows {
+        for r in rows where (r["END_DATE"] as? String) == latest {
             guard let code = r["SECURITY_CODE"] as? String,
                   let name = r["SECURITY_NAME_ABBR"] as? String else { continue }
             let dt = String(((r["END_DATE"] as? String) ?? "").prefix(10))

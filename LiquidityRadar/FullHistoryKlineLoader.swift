@@ -247,18 +247,18 @@ final class FullHistoryKlineLoader {
     // MARK: - K 线合并与周K/月K精准重采样
 
     static func mergeBars(_ a: [OHLCVBar], _ b: [OHLCVBar]) -> [OHLCVBar] {
-        if a.isEmpty { return dedupeAndSort(b) }
-        if b.isEmpty { return dedupeAndSort(a) }
-        var map = Dictionary(a.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
-        for item in b where item.close > 0 {
-            map[item.dateStr] = item
+        var map: [String: OHLCVBar] = [:]
+        map.reserveCapacity(max(a.count, b.count))
+        for batch in [a, b] {
+            for item in batch where item.low > 0 && item.high >= item.low && item.open > 0 && item.close > 0 {
+                map[item.dateStr] = item
+            }
         }
-        return map.keys.sorted().compactMap { map[$0] }
+        return map.values.sorted { $0.dateStr < $1.dateStr }
     }
 
     static func dedupeAndSort(_ bars: [OHLCVBar]) -> [OHLCVBar] {
-        let map = Dictionary(bars.filter { $0.close > 0 }.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
-        return map.keys.sorted().compactMap { map[$0] }
+        mergeBars([], bars)
     }
 
     static func resample(bars: [OHLCVBar], toWeekly: Bool) -> [OHLCVBar] {

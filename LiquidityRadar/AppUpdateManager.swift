@@ -16,7 +16,7 @@ struct RemoteAppRelease: Identifiable {
 final class AppUpdateManager: ObservableObject {
     static let cdnSourceURL = "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/appstore.json"
     static let rawSourceURL = "https://raw.githubusercontent.com/2297603524/liquidity-radar-ios/main/appstore.json"
-    static let releasesPageURL = "https://github.com/2297603524/liquidity-radar-ios/releases/latest"
+    nonisolated static let releasesPageURL = "https://github.com/2297603524/liquidity-radar-ios/releases/latest"
     static let dbManifestCdnURL = "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/db_manifest.json"
     static let dbManifestRawURL = "https://raw.githubusercontent.com/2297603524/liquidity-radar-ios/main/db_manifest.json"
     static let hotDBRollingURL = "https://github.com/2297603524/liquidity-radar-ios/releases/download/db-latest/titan_universe.db.gz"

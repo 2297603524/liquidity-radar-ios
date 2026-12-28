@@ -41,7 +41,7 @@ final class MarketStore: ObservableObject {
     }()
 
     /// 全量 61 项宏观 / A股宽基(含北证50/中证A500/科创100/国证2000) / A股10大行业主题 / 全球大宗外汇 / 利差 / ERP 注册表
-    static let catalog: [AssetDestination] = [
+    nonisolated static let catalog: [AssetDestination] = [
         AssetDestination(id: "gold", title: "COMEX 黄金", subtitle: "国际黄金主力期货 (美元/盎司 · 含K线)", unit: "$", digits: 1, accentHex: "gold", summary: "兼具避险、抗滞胀与去美元化央行购金三重逻辑；央行连增期间回调往往具备强劲底仓承接。", refLine: nil, refLabel: nil),
         AssetDestination(id: "silver", title: "COMEX 白银", subtitle: "贵金属与光伏工业双属性 (美元/盎司 · 含K线)", unit: "$", digits: 2, accentHex: "silver", summary: "弹性高于黄金，在贵金属主升浪后半段及工业复苏周期往往出现补涨行情。", refLine: nil, refLabel: nil),
         AssetDestination(id: "oil", title: "WTI 原油", subtitle: "全球通胀与地缘能源基准 (美元/桶 · 含K线)", unit: "$", digits: 2, accentHex: "orange", summary: "油价直接牵动美债通胀预期（Breakeven）与美联储降息空间。", refLine: nil, refLabel: nil),

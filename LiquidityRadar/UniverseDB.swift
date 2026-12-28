@@ -578,7 +578,7 @@ final class UniverseDB {
     func fetchKlineBars(symbol: String, limit: Int = 2500) -> [OHLCVBar] {
         lock.lock(); defer { lock.unlock() }
         guard let db = db else { return [] }
-        let sql = "SELECT dt, open, high, low, close, volume FROM (SELECT dt, open, high, low, close, volume FROM kline_daily WHERE symbol = ? ORDER BY dt DESC LIMIT ?) ORDER BY dt ASC"
+        let sql = "SELECT dt, open, high, low, close, volume FROM (SELECT dt, open, high, low, close, volume FROM kline_daily WHERE symbol = ? AND low > 0 AND high >= low AND open > 0 AND close > 0 ORDER BY dt DESC LIMIT ?) ORDER BY dt ASC"
         var stmt: OpaquePointer?
         var out: [OHLCVBar] = []
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
