@@ -37,10 +37,17 @@ enum AppTheme: String, CaseIterable, Identifiable {
     var isDark: Bool { colorScheme == .dark }
 }
 
-/// 5 套奢华金融视觉系统 × 红涨绿跌/绿涨红跌自由热切换
+/// 5 套奢华金融视觉系统 × 红涨绿跌/绿涨红跌自由热切换 × Apple iOS 26 可调透明度液态玻璃
 struct RadarThemeTokens: Equatable {
     let mode: AppTheme
     let intlColors: Bool
+    let glassOpacity: Double
+
+    init(mode: AppTheme, intlColors: Bool, glassOpacity: Double = 0.70) {
+        self.mode = mode
+        self.intlColors = intlColors
+        self.glassOpacity = min(max(glassOpacity, 0.22), 0.96)
+    }
 
     var colorScheme: ColorScheme { mode.colorScheme }
     var isDark: Bool { mode.isDark }
@@ -86,33 +93,46 @@ struct RadarThemeTokens: Equatable {
     }
 
     var glassTint: Color {
+        let darkAlpha = 0.20 + glassOpacity * 0.68
+        let lightAlpha = 0.30 + glassOpacity * 0.64
         switch mode {
-        case .obsidian: return Color(red: 18/255, green: 24/255, blue: 38/255).opacity(0.80)
-        case .midnight: return Color(red: 14/255, green: 26/255, blue: 48/255).opacity(0.82)
-        case .emerald:  return Color(red: 12/255, green: 29/255, blue: 24/255).opacity(0.82)
-        case .ivory:    return Color.white.opacity(0.88)
-        case .alpine:   return Color.white.opacity(0.86)
+        case .obsidian: return Color(red: 18/255, green: 24/255, blue: 39/255).opacity(darkAlpha)
+        case .midnight: return Color(red: 14/255, green: 26/255, blue: 49/255).opacity(darkAlpha)
+        case .emerald:  return Color(red: 12/255, green: 30/255, blue: 25/255).opacity(darkAlpha)
+        case .ivory:    return Color.white.opacity(lightAlpha)
+        case .alpine:   return Color.white.opacity(lightAlpha)
         }
     }
 
     var glassListRow: Color {
-        isDark ? Color.white.opacity(0.055) : Color.white.opacity(0.76)
+        let a = isDark ? (0.03 + glassOpacity * 0.08) : (0.38 + glassOpacity * 0.50)
+        return Color.white.opacity(a)
     }
 
     var glassSheenTop: Color {
-        isDark ? Color.white.opacity(0.085) : Color.white.opacity(0.92)
+        let clarity = 1.15 - glassOpacity * 0.45
+        return isDark ? Color.white.opacity(0.11 * clarity) : Color.white.opacity(0.95)
+    }
+
+    var glassSpecularTop: Color {
+        let clarity = 1.2 - glassOpacity * 0.50
+        return isDark ? Color.white.opacity(0.10 * clarity) : Color.white.opacity(0.75 * clarity)
+    }
+
+    var glassInnerGlow: Color {
+        isDark ? accent.opacity(0.055 * (1.2 - glassOpacity * 0.4)) : accent.opacity(0.035)
     }
 
     var glassRimHighlight: Color {
-        isDark ? Color.white.opacity(0.20) : Color.white.opacity(0.98)
+        isDark ? Color.white.opacity(0.28) : Color.white.opacity(0.98)
     }
 
     var glassRimMid: Color {
-        isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.06)
+        isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)
     }
 
     var glassRimBottom: Color {
-        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.07)
+        isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.08)
     }
 
     var card: Color {
@@ -339,10 +359,23 @@ struct AmbientCanvasBackground: View {
     var body: some View {
         ZStack {
             theme.bg
-            LinearGradient(
-                colors: [theme.ambientPrimary.opacity(0.75), Color.clear],
-                startPoint: .topLeading,
-                endPoint: .center
+            RadialGradient(
+                colors: [theme.ambientPrimary.opacity(theme.isDark ? 1.35 : 0.95), Color.clear],
+                center: .topLeading,
+                startRadius: 20,
+                endRadius: 380
+            )
+            RadialGradient(
+                colors: [theme.ambientSecondary.opacity(theme.isDark ? 1.25 : 0.85), Color.clear],
+                center: .topTrailing,
+                startRadius: 10,
+                endRadius: 340
+            )
+            RadialGradient(
+                colors: [theme.ambientTertiary.opacity(theme.isDark ? 1.05 : 0.75), Color.clear],
+                center: .bottom,
+                startRadius: 20,
+                endRadius: 420
             )
         }
         .ignoresSafeArea()
@@ -356,16 +389,41 @@ struct RadarCardModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let innerShape = RoundedRectangle(cornerRadius: 19.2, style: .continuous)
         content
             .padding(padding)
             .background(
-                shape.fill(theme.glassTint)
-                    .overlay(
-                        shape.strokeBorder(
-                            highlight ? theme.accent.opacity(theme.isDark ? 0.45 : 0.34) : theme.glassRimHighlight,
-                            lineWidth: highlight ? 1.0 : 0.75
+                ZStack {
+                    shape.fill(theme.glassTint)
+                    shape.fill(
+                        LinearGradient(
+                            colors: [theme.glassSpecularTop, Color.clear, theme.glassInnerGlow],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
                     )
+                    innerShape.strokeBorder(
+                        LinearGradient(
+                            colors: [theme.specularTop.opacity(theme.isDark ? 0.55 : 0.95), Color.clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        ),
+                        lineWidth: 0.6
+                    )
+                    .padding(0.6)
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                highlight ? theme.accent.opacity(theme.isDark ? 0.62 : 0.45) : theme.glassRimHighlight,
+                                theme.glassRimMid,
+                                highlight ? theme.accent.opacity(0.22) : theme.glassRimBottom
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: highlight ? 1.15 : 0.9
+                    )
+                }
             )
     }
 }

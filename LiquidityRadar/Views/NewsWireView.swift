@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - L2 全屏 Push：7×24 全球实时财经快讯流 + 筛选抽屉 + 空/加载/异常态 + L3 关联资产直达
+// MARK: - L2 全屏 Push：金十数据风格 7×24 高信噪比财经电报（去噪过滤 + 重要红字开关 + 经济数据今值/预期/前值 + 关联资产 K 线直达）
 
 struct NewsWireView: View {
     @EnvironmentObject private var store: MarketStore
@@ -13,10 +13,9 @@ struct NewsWireView: View {
     @State private var selectedCat: String = "全部"
     @State private var importantOnly: Bool = false
     @State private var query: String = ""
-    @State private var showFilterSheet: Bool = false
     @State private var didInit: Bool = false
 
-    private let categories = ["全部", "宏观央行", "A股港股", "美股全球", "大宗外汇", "公司公告", "全球财经"]
+    private let categories = ["全部", "宏观央行", "大宗外汇", "A股港股", "美股全球", "异动政策"]
 
     private var filtered: [NewsWireItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -27,32 +26,14 @@ struct NewsWireView: View {
         }
     }
 
-    private var activeFilterCount: Int {
-        (selectedCat != "全部" ? 1 : 0) + (importantOnly ? 1 : 0) + (!query.isEmpty ? 1 : 0)
-    }
-
-    private var activeChips: [ActiveFilterChip] {
-        var out: [ActiveFilterChip] = []
-        if selectedCat != "全部" {
-            out.append(ActiveFilterChip(id: "cat", label: "分类: \(selectedCat)") { selectedCat = "全部" })
-        }
-        if importantOnly {
-            out.append(ActiveFilterChip(id: "imp", label: "仅看重磅标红") { importantOnly = false })
-        }
-        if !query.isEmpty {
-            out.append(ActiveFilterChip(id: "q", label: "关键词: \(query)") { query = "" })
-        }
-        return out
-    }
-
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
-                // 顶部搜索 + 筛选抽屉按钮 + 鲜度指示
+            LazyVStack(alignment: .leading, spacing: 12) {
+                // 顶部搜索 + 金十「只看重要(红字)」快捷切换
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                        TextField("搜索 7×24 实时快讯（美联储、黄金、降息、财报…）", text: $query)
+                        TextField("搜美联储、降息、黄金、汇金、非农…", text: $query)
                             .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
                         if !query.isEmpty {
                             Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
@@ -61,9 +42,21 @@ struct NewsWireView: View {
                     .padding(.horizontal, 11).padding(.vertical, 9)
                     .liquidGlassInset(cornerRadius: 12)
 
-                    FilterTriggerButton(title: "筛选", activeCount: activeFilterCount) {
-                        showFilterSheet = true
+                    Button {
+                        RadarHaptics.selection()
+                        importantOnly.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: importantOnly ? "star.fill" : "star")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text("重要")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundStyle(importantOnly ? .white : theme.rawRed)
+                        .padding(.horizontal, 11).padding(.vertical, 9)
+                        .background(Capsule().fill(importantOnly ? theme.rawRed : theme.rawRed.opacity(0.13)))
                     }
+                    .buttonStyle(.plain)
                 }
 
                 // 快捷分类胶囊
@@ -80,58 +73,54 @@ struct NewsWireView: View {
                                     .padding(.horizontal, 12).padding(.vertical, 6.5)
                                     .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
 
-                ActiveFilterChipsBar(chips: activeChips) {
-                    selectedCat = "全部"; importantOnly = false; query = ""
-                }
-
                 HStack {
-                    FreshnessPill(text: "实时流 · 共 \(filtered.count) 条", isLive: !store.newsItems.isEmpty)
+                    FreshnessPill(text: "金十/见闻高信噪比流 · 共 \(filtered.count) 条", isLive: !store.newsItems.isEmpty)
                     Spacer()
                     Button {
                         RadarHaptics.light()
                         Task { await store.refreshNewsWire(force: true) }
                     } label: {
-                        Label(store.isLoadingNews ? "同步中…" : "立即拉新", systemImage: "arrow.clockwise")
+                        Label(store.isLoadingNews ? "同步中…" : "刷新电报", systemImage: "arrow.clockwise")
                             .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
                     }.disabled(store.isLoadingNews)
                 }
 
                 if let err = store.newsError, store.newsItems.isEmpty {
-                    RadarErrorBanner(title: "7×24 快讯通道暂时波动", message: err) {
+                    RadarErrorBanner(title: "7×24 财经电报通道暂时波动", message: err) {
                         Task { await store.refreshNewsWire(force: true) }
                     }
                 }
 
                 if store.isLoadingNews && store.newsItems.isEmpty {
-                    RadarLoadingSkeletonView(rows: 5, message: "正在直连 7×24 全球财经直播流…")
+                    RadarLoadingSkeletonView(rows: 6, message: "正在直连金十数据 / 华尔街见闻 7×24 电报…")
                 } else if filtered.isEmpty {
                     RadarEmptyStateView(
                         icon: "newspaper",
-                        title: store.newsItems.isEmpty ? "暂无快讯数据" : "没有匹配的快讯",
-                        message: store.newsItems.isEmpty
-                            ? "下拉刷新或点击下方按钮立即直连 7×24 财经电报。"
-                            : "当前筛选条件下未命中任何快讯，可重置筛选条件查看全部 \(store.newsItems.count) 条实时电报。",
-                        primaryTitle: store.newsItems.isEmpty ? "立即同步快讯" : "重置全部筛选",
+                        title: store.newsItems.isEmpty ? "暂无快讯数据" : "没有匹配的电报",
+                        message: "已自动过滤广告、互动易与杂讯；可关闭「只看重要」或重置分类查看全部高价值电报。",
+                        primaryTitle: "查看全部电报",
                         primaryAction: {
+                            selectedCat = "全部"; importantOnly = false; query = ""
                             if store.newsItems.isEmpty {
                                 Task { await store.refreshNewsWire(force: true) }
-                            } else {
-                                selectedCat = "全部"; importantOnly = false; query = ""
                             }
                         }
                     )
                 } else {
+                    // 金十风格时间轴电报流
                     LazyVStack(spacing: 10) {
                         ForEach(filtered) { item in
                             Button {
                                 router.presentSheet(.newsDetail(item))
                             } label: {
-                                newsRowCard(item)
-                            }.buttonStyle(ScalePressStyle())
+                                jin10TimelineCard(item)
+                            }
+                            .buttonStyle(ScalePressStyle())
                         }
                     }
                 }
@@ -142,7 +131,7 @@ struct NewsWireView: View {
         }
         .refreshable { await store.refreshNewsWire(force: true) }
         .background(AmbientCanvasBackground())
-        .navigationTitle("7×24 财经电报")
+        .navigationTitle("7×24 金十风格电报")
         .navigationBarTitleDisplayMode(.large)
         .onAppear {
             if !didInit {
@@ -153,56 +142,79 @@ struct NewsWireView: View {
                 Task { await store.refreshNewsWire(force: false) }
             }
         }
-        .sheet(isPresented: $showFilterSheet) {
-            NewsFilterSheet(selectedCat: $selectedCat, importantOnly: $importantOnly, categories: categories, matchCount: filtered.count)
-                .environment(\.radarTheme, theme)
-                .preferredColorScheme(theme.colorScheme)
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
-                .liquidGlassSheetBackdrop()
-        }
     }
 
-    private func newsRowCard(_ item: NewsWireItem) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Circle().fill(item.important ? theme.rawRed : theme.accent).frame(width: 7, height: 7)
-                Text(String(item.time.suffix(8)))
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(item.important ? theme.rawRed : theme.accent)
-                Text(item.category)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(theme.inkSecondary)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(theme.cardSecondary))
-                if item.important {
-                    Text("重磅").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(theme.rawRed))
-                }
-                Spacer()
-                if !item.linkedAsset.isEmpty, let dest = store.asset(for: item.linkedAsset) {
-                    Text("→ \(dest.title)")
-                        .font(.system(size: 10, weight: .bold)).foregroundStyle(theme.blue)
-                        .lineLimit(1)
-                }
-                Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted.opacity(0.6))
+    private func jin10TimelineCard(_ item: NewsWireItem) -> some View {
+        let isImp = item.important
+        let timeShort = String(item.time.suffix(8))
+        return HStack(alignment: .top, spacing: 10) {
+            // 左侧金十风格竖向时间轴圆点与导轨
+            VStack(spacing: 4) {
+                Circle()
+                    .fill(isImp ? theme.rawRed : theme.accent.opacity(0.8))
+                    .frame(width: isImp ? 9 : 7, height: isImp ? 9 : 7)
+                    .padding(.top, 5)
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(width: 1.2)
+                    .frame(maxHeight: .infinity)
             }
+            .frame(width: 12)
 
-            Text(item.title)
-                .font(.system(size: 14.5, weight: .bold))
-                .foregroundStyle(item.important ? theme.ink : theme.ink)
-                .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(timeShort)
+                        .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(isImp ? theme.rawRed : theme.accent)
+                    if isImp {
+                        Text("重要")
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+                            .background(Capsule().fill(theme.rawRed))
+                    }
+                    Text(item.category)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(theme.inkSecondary)
+                        .padding(.horizontal, 6.5).padding(.vertical, 1.5)
+                        .background(Capsule().fill(theme.cardSecondary))
+                    if let src = item.source, !src.isEmpty {
+                        Text(src)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    if !item.linkedAsset.isEmpty, let dest = store.asset(for: item.linkedAsset) {
+                        Text("→ \(dest.title)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(theme.blue)
+                            .lineLimit(1)
+                    }
+                }
 
-            if item.body != item.title {
-                Text(item.body)
-                    .font(.system(size: 12.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(theme.inkSecondary)
+                Text(item.title)
+                    .font(.system(size: 14.5, weight: isImp ? .heavy : .bold))
+                    .foregroundStyle(isImp ? theme.rawRed : theme.ink)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(3)
+
+                if let metric = item.dataMetricTag, !metric.isEmpty {
+                    Text(metric)
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(theme.accent)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .liquidGlassInset(cornerRadius: 8)
+                } else if item.body != item.title {
+                    Text(item.body)
+                        .font(.system(size: 12.5))
+                        .lineSpacing(3.2)
+                        .foregroundStyle(theme.inkSecondary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(3)
+                }
             }
         }
-        .radarCard(padding: 13, highlight: item.important)
+        .radarCard(padding: 13, highlight: isImp)
     }
 }
 
@@ -227,10 +239,23 @@ struct NewsDetailBottomSheet: View {
                                 Text("重磅催化").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                                     .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(theme.rawRed))
                             }
+                            if let src = item.source, !src.isEmpty {
+                                Text(src).font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                            }
                             Spacer()
                             Text(item.time).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
-                        Text(item.title).font(.system(size: 18, weight: .bold)).foregroundStyle(theme.ink)
+                        Text(item.title)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(item.important ? theme.rawRed : theme.ink)
+                        if let metric = item.dataMetricTag, !metric.isEmpty {
+                            Text(metric)
+                                .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(theme.accent)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .liquidGlassInset(cornerRadius: 10)
+                        }
                         Divider().overlay(theme.hairline)
                         Text(item.body).font(.system(size: 14.5)).lineSpacing(5).foregroundStyle(theme.inkSecondary)
                     }.radarCard(highlight: item.important)
@@ -248,7 +273,7 @@ struct NewsDetailBottomSheet: View {
                                 }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("关联核心资产：\(dest.title)").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                                    Text("现值 \(Fmt.num(s.last?.value, digits: dest.digits))\(dest.unit) · 点击进入全屏 K 线与技术面")
+                                    Text("现值 \(Fmt.num(s.last?.value, digits: dest.digits))\(dest.unit) · 点击进入上市以来全历史 K 线")
                                         .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                 }
                                 Spacer()
@@ -257,7 +282,7 @@ struct NewsDetailBottomSheet: View {
                         }.buttonStyle(ScalePressStyle())
                     }
 
-                    ShareLink(item: "【观潮 7×24 快讯】\(item.time)\n\(item.title)\n\(item.body)") {
+                    ShareLink(item: "【观潮 7×24 电报】\(item.time)\n\(item.title)\n\(item.body)") {
                         HStack {
                             Image(systemName: "square.and.arrow.up")
                             Text("转发此条快讯").font(.system(size: 14, weight: .bold))
@@ -272,63 +297,6 @@ struct NewsDetailBottomSheet: View {
             .navigationTitle("7×24 快讯详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() }.fontWeight(.bold) } }
-        }
-    }
-}
-
-private struct NewsFilterSheet: View {
-    @Environment(\.radarTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
-    @Binding var selectedCat: String
-    @Binding var importantOnly: Bool
-    let categories: [String]
-    let matchCount: Int
-
-    var body: some View {
-        NavigationStack {
-            ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text("快讯频道分类").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            ForEach(categories, id: \.self) { cat in
-                                let active = selectedCat == cat
-                                Button { selectedCat = cat } label: {
-                                    Text(cat).font(.system(size: 12.5, weight: .bold))
-                                        .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
-                                        .frame(maxWidth: .infinity).padding(.vertical, 9)
-                                        .background(RoundedRectangle(cornerRadius: 10).fill(active ? theme.accent : theme.cardSecondary))
-                                }
-                            }
-                        }
-                    }.radarCard()
-
-                    Toggle(isOn: $importantOnly) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("仅看重磅催化（红点标亮）").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("自动过滤常规公告，只留央行、利率、大宗异动与突发消息").font(.system(size: 11.5)).foregroundStyle(theme.inkMuted)
-                        }
-                    }.tint(theme.rawRed).radarCard()
-
-                    HStack(spacing: 10) {
-                        Button {
-                            selectedCat = "全部"; importantOnly = false
-                        } label: {
-                            Text("重置条件").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.inkSecondary)
-                                .frame(maxWidth: .infinity).padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary))
-                        }
-                        Button { dismiss() } label: {
-                            Text("查看 \(matchCount) 条快讯").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.onAccent)
-                                .frame(maxWidth: .infinity).padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(theme.accent))
-                        }
-                    }
-                }.padding(16)
-            }
-            .background(AmbientCanvasBackground())
-            .navigationTitle("快讯高级筛选")
-            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

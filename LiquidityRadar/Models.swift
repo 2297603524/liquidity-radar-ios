@@ -315,10 +315,29 @@ struct MarketSessionStatus: Identifiable {
 }
 
 enum AlertCondition: String, CaseIterable, Codable, Identifiable {
-    case above, below
+    case above
+    case below
+    case pctUp
+    case pctDown
+
     var id: String { rawValue }
-    var symbol: String { self == .above ? "≥" : "≤" }
-    var label: String { self == .above ? "上穿 / 高于" : "下破 / 低于" }
+    var symbol: String {
+        switch self {
+        case .above:   return "≥"
+        case .below:   return "≤"
+        case .pctUp:   return "日涨≥"
+        case .pctDown: return "日跌≤"
+        }
+    }
+    var label: String {
+        switch self {
+        case .above:   return "涨超 / ≥"
+        case .below:   return "跌破 / ≤"
+        case .pctUp:   return "日涨幅 ≥ %"
+        case .pctDown: return "日跌幅 ≤ -%"
+        }
+    }
+    var isPctCondition: Bool { self == .pctUp || self == .pctDown }
 }
 
 struct PriceAlert: Identifiable, Hashable, Codable {
@@ -330,10 +349,75 @@ struct PriceAlert: Identifiable, Hashable, Codable {
     var threshold: Double
     var enabled: Bool = true
     var note: String = ""
+    var market: String = "MACRO"
+    var symbol: String = ""
+    var createdAt: String = ""
+
+    init(
+        id: String = UUID().uuidString,
+        assetId: String,
+        assetTitle: String,
+        unit: String,
+        condition: AlertCondition,
+        threshold: Double,
+        enabled: Bool = true,
+        note: String = "",
+        market: String = "MACRO",
+        symbol: String = "",
+        createdAt: String = ""
+    ) {
+        self.id = id
+        self.assetId = assetId
+        self.assetTitle = assetTitle
+        self.unit = unit
+        self.condition = condition
+        self.threshold = threshold
+        self.enabled = enabled
+        self.note = note
+        self.market = market
+        self.symbol = symbol
+        self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, assetId, assetTitle, unit, condition, threshold, enabled, note, market, symbol, createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.assetId = (try? c.decodeIfPresent(String.self, forKey: .assetId)) ?? ""
+        self.assetTitle = (try? c.decodeIfPresent(String.self, forKey: .assetTitle)) ?? ""
+        self.unit = (try? c.decodeIfPresent(String.self, forKey: .unit)) ?? ""
+        self.condition = (try? c.decodeIfPresent(AlertCondition.self, forKey: .condition)) ?? .above
+        self.threshold = (try? c.decodeIfPresent(Double.self, forKey: .threshold)) ?? 0
+        self.enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+        self.note = (try? c.decodeIfPresent(String.self, forKey: .note)) ?? ""
+        self.market = (try? c.decodeIfPresent(String.self, forKey: .market)) ?? "MACRO"
+        self.symbol = (try? c.decodeIfPresent(String.self, forKey: .symbol)) ?? ""
+        self.createdAt = (try? c.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
+    }
 
     func isTriggered(currentValue: Double?) -> Bool {
-        guard enabled, let v = currentValue, v.isFinite else { return false }
-        return condition == .above ? (v >= threshold) : (v <= threshold)
+        isTriggered(currentValue: currentValue, dayPct: nil)
+    }
+
+    func isTriggered(currentValue: Double?, dayPct: Double?) -> Bool {
+        guard enabled else { return false }
+        switch condition {
+        case .above:
+            guard let v = currentValue, v.isFinite else { return false }
+            return v >= threshold
+        case .below:
+            guard let v = currentValue, v.isFinite else { return false }
+            return v <= threshold
+        case .pctUp:
+            guard let p = dayPct, p.isFinite else { return false }
+            return p >= abs(threshold)
+        case .pctDown:
+            guard let p = dayPct, p.isFinite else { return false }
+            return p <= -abs(threshold)
+        }
     }
 }
 
@@ -531,6 +615,205 @@ extension Array where Element == OHLCVBar {
     func closePoints() -> [TimePoint] {
         map { TimePoint(dateStr: $0.dateStr, value: $0.close) }
     }
+
+    // MARK: - 机构级量化技术面指标套件（EMA / Wilder ADX / ATR / MFI / OBV / 布林 %B / 线性回归 R² / 背离与形态）
+
+    func emaSeries(period: Int) -> [Double] {
+        guard period >= 2, !isEmpty else { return map(\.close) }
+        let closes = map(\.close)
+        let alpha = 2.0 / Double(period + 1)
+        var out: [Double] = []
+        out.reserveCapacity(closes.count)
+        var prev = closes[0]
+        out.append(prev)
+        for v in closes.dropFirst() {
+            prev = alpha * v + (1.0 - alpha) * prev
+            out.append(prev)
+        }
+        return out
+    }
+
+    func atrValue(period: Int = 14) -> Double {
+        guard count >= 2 else { return (last?.close ?? 0) * 0.025 }
+        let n = count
+        var trs: [Double] = []
+        trs.reserveCapacity(n - 1)
+        for i in 1..<n {
+            let h = self[i].high, l = self[i].low, pc = self[i - 1].close
+            trs.append(Swift.max(h - l, Swift.max(abs(h - pc), abs(l - pc))))
+        }
+        let p = Swift.min(period, trs.count)
+        guard p > 0 else { return 0 }
+        var atr = trs.prefix(p).reduce(0, +) / Double(p)
+        for i in p..<trs.count {
+            atr = (atr * Double(p - 1) + trs[i]) / Double(p)
+        }
+        return atr
+    }
+
+    func adxSeries(period: Int = 14) -> (adx: Double, plusDI: Double, minusDI: Double) {
+        guard count > period * 2 else { return (20.0, 20.0, 20.0) }
+        var trList: [Double] = []
+        var plusDM: [Double] = []
+        var minusDM: [Double] = []
+        for i in 1..<count {
+            let upMove = self[i].high - self[i - 1].high
+            let downMove = self[i - 1].low - self[i].low
+            let pDM = (upMove > downMove && upMove > 0) ? upMove : 0.0
+            let mDM = (downMove > upMove && downMove > 0) ? downMove : 0.0
+            let tr = Swift.max(self[i].high - self[i].low, Swift.max(abs(self[i].high - self[i - 1].close), abs(self[i].low - self[i - 1].close)))
+            trList.append(tr); plusDM.append(pDM); minusDM.append(mDM)
+        }
+        var smTR = trList.prefix(period).reduce(0, +)
+        var smPlus = plusDM.prefix(period).reduce(0, +)
+        var smMinus = minusDM.prefix(period).reduce(0, +)
+        var dxValues: [Double] = []
+        var lastPDI = 20.0, lastMDI = 20.0
+        for i in period..<trList.count {
+            smTR = smTR - (smTR / Double(period)) + trList[i]
+            smPlus = smPlus - (smPlus / Double(period)) + plusDM[i]
+            smMinus = smMinus - (smMinus / Double(period)) + minusDM[i]
+            let pDI = smTR > 1e-9 ? (100.0 * smPlus / smTR) : 0.0
+            let mDI = smTR > 1e-9 ? (100.0 * smMinus / smTR) : 0.0
+            let denom = pDI + mDI
+            let dx = denom > 1e-9 ? (100.0 * abs(pDI - mDI) / denom) : 0.0
+            dxValues.append(dx)
+            lastPDI = pDI; lastMDI = mDI
+        }
+        guard dxValues.count >= period else { return (dxValues.last ?? 20.0, lastPDI, lastMDI) }
+        var adx = dxValues.prefix(period).reduce(0, +) / Double(period)
+        for i in period..<dxValues.count {
+            adx = (adx * Double(period - 1) + dxValues[i]) / Double(period)
+        }
+        return (adx, lastPDI, lastMDI)
+    }
+
+    func mfiValue(period: Int = 14) -> Double {
+        guard count > period else { return 50.0 }
+        let slice = Array(suffix(period + 1))
+        var posFlow = 0.0, negFlow = 0.0
+        for i in 1..<slice.count {
+            let tpCur = (slice[i].high + slice[i].low + slice[i].close) / 3.0
+            let tpPrev = (slice[i - 1].high + slice[i - 1].low + slice[i - 1].close) / 3.0
+            let vol = Swift.max(slice[i].volume, 0)
+            let mf = tpCur * vol
+            if tpCur > tpPrev { posFlow += mf }
+            else if tpCur < tpPrev { negFlow += mf }
+        }
+        if posFlow + negFlow <= 1e-9 { return 50.0 }
+        if negFlow <= 1e-9 { return 95.0 }
+        let ratio = posFlow / negFlow
+        return 100.0 - (100.0 / (1.0 + ratio))
+    }
+
+    func obvTrendSlope(window: Int = 20) -> (slopeNorm: Double, confirmsPrice: Bool) {
+        guard count >= window + 2 else { return (0, true) }
+        let tail = Array(suffix(window + 1))
+        var obv: [Double] = [0.0]
+        for i in 1..<tail.count {
+            let prev = obv[i - 1]
+            let v = Swift.max(tail[i].volume, 0)
+            if tail[i].close > tail[i - 1].close { obv.append(prev + v) }
+            else if tail[i].close < tail[i - 1].close { obv.append(prev - v) }
+            else { obv.append(prev) }
+        }
+        let avgVol = Swift.max(1.0, tail.map(\.volume).reduce(0, +) / Double(tail.count))
+        let obvChg = (obv.last ?? 0) - (obv.first ?? 0)
+        let norm = obvChg / (avgVol * Double(window))
+        let priceUp = (tail.last?.close ?? 0) >= (tail.first?.close ?? 0)
+        let confirms = (priceUp && norm >= -0.05) || (!priceUp && norm <= 0.05)
+        return (norm, confirms)
+    }
+
+    func bollingerStats(window: Int = 20, k: Double = 2.0) -> (percentB: Double, bandwidthPct: Double, isSqueeze: Bool) {
+        guard count >= window else { return (0.5, 10.0, false) }
+        let closes = map(\.close)
+        let tail = Array(closes.suffix(window))
+        let mean = tail.reduce(0, +) / Double(window)
+        let variance = tail.reduce(0.0) { $0 + ($1 - mean) * ($1 - mean) } / Double(window)
+        let sd = sqrt(variance)
+        let upper = mean + k * sd
+        let lower = mean - k * sd
+        let cur = tail.last ?? mean
+        let pctB = (upper - lower) > 1e-9 ? ((cur - lower) / (upper - lower)) : 0.5
+        let bw = mean > 1e-9 ? ((upper - lower) / mean * 100.0) : 10.0
+        return (pctB, bw, bw <= 6.5)
+    }
+
+    func linearRegressionTrend(window: Int = 20) -> (slopePctPerDay: Double, rSquared: Double) {
+        let w = Swift.min(window, count)
+        guard w >= 5 else { return (0, 0) }
+        let ys = Array(suffix(w)).map(\.close)
+        let n = Double(w)
+        let meanX = (n - 1.0) / 2.0
+        let meanY = ys.reduce(0, +) / n
+        guard abs(meanY) > 1e-9 else { return (0, 0) }
+        var sxy = 0.0, sxx = 0.0, syy = 0.0
+        for i in 0..<w {
+            let dx = Double(i) - meanX
+            let dy = ys[i] - meanY
+            sxy += dx * dy; sxx += dx * dx; syy += dy * dy
+        }
+        guard sxx > 1e-9 else { return (0, 0) }
+        let slope = sxy / sxx
+        let r2 = syy > 1e-9 ? Swift.min(1.0, Swift.max(0.0, (sxy * sxy) / (sxx * syy))) : 0.0
+        return ((slope / meanY) * 100.0, r2)
+    }
+
+    func detectDivergence() -> String? {
+        guard count >= 45 else { return nil }
+        let tail = Array(suffix(Swift.min(60, count)))
+        let rsis = tail.rsiSeries(period: 14)
+        guard rsis.count >= 25 else { return nil }
+        let rsiMap = Dictionary(rsis.map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
+        let mid = tail.count / 2
+        let left = Array(tail[0..<mid])
+        let right = Array(tail[mid..<tail.count])
+        guard let lh = left.max(by: { $0.high < $1.high }),
+              let rh = right.max(by: { $0.high < $1.high }),
+              let ll = left.min(by: { $0.low < $1.low }),
+              let rl = right.min(by: { $0.low < $1.low }) else { return nil }
+        if rh.high > lh.high * 1.015,
+           let r1 = rsiMap[lh.dateStr], let r2 = rsiMap[rh.dateStr],
+           r1 >= 62, r2 < r1 - 5.0 {
+            return "RSI 顶背离预警（价格新高但动能走弱）"
+        }
+        if rl.low < ll.low * 0.985,
+           let r1 = rsiMap[ll.dateStr], let r2 = rsiMap[rl.dateStr],
+           r1 <= 38, r2 > r1 + 5.0 {
+            return "RSI 底背离信号（价格新低但动能企稳回升）"
+        }
+        return nil
+    }
+
+    func detectCandlestickPattern() -> String? {
+        guard count >= 22 else { return nil }
+        let cur = self[count - 1]
+        let prev = self[count - 2]
+        let body = abs(cur.close - cur.open)
+        let range = Swift.max(cur.high - cur.low, 1e-6)
+        let lowerShadow = Swift.min(cur.open, cur.close) - cur.low
+        let upperShadow = cur.high - Swift.max(cur.open, cur.close)
+        let avgVol = suffix(20).map(\.volume).reduce(0, +) / 20.0
+        let high20 = self[(count - 21)..<(count - 1)].map(\.high).max() ?? cur.high
+
+        if cur.close > high20 && cur.volume > avgVol * 1.35 && cur.isUp {
+            return "放量突破 20 日新高"
+        }
+        if cur.isUp && !prev.isUp && cur.close > prev.open && cur.open <= prev.close && body > abs(prev.close - prev.open) * 1.1 {
+            return "看涨吞没反转"
+        }
+        if !cur.isUp && prev.isUp && cur.close < prev.open && cur.open >= prev.close && body > abs(prev.close - prev.open) * 1.1 {
+            return "看跌吞没警示"
+        }
+        if lowerShadow > body * 2.1 && upperShadow < range * 0.22 && body / range < 0.35 {
+            return "长下影锤子线承接"
+        }
+        if upperShadow > body * 2.1 && lowerShadow < range * 0.22 && body / range < 0.35 {
+            return "长上影流星线遇阻"
+        }
+        return nil
+    }
 }
 
 struct CNEconomyPack: Codable {
@@ -561,12 +844,22 @@ struct NewsWireItem: Identifiable, Hashable, Codable {
     let category: String
     let important: Bool
     let linkedAsset: String
+    var source: String? = nil
+    var dataMetricTag: String? = nil
 }
 
 struct LiveQuotePatch: Hashable {
     let price: Double
     let pct: Double
+    let prevClose: Double
     let updatedAt: Date
+
+    init(price: Double, pct: Double, prevClose: Double = 0, updatedAt: Date) {
+        self.price = price
+        self.pct = pct
+        self.prevClose = prevClose
+        self.updatedAt = updatedAt
+    }
 }
 
 struct TitanFlowPack: Codable {

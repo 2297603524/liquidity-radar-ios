@@ -2,7 +2,36 @@ import SwiftUI
 import Charts
 import UIKit
 
-/// 富途 / TradingView 级纯原生 SwiftUI K 线蜡烛图 + 均线/布林 + 同步副图（VOL / MACD / RSI-14 / KDJ）
+enum KlinePeriod: String, CaseIterable, Identifiable {
+    case daily = "日K"
+    case weekly = "周K"
+    case monthly = "月K"
+    var id: String { rawValue }
+}
+
+enum KlineWindow: String, CaseIterable, Identifiable {
+    case m3 = "3月"
+    case y1 = "1年"
+    case y3 = "3年"
+    case y5 = "5年"
+    case y10 = "10年"
+    case all = "上市全部"
+
+    var id: String { rawValue }
+
+    var approxDays: Int? {
+        switch self {
+        case .m3:  return 92
+        case .y1:  return 366
+        case .y3:  return 366 * 3
+        case .y5:  return 366 * 5
+        case .y10: return 366 * 10
+        case .all: return nil
+        }
+    }
+}
+
+/// 富途 / TradingView 级纯原生 SwiftUI K 线蜡烛图 + 日/周/月K全历史切换 + 均线/布林 + 同步副图（VOL / MACD / RSI-14 / KDJ）
 struct CandlestickChartView: View {
     @Environment(\.radarTheme) private var theme
 
@@ -10,27 +39,87 @@ struct CandlestickChartView: View {
     let unit: String
     let digits: Int
     var title: String = ""
+    var weeklyBars: [OHLCVBar] = []
+    var monthlyBars: [OHLCVBar] = []
+    var isLoadingFullHistory: Bool = false
 
-    @State private var windowBars: Int = 90
+    @State private var period: KlinePeriod = .daily
+    @State private var window: KlineWindow = .y1
     @State private var subPanel: Int = 1 // 0=VOL, 1=MACD, 2=RSI, 3=KDJ
     @State private var showMA5: Bool = true
     @State private var showMA20: Bool = true
     @State private var showMA60: Bool = false
     @State private var showBoll: Bool = false
     @State private var scrubbed: OHLCVBar? = nil
-    @State private var scrubIdxInBars: Int? = nil
+    @State private var scrubIdxInSource: Int? = nil
     @State private var isScrubbing: Bool = false
     @State private var lastHapticDate: String = ""
     @Namespace private var subNS
 
+    private var resolvedWeekly: [OHLCVBar] {
+        weeklyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: true) : weeklyBars
+    }
+
+    private var resolvedMonthly: [OHLCVBar] {
+        monthlyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: false) : monthlyBars
+    }
+
+    /// 实际绘制使用的周期源（当选择 5年/10年/上市全部 且日K超320根时，自动切换周K/月K聚合以保证120Hz清晰蜡烛）
+    private var effectivePeriodAndSource: (used: KlinePeriod, autoAggregated: Bool, source: [OHLCVBar]) {
+        switch period {
+        case .monthly:
+            return (.monthly, false, resolvedMonthly)
+        case .weekly:
+            let w = resolvedWeekly
+            if window == .all && w.count > 420 && !resolvedMonthly.isEmpty {
+                return (.monthly, true, resolvedMonthly)
+            }
+            return (.weekly, false, w)
+        case .daily:
+            if window == .all || window == .y10 {
+                if resolvedMonthly.count >= 24 && (resolvedWeekly.count > 360 || bars.count > 1200) {
+                    return (.monthly, true, resolvedMonthly)
+                }
+                if !resolvedWeekly.isEmpty {
+                    return (.weekly, true, resolvedWeekly)
+                }
+            } else if window == .y5 || window == .y3 {
+                if !resolvedWeekly.isEmpty && bars.count > 400 {
+                    return (.weekly, true, resolvedWeekly)
+                }
+            }
+            return (.daily, false, bars)
+        }
+    }
+
+    private var activeSource: [OHLCVBar] { effectivePeriodAndSource.source }
+
     private var visibleBars: [OHLCVBar] {
-        guard !bars.isEmpty else { return [] }
-        return Array(bars.suffix(windowBars))
+        let src = activeSource
+        guard !src.isEmpty else { return [] }
+        let sliced: [OHLCVBar]
+        if let days = window.approxDays, let lastDate = src.last?.date {
+            let cut = lastDate.addingTimeInterval(-Double(days) * 86400.0)
+            let sub = src.filter { $0.date >= cut }
+            sliced = sub.count >= 5 ? sub : src
+        } else {
+            sliced = src
+        }
+        // 保护 120Hz 渲染上限（最多绘制 360 根蜡烛）
+        if sliced.count <= 360 { return sliced }
+        let step = Double(sliced.count - 1) / 359.0
+        var out: [OHLCVBar] = []
+        out.reserveCapacity(360)
+        for i in 0..<360 {
+            let idx = min(sliced.count - 1, Int((Double(i) * step).rounded()))
+            if out.last?.dateStr != sliced[idx].dateStr { out.append(sliced[idx]) }
+        }
+        if let last = sliced.last, out.last?.dateStr != last.dateStr { out.append(last) }
+        return out
     }
 
     private var activeBar: OHLCVBar? { scrubbed ?? visibleBars.last }
-
-    private var closePts: [TimePoint] { bars.closePoints() }
+    private var closePts: [TimePoint] { activeSource.closePoints() }
 
     private var ma5Pts: [TimePoint] {
         guard showMA5, let start = visibleBars.first?.date else { return [] }
@@ -54,22 +143,20 @@ struct CandlestickChartView: View {
 
     private var macdVisible: [MACDPoint] {
         guard let start = visibleBars.first?.date else { return [] }
-        return bars.macdSeries().filter { $0.date >= start }
+        return activeSource.macdSeries().filter { $0.date >= start }
     }
 
     private var rsiVisible: [TimePoint] {
         guard let start = visibleBars.first?.date else { return [] }
-        return bars.rsiSeries(period: 14).filter { $0.date >= start }
+        return activeSource.rsiSeries(period: 14).filter { $0.date >= start }
     }
 
     private var kdjVisible: [KDJPoint] {
         guard let start = visibleBars.first?.date else { return [] }
-        return bars.kdjSeries(period: 9).filter { $0.date >= start }
+        return activeSource.kdjSeries(period: 9).filter { $0.date >= start }
     }
 
-    private var hasVolume: Bool {
-        visibleBars.contains { $0.volume > 0 }
-    }
+    private var hasVolume: Bool { visibleBars.contains { $0.volume > 0 } }
 
     private var priceDomain: ClosedRange<Double> {
         var lo = visibleBars.map(\.low).min() ?? 0
@@ -83,22 +170,53 @@ struct CandlestickChartView: View {
     }
 
     private var candleWidth: CGFloat {
-        if windowBars <= 45 { return 6.2 }
-        if windowBars <= 90 { return 3.6 }
-        if windowBars <= 180 { return 2.2 }
-        return 1.5
+        let cnt = visibleBars.count
+        if cnt <= 45 { return 6.0 }
+        if cnt <= 95 { return 3.4 }
+        if cnt <= 180 { return 2.1 }
+        return 1.35
     }
 
     private func pctChangeForActive(_ bar: OHLCVBar) -> Double? {
-        let idx = scrubIdxInBars ?? (bars.count - 1)
-        guard idx > 0, idx < bars.count else { return nil }
-        let prev = bars[idx - 1].close
+        let src = activeSource
+        let idx = scrubIdxInSource ?? (src.count - 1)
+        guard idx > 0, idx < src.count else { return nil }
+        let prev = src[idx - 1].close
         guard abs(prev) > 1e-9 else { return nil }
         return (bar.close / prev - 1.0) * 100.0
     }
 
     var body: some View {
+        let eff = effectivePeriodAndSource
+        let earliest = resolvedMonthly.first?.dateStr ?? resolvedWeekly.first?.dateStr ?? bars.first?.dateStr ?? ""
+        let latest = bars.last?.dateStr ?? resolvedWeekly.last?.dateStr ?? ""
+
         VStack(alignment: .leading, spacing: 10) {
+            // 0. 日K / 周K / 月K 周期栏 + 全历史跨度徽章
+            HStack(spacing: 8) {
+                FluidSegmentedBar(
+                    options: KlinePeriod.allCases.map { ($0, $0.rawValue) },
+                    selection: $period
+                )
+                .frame(width: 156)
+
+                Spacer(minLength: 4)
+
+                if isLoadingFullHistory {
+                    HStack(spacing: 4) {
+                        ProgressView().scaleEffect(0.65)
+                        Text("加载上市全历史…")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(theme.accent)
+                    }
+                } else if !earliest.isEmpty {
+                    Text("\(String(earliest.prefix(7)))→\(String(latest.prefix(7)))")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.inkMuted)
+                        .lineLimit(1)
+                }
+            }
+
             // 1. 专业 OHLCV 抬头读数（长按十字锁实时更新 · 120Hz 零动画直出）
             if let b = activeBar {
                 let chg = pctChangeForActive(b) ?? ((b.open > 0) ? (b.close / b.open - 1.0) * 100.0 : 0)
@@ -119,8 +237,12 @@ struct CandlestickChartView: View {
                         ohlcChip("开", Fmt.num(b.open, digits: digits))
                         ohlcChip("高", Fmt.num(b.high, digits: digits), theme.upRed)
                         ohlcChip("低", Fmt.num(b.low, digits: digits), theme.downGreen)
-                        if b.volume > 0 {
-                            ohlcChip("量", formatVol(b.volume))
+                        if b.volume > 0 { ohlcChip("量", formatVol(b.volume)) }
+                        if eff.autoAggregated {
+                            Spacer()
+                            Text("自动\(eff.used.rawValue)聚合")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(theme.blue)
                         }
                     }
                 }
@@ -153,16 +275,9 @@ struct CandlestickChartView: View {
                     let col = b.isUp ? theme.upRed : theme.downGreen
                     let bodyLo = min(b.open, b.close)
                     let bodyHi = max(b.open, b.close)
-                    // 上下影线
-                    RuleMark(
-                        x: .value("日期", b.date),
-                        yStart: .value("最低", b.low),
-                        yEnd: .value("最高", b.high)
-                    )
-                    .lineStyle(StrokeStyle(lineWidth: 1.0))
-                    .foregroundStyle(col)
-
-                    // K线实体柱
+                    RuleMark(x: .value("日期", b.date), yStart: .value("最低", b.low), yEnd: .value("最高", b.high))
+                        .lineStyle(StrokeStyle(lineWidth: 1.0))
+                        .foregroundStyle(col)
                     BarMark(
                         x: .value("日期", b.date),
                         yStart: .value("实体底", bodyLo),
@@ -218,23 +333,22 @@ struct CandlestickChartView: View {
                             let x = min(max(loc.x - plot.origin.x, 0), plot.width)
                             if let d: Date = proxy.value(atX: x) {
                                 let vis = visibleBars
-                                let baseOffset = max(0, bars.count - vis.count)
-                                if let best = vis.enumerated().min(by: { abs($0.element.date.timeIntervalSince(d)) < abs($1.element.date.timeIntervalSince(d)) }) {
-                                    if best.element.dateStr != lastHapticDate {
-                                        lastHapticDate = best.element.dateStr
+                                if let best = vis.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
+                                    if best.dateStr != lastHapticDate {
+                                        lastHapticDate = best.dateStr
                                         RadarHaptics.selection()
                                     }
-                                    scrubbed = best.element
-                                    scrubIdxInBars = baseOffset + best.offset
+                                    scrubbed = best
+                                    scrubIdxInSource = activeSource.firstIndex(where: { $0.dateStr == best.dateStr })
                                 }
                             }
                         },
-                        onEnd: { isScrubbing = false; scrubbed = nil; scrubIdxInBars = nil; lastHapticDate = "" }
+                        onEnd: { isScrubbing = false; scrubbed = nil; scrubIdxInSource = nil; lastHapticDate = "" }
                     )
                 }
             }
             .frame(height: 225)
-            .chartReveal(trigger: windowBars)
+            .chartReveal(trigger: "\(period.rawValue)_\(window.rawValue)")
 
             // 4. 同步副图指标（VOL / MACD / RSI-14 / KDJ）
             VStack(alignment: .leading, spacing: 6) {
@@ -255,13 +369,14 @@ struct CandlestickChartView: View {
             .padding(10)
             .liquidGlassInset(cornerRadius: 14)
 
-            // 5. K 线窗口缩放
+            // 5. 全历史 K 线窗口缩放（支持上市以来全部历史！）
             FluidSegmentedBar(
-                options: [(40, "2月"), (90, "4月"), (180, "9月"), (300, "1.5年"), (520, "全2年")],
-                selection: $windowBars
+                options: KlineWindow.allCases.map { ($0, $0.rawValue) },
+                selection: $window
             )
         }
-        .onChange(of: windowBars) { _ in scrubbed = nil; isScrubbing = false }
+        .onChange(of: window) { _ in scrubbed = nil; isScrubbing = false }
+        .onChange(of: period) { _ in scrubbed = nil; isScrubbing = false }
     }
 
     @ViewBuilder

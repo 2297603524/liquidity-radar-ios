@@ -74,8 +74,8 @@ struct StockScreenerView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                        TextField(mode == 0 ? "搜 5,504 A股（茅台、600519）" : "搜 2,041 基金（沪深300、黄金）", text: $query)
-                            .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
+                        TextField(mode == 0 ? "搜 5,504 A股（拼音缩写 zjky / 茅台 / 600519）" : "搜 2,041 基金（拼音缩写 / 沪深300 / 黄金）", text: $query)
+                            .font(.system(size: 13)).foregroundStyle(theme.ink).textInputAutocapitalization(.never).autocorrectionDisabled()
                         if !query.isEmpty {
                             Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
                         }
@@ -227,7 +227,13 @@ struct StockScreenerView: View {
             let mpe = maxPE, mpb = maxPB, mcap = minCapYi, mto = minTurnover
             if m == 0 {
                 let (rows, profs) = await Task.detached(priority: .userInitiated) { () -> ([CNStockItem], [String: CNStockRichProfile]) in
-                    let base = UniverseDB.shared.queryCNStocks(query: q, preset: pr, sort: sr, limit: 180)
+                    var base = UniverseDB.shared.queryCNStocks(query: q, preset: pr, sort: sr, limit: 180)
+                    let qTrim = q.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if base.isEmpty && !qTrim.isEmpty {
+                        // 拼音缩写兜底检索（如 zjky -> 紫金矿业、招金矿业）
+                        let all = UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: sr, limit: 6000)
+                        base = Array(all.filter { PinyinHelper.matches(query: qTrim, text: $0.name, code: $0.code) }.prefix(120))
+                    }
                     let filtered = base.filter { st in
                         (mpe >= 199.5 || (st.pe > 0 && st.pe <= mpe)) &&
                         (mpb >= 19.5 || (st.pb > 0 && st.pb <= mpb)) &&
@@ -251,7 +257,13 @@ struct StockScreenerView: View {
                 }
             } else {
                 let fRows = await Task.detached(priority: .userInitiated) {
-                    UniverseDB.shared.queryCNFunds(query: q, fundType: ft, limit: 120)
+                    var res = UniverseDB.shared.queryCNFunds(query: q, fundType: ft, limit: 120)
+                    let qTrim = q.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if res.isEmpty && !qTrim.isEmpty {
+                        let all = UniverseDB.shared.queryCNFunds(query: "", fundType: ft, limit: 2200)
+                        res = Array(all.filter { PinyinHelper.matches(query: qTrim, text: $0.name, code: $0.code) }.prefix(120))
+                    }
+                    return res
                 }.value
                 fundRows = fRows
             }
@@ -507,7 +519,12 @@ struct GlobalFlagshipsView: View {
         .task(id: flagshipReloadKey) {
             let m = market, q = query, sb = sortBy, sf = signalFilter, ms = minSharpe
             let res = await Task.detached(priority: .userInitiated) {
-                let base = UniverseDB.shared.queryUniverseAssets(market: m, query: q, sortBy: sb)
+                var base = UniverseDB.shared.queryUniverseAssets(market: m, query: q, sortBy: sb)
+                let qTrim = q.trimmingCharacters(in: .whitespacesAndNewlines)
+                if base.isEmpty && !qTrim.isEmpty {
+                    let all = UniverseDB.shared.queryUniverseAssets(market: m, query: "", sortBy: sb)
+                    base = all.filter { PinyinHelper.matches(query: qTrim, text: $0.name, code: $0.symbol) }
+                }
                 return base.filter { item in
                     (sf == "全部" || item.signalTag == sf) &&
                     (ms <= -1.9 || item.sharpe >= ms)
@@ -629,7 +646,10 @@ struct UniverseStockDetailView: View {
     let extraMeta: [(String, String)]
 
     @State private var bars: [OHLCVBar] = []
+    @State private var weeklyBars: [OHLCVBar] = []
+    @State private var monthlyBars: [OHLCVBar] = []
     @State private var isLoading: Bool = false
+    @State private var isLoadingFullHistory: Bool = false
     @State private var loadError: String? = nil
     @State private var addedToast: Bool = false
 
@@ -704,7 +724,15 @@ struct UniverseStockDetailView: View {
                     // K线主图卡片
                     VStack(alignment: .leading, spacing: 10) {
                         if !bars.isEmpty {
-                            CandlestickChartView(bars: bars, unit: currency, digits: livePrice < 10 ? 3 : 2, title: title)
+                            CandlestickChartView(
+                                bars: bars,
+                                unit: currency,
+                                digits: livePrice < 10 ? 3 : 2,
+                                title: title,
+                                weeklyBars: weeklyBars,
+                                monthlyBars: monthlyBars,
+                                isLoadingFullHistory: isLoadingFullHistory
+                            )
                         } else if isLoading {
                             RadarLoadingSkeletonView(rows: 3, message: "正在直连拉取 \(symbol) 实时日 K 线…")
                         } else {
@@ -873,29 +901,26 @@ struct UniverseStockDetailView: View {
         } else {
             isLoading = true
         }
-        // 永不停更尾根缝合：后台拉取最新 15 日真实 K 线并无缝拼接到 SQLite 10–16 年历史末尾
+        // 永不停更尾根缝合 + 后台拉取上市以来全历史（日/周/月K）
+        isLoadingFullHistory = true
         async let liveQuoteTask: Void = store.refreshLiveBatchQuotes(symbols: [(symbol, market)])
-        let tail = await UniverseDB.fetchLiveKlineTail(symbol: symbol, market: market)
+        async let tailTask = UniverseDB.fetchLiveKlineTail(symbol: symbol, market: market)
+        async let fullTask = FullHistoryKlineLoader.shared.loadFullHistory(symbol: symbol, market: market, existingBars: local)
+        let (tail, fullBundle) = await (tailTask, fullTask)
         _ = await liveQuoteTask
+
+        var merged = fullBundle.daily.isEmpty ? local : fullBundle.daily
         if !tail.isEmpty {
-            if local.isEmpty {
-                bars = tail
-            } else {
-                var byDate = Dictionary(local.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
-                let lastClose = local.last?.close ?? 0
-                for tb in tail {
-                    if let existing = byDate[tb.dateStr], existing.close > 0, abs(tb.close / existing.close - 1.0) > 0.35 {
-                        continue
-                    }
-                    if lastClose > 0 && tb.close > 0 {
-                        byDate[tb.dateStr] = tb
-                    }
-                }
-                bars = byDate.keys.sorted().compactMap { byDate[$0] }
-            }
+            merged = FullHistoryKlineLoader.mergeBars(merged, tail)
+        }
+        if !merged.isEmpty {
+            bars = merged
+            weeklyBars = fullBundle.weekly.isEmpty ? FullHistoryKlineLoader.resample(bars: merged, toWeekly: true) : fullBundle.weekly
+            monthlyBars = fullBundle.monthly.isEmpty ? FullHistoryKlineLoader.resample(bars: merged, toWeekly: false) : fullBundle.monthly
         } else if bars.isEmpty {
             loadError = "当前网络未能连接实时 K 线源"
         }
         isLoading = false
+        isLoadingFullHistory = false
     }
 }

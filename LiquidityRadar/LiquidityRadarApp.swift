@@ -30,17 +30,19 @@ struct LiquidityRadarApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("lr.v5.theme") private var themeRaw: String = AppTheme.obsidian.rawValue
     @AppStorage("lr.v5.intlColors") private var intlColors: Bool = false
+    @AppStorage("lr.v12.glassOpacity") private var glassOpacity: Double = 0.70
 
     private var themeTokens: RadarThemeTokens {
         RadarThemeTokens(
             mode: AppTheme(rawValue: themeRaw) ?? .obsidian,
-            intlColors: intlColors
+            intlColors: intlColors,
+            glassOpacity: glassOpacity
         )
     }
 
     var body: some Scene {
         WindowGroup {
-            RootTabView(themeRaw: $themeRaw, intlColors: $intlColors)
+            RootTabView(themeRaw: $themeRaw, intlColors: $intlColors, glassOpacity: $glassOpacity)
                 .environmentObject(store)
                 .environmentObject(router)
                 .environmentObject(updater)

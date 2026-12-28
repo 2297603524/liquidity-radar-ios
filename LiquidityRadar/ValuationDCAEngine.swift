@@ -175,6 +175,13 @@ enum DCATempStage: Int, CaseIterable, Identifiable {
     }
 }
 
+struct OTCIndexFundInfo: Identifiable, Hashable {
+    var id: String { code }
+    let code: String
+    let name: String
+    let tag: String
+}
+
 struct IndexValuationProfile {
     let code: String
     let category: IndexAssetCategory
@@ -182,8 +189,9 @@ struct IndexValuationProfile {
     let riskAnchor: RiskRateAnchor
     let volatilityTier: String     // 低波 / 中波 / 高波 / 极高波
     let cycleNote: String          // 指数结构与盈利特征简评
-    let etfCodes: [String]         // 核验过的场内 ETF 代码（优先高流动性）
+    let etfCodes: [String]         // 核验过的场内 ETF 代码（100% 精准跟踪，绝不混入错配指数）
     let primaryEtfSymbol: String?  // 用于真实历史行情回测的主力 ETF symbol（如 sh510300）
+    var otcFunds: [OTCIndexFundInfo] = []
 }
 
 struct ValuationBandStats {
@@ -367,23 +375,33 @@ enum ValuationDCAEngine {
 
     private static let profileRegistry: [String: IndexValuationProfile] = [
         // 1. 宽基蓝筹（18 只全主流 A 股核心宽基：上证/沪深300/中证A500/中证A50/上证50/深证成指/创业板/科创50/科创100/北证50/中证500/中证1000/中证2000/国证2000/深证100/上证180/中证100/国证A指）
-        "SH000001": IndexValuationProfile(code: "SH000001", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "上交所全市场综合大盘晴雨表，银行/央国企/资源权重高，股息与低估值防御属性显著。", etfCodes: ["510210", "510050", "510300"], primaryEtfSymbol: "sh510210"),
+        "SH000001": IndexValuationProfile(code: "SH000001", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "上交所全市场综合大盘晴雨表，银行/央国企/资源权重高，股息与低估值防御属性显著。", etfCodes: ["510760", "510210", "530060"], primaryEtfSymbol: "sh510210"),
         "SH000300": IndexValuationProfile(code: "SH000300", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "A 股核心 300 龙头压舱石，金融+消费+科技均衡覆盖，机构定价效率最高，最适合作为底仓核心定投。", etfCodes: ["510300", "510330", "510310", "159919"], primaryEtfSymbol: "sh510300"),
         "SH000510": IndexValuationProfile(code: "SH000510", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "新一代 A 股核心宽基标杆，按行业均衡精选 500 只细分龙头，新质生产力权重高于沪深 300。", etfCodes: ["563360", "159338", "512050"], primaryEtfSymbol: "sh563360"),
         "CSI930050": IndexValuationProfile(code: "CSI930050", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "跨沪深各行业精选 50 只核心龙头（中国版“漂亮50”），盈利质量与行业均衡度显著优于上证 50。", etfCodes: ["159595", "560350", "563080"], primaryEtfSymbol: "sz159595"),
         "SH000016": IndexValuationProfile(code: "SH000016", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "沪市超大盘 50 蓝筹，金融/白酒/央国企权重高，盈利韧性与分红率强，偏向价值蓝筹风格。", etfCodes: ["510050", "510710"], primaryEtfSymbol: "sh510050"),
-        "SZ399001": IndexValuationProfile(code: "SZ399001", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "深交所 500 只代表股，制造业与消费科技占比高，对国内景气复苏敏感。", etfCodes: ["159903", "159901"], primaryEtfSymbol: "sz159903"),
+        "SZ399001": IndexValuationProfile(code: "SZ399001", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "深交所 500 只代表股，制造业与消费科技占比高，对国内景气复苏敏感。", etfCodes: ["159903"], primaryEtfSymbol: "sz159903"),
         "SZ399006": IndexValuationProfile(code: "SZ399006", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "A 股成长宽基旗帜（新能源+医药+TMT），盈利弹性与估值波动均极大，是定投“微笑曲线”典型标的。", etfCodes: ["159915", "159949"], primaryEtfSymbol: "sz159915"),
-        "SH000688": IndexValuationProfile(code: "SH000688", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "科创板核心 50 硬科技宽基（半导体与国产替代先锋），研发投入大导致 PE/PB 易背离，须结合 PB 分位与产业周期。", etfCodes: ["588000", "512480"], primaryEtfSymbol: "sh588000"),
+        "SH000688": IndexValuationProfile(code: "SH000688", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "科创板核心 50 硬科技宽基（半导体与国产替代先锋），研发投入大导致 PE/PB 易背离，须结合 PB 分位与产业周期。", etfCodes: ["588000", "588080", "588060", "588050"], primaryEtfSymbol: "sh588000"),
         "SH000698": IndexValuationProfile(code: "SH000698", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "科创板中等市值硬科技与创新药 100 强宽基，比科创 50 行业更分散、弹性更高，适合宽幅左侧定投。", etfCodes: ["588220", "588800", "588030"], primaryEtfSymbol: "sh588220"),
-        "BJ899050": IndexValuationProfile(code: "BJ899050", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "北交所专精特新核心 50 强宽基，30% 涨跌幅机制下弹性极大，对市场成交额与小微盘流动性极度敏感，严控仓位并坚决分批止盈！", etfCodes: ["563300", "512100"], primaryEtfSymbol: "sh512100"),
+        "BJ899050": IndexValuationProfile(
+            code: "BJ899050", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波",
+            cycleNote: "北交所专精特新核心 50 强宽基，30% 涨跌幅机制下弹性极大，对市场成交额与小微盘流动性极度敏感。注：A股目前暂无场内北证50 ETF，请通过下方场外北证50指数基金申购！",
+            etfCodes: [], primaryEtfSymbol: nil,
+            otcFunds: [
+                OTCIndexFundInfo(code: "017512", name: "广发北证50成份指数A", tag: "场外北证50主力"),
+                OTCIndexFundInfo(code: "017515", name: "易方达北证50指数A", tag: "低费率北证50"),
+                OTCIndexFundInfo(code: "017525", name: "华夏北证50成份指数A", tag: "大厂北证50"),
+                OTCIndexFundInfo(code: "017521", name: "富国北证50成份指数A", tag: "场外北证50")
+            ]
+        ),
         "SH000905": IndexValuationProfile(code: "SH000905", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "中盘成长与高端制造代表，牛市与流动性宽松阶段弹性显著优于沪深 300，适合宽幅定投收割微笑曲线。", etfCodes: ["510500", "512500"], primaryEtfSymbol: "sh510500"),
         "SH000852": IndexValuationProfile(code: "SH000852", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "小盘专精特新与微盘成长阵营，波动剧烈但极端低估期向上赔率极高，需严控单品种仓位上限。", etfCodes: ["512100", "560010"], primaryEtfSymbol: "sh512100"),
         "CSI932000": IndexValuationProfile(code: "CSI932000", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "中证系列小微盘 2000 股核心基准，对国内活跃流动性与风险偏好高度敏感，严守仓位上限与止盈纪律。", etfCodes: ["563300", "159531", "562660"], primaryEtfSymbol: "sh563300"),
-        "SZ399303": IndexValuationProfile(code: "SZ399303", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "覆盖 2000 只小微盘成长股，是 A 股活跃流动性与风险偏好最敏锐的风向标。", etfCodes: ["159628", "563300"], primaryEtfSymbol: "sz159628"),
-        "SZ399330": IndexValuationProfile(code: "SZ399330", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "深市核心 100 创新蓝筹（宁德/美的/五粮液/比亚迪等），新经济含金量高、ROE 突出。", etfCodes: ["159901", "159903"], primaryEtfSymbol: "sz159901"),
-        "SH000010": IndexValuationProfile(code: "SH000010", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "沪市核心大中盘 180 标的，行业较上证 50 更分散，兼顾央企蓝筹与制造龙头。", etfCodes: ["510180", "510210"], primaryEtfSymbol: "sh510180"),
-        "SH000903": IndexValuationProfile(code: "SH000903", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "跨沪深两市的核心 100 行业龙头（中证 A100），ROE 质量优于普通宽基。", etfCodes: ["512910", "510300"], primaryEtfSymbol: "sh510300"),
+        "SZ399303": IndexValuationProfile(code: "SZ399303", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "覆盖 2000 只小微盘成长股，是 A 股活跃流动性与风险偏好最敏锐的风向标。", etfCodes: ["159628"], primaryEtfSymbol: "sz159628"),
+        "SZ399330": IndexValuationProfile(code: "SZ399330", category: .broad, method: .growthPePb, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "深市核心 100 创新蓝筹（宁德/美的/五粮液/比亚迪等），新经济含金量高、ROE 突出。", etfCodes: ["159901", "159576"], primaryEtfSymbol: "sz159901"),
+        "SH000010": IndexValuationProfile(code: "SH000010", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "沪市核心大中盘 180 标的，行业较上证 50 更分散，兼顾央企蓝筹与制造龙头。", etfCodes: ["510180", "530580"], primaryEtfSymbol: "sh510180"),
+        "SH000903": IndexValuationProfile(code: "SH000903", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "跨沪深两市的核心 100 行业龙头（中证 A100），ROE 质量优于普通宽基。", etfCodes: ["560380", "561200", "512910"], primaryEtfSymbol: "sh512910"),
         "SZ399317": IndexValuationProfile(code: "SZ399317", category: .broad, method: .peErp, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "覆盖全 A 股 5000+ 公司的全市场温度计，最真实反映 A 股整体估值水位。", etfCodes: ["510300", "510500", "510210"], primaryEtfSymbol: "sh510300"),
 
         // 2. 科技成长
@@ -411,21 +429,29 @@ enum ValuationDCAEngine {
         "SH000015": IndexValuationProfile(code: "SH000015", category: .dividend, method: .divSpread, riskAnchor: .cn10y, volatilityTier: "低波", cycleNote: "沪市 50 只高股息央国企大盘股，银行/煤炭/交运权重集中，防御底仓属性极强。", etfCodes: ["510880", "515180"], primaryEtfSymbol: "sh510880"),
         "CSIH30269": IndexValuationProfile(code: "CSIH30269", category: .dividend, method: .divSpread, riskAnchor: .cn10y, volatilityTier: "低波", cycleNote: "高股息 + 低波动双 Smart Beta 策略，历史夏普比率优异，熊市抗跌能力出众。", etfCodes: ["512890", "515450"], primaryEtfSymbol: "sh512890"),
         "CSPSADRP": IndexValuationProfile(code: "CSPSADRP", category: .dividend, method: .divSpread, riskAnchor: .cn10y, volatilityTier: "低波", cycleNote: "标普中国 A 股红利机会指数，自带盈利增速与股息率双过滤，历年分红再投资复利强劲。", etfCodes: ["515080", "512890"], primaryEtfSymbol: "sh512890"),
-        "SZ399324": IndexValuationProfile(code: "SZ399324", category: .dividend, method: .divSpread, riskAnchor: .cn10y, volatilityTier: "中波", cycleNote: "深市高分红消费+制造核心白马（美的/格力/五粮液等），兼具高 ROE 与高股息，区别于银行周期红利。", etfCodes: ["515180", "159901"], primaryEtfSymbol: "sh515180"),
+        "SZ399324": IndexValuationProfile(
+            code: "SZ399324", category: .dividend, method: .divSpread, riskAnchor: .cn10y, volatilityTier: "中波",
+            cycleNote: "深市高分红消费+制造核心白马（美的/格力/五粮液等），兼具高 ROE 与高股息，区别于银行周期红利。",
+            etfCodes: [], primaryEtfSymbol: nil,
+            otcFunds: [
+                OTCIndexFundInfo(code: "159905", name: "工银深证红利ETF", tag: "场内深证红利"),
+                OTCIndexFundInfo(code: "481012", name: "工银深证红利ETF联接A", tag: "场外深证红利")
+            ]
+        ),
         "SH000919": IndexValuationProfile(code: "SH000919", category: .dividend, method: .divSpread, riskAnchor: .cn10y, volatilityTier: "低波", cycleNote: "沪深 300 深度价值 100 股（低 PE/PB/高股息），低估稳健配置底座。", etfCodes: ["159263", "512040"], primaryEtfSymbol: "sh510880"),
         "SH000925": IndexValuationProfile(code: "SH000925", category: .dividend, method: .divSpread, riskAnchor: .cn10y, volatilityTier: "低波", cycleNote: "按营收/现金流/净资产/分红四大基本面加权，天然实现“低买高卖”的再平衡机制。", etfCodes: ["512750", "510050"], primaryEtfSymbol: "sh510050"),
 
         // 5. 周期金融
-        "SZ399986": IndexValuationProfile(code: "SZ399986", category: .cyclical, method: .pbRoe, riskAnchor: .cn10y, volatilityTier: "低波", cycleNote: "国有大行与股份行集合，低 PB 高分红防御主力；估值须重点看 PB 与股息利差，而非单纯 PE 分位。", etfCodes: ["512800", "510880"], primaryEtfSymbol: "sh512800"),
+        "SZ399986": IndexValuationProfile(code: "SZ399986", category: .cyclical, method: .pbRoe, riskAnchor: .cn10y, volatilityTier: "低波", cycleNote: "国有大行与股份行集合，低 PB 高分红防御主力；估值须重点看 PB 与股息利差，而非单纯 PE 分位。", etfCodes: ["512800", "516310", "515020"], primaryEtfSymbol: "sh512800"),
         "SZ399975": IndexValuationProfile(code: "SZ399975", category: .cyclical, method: .pbRoe, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "典型“牛市旗手”强周期品种，低迷期 PB 逼近 1.0x 具备极强安全垫，脉冲行情务必果断分批止盈！", etfCodes: ["512880", "512000"], primaryEtfSymbol: "sh512880"),
         "SZ399393": IndexValuationProfile(code: "SZ399393", category: .cyclical, method: .pbRoe, riskAnchor: .cn10y, volatilityTier: "极高波", cycleNote: "深度出清周期行业，因行业盈利承压导致 PE 失真/为负，严禁按 PE 低分位盲目倍投，须以 PB 与政策/销售拐点为锚！", etfCodes: ["512200", "159707"], primaryEtfSymbol: "sh512200"),
-        "SZ399998": IndexValuationProfile(code: "SZ399998", category: .cyclical, method: .pbRoe, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "高分红资源周期板块，煤价景气高位时易出现“低 PE 陷阱”，须结合 PB 分位与股息率双重把关。", etfCodes: ["515220", "510880"], primaryEtfSymbol: "sh515220"),
+        "SZ399998": IndexValuationProfile(code: "SZ399998", category: .cyclical, method: .pbRoe, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "高分红资源周期板块，煤价景气高位时易出现“低 PE 陷阱”，须结合 PB 分位与股息率双重把关。", etfCodes: ["515220"], primaryEtfSymbol: "sh515220"),
         "SH000819": IndexValuationProfile(code: "SH000819", category: .cyclical, method: .pbRoe, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "铜、黄金、铝、稀土等核心资源巨头，强顺周期品种，受美元指数、全球补库与大宗商品价格主导。", etfCodes: ["512400", "159980", "560860"], primaryEtfSymbol: "sh512400"),
         "SH000827": IndexValuationProfile(code: "SH000827", category: .cyclical, method: .pbRoe, riskAnchor: .cn10y, volatilityTier: "高波", cycleNote: "新能源电力设备与环保公用混合，产能周期特征明显，宜在 PB 底部区耐心定投。", etfCodes: ["159861", "512580"], primaryEtfSymbol: nil),
 
         // 6. 港股出海
         "HKHSI": IndexValuationProfile(code: "HKHSI", category: .hkOverseas, method: .peErp, riskAnchor: .hkBlend, volatilityTier: "高波", cycleNote: "香港核心蓝筹基准（金融+互联网龙头），估值长期处全球洼地，受美联储降息与南向资金共振催化。", etfCodes: ["159920", "513900"], primaryEtfSymbol: "sz159920"),
-        "HKHSCEI": IndexValuationProfile(code: "HKHSCEI", category: .hkOverseas, method: .peErp, riskAnchor: .hkBlend, volatilityTier: "高波", cycleNote: "在港上市中国核心企业代表，互联网与央国企双轮驱动，对国内盈利预期修复敏感。", etfCodes: ["510900", "159920"], primaryEtfSymbol: "sh510900"),
+        "HKHSCEI": IndexValuationProfile(code: "HKHSCEI", category: .hkOverseas, method: .peErp, riskAnchor: .hkBlend, volatilityTier: "高波", cycleNote: "在港上市中国核心企业代表，互联网与央国企双轮驱动，对国内盈利预期修复敏感。", etfCodes: ["510900", "159954"], primaryEtfSymbol: "sh510900"),
         "HKHSTECH": IndexValuationProfile(code: "HKHSTECH", category: .hkOverseas, method: .growthPePb, riskAnchor: .hkBlend, volatilityTier: "极高波", cycleNote: "港股 30 大科技互联网龙头，波动率极大但盈利回购强劲，是跨市场高赔率定投利器。", etfCodes: ["513180", "513130", "513330"], primaryEtfSymbol: "sh513180"),
         "CSIH30533": IndexValuationProfile(code: "CSIH30533", category: .hkOverseas, method: .growthPePb, riskAnchor: .hkBlend, volatilityTier: "极高波", cycleNote: "高度集中腾讯/阿里/拼多多/美团等海外中国互联网巨头，估值已接近深度价值水平。", etfCodes: ["513050", "513330"], primaryEtfSymbol: "sh513050"),
         "CSIH11136": IndexValuationProfile(code: "CSIH11136", category: .hkOverseas, method: .growthPePb, riskAnchor: .hkBlend, volatilityTier: "极高波", cycleNote: "覆盖港美两地中国互联网龙头，与中概互联 50 高度重叠，注意组合去重避免重复暴露。", etfCodes: ["164906", "513050"], primaryEtfSymbol: "sh513050"),
@@ -433,7 +459,7 @@ enum ValuationDCAEngine {
 
         // 7. 全球海外
         "SP500": IndexValuationProfile(code: "SP500", category: .global, method: .peErp, riskAnchor: .us10y, volatilityTier: "中波", cycleNote: "全球核心权益压舱石，极高 ROE (20%+) 与强回购支撑长期复利；对标美债 10Y 利率，需关注场内 QDII 溢价率。", etfCodes: ["513500", "513650"], primaryEtfSymbol: "sh513500"),
-        "NDX": IndexValuationProfile(code: "NDX", category: .global, method: .growthPePb, riskAnchor: .us10y, volatilityTier: "高波", cycleNote: "全球 AI 与科技巨头超级引擎（ROE ~29%），长周期复利极强，适合作为跨国分散的核心定投腿，切忌追高溢价。", etfCodes: ["513100", "513500"], primaryEtfSymbol: "sh513100"),
+        "NDX": IndexValuationProfile(code: "NDX", category: .global, method: .growthPePb, riskAnchor: .us10y, volatilityTier: "高波", cycleNote: "全球 AI 与科技巨头超级引擎（ROE ~29%），长周期复利极强，适合作为跨国分散的核心定投腿，切忌追高溢价。", etfCodes: ["159941", "513100", "159513"], primaryEtfSymbol: "sh513100"),
         "GDAXI": IndexValuationProfile(code: "GDAXI", category: .global, method: .peErp, riskAnchor: .us10y, volatilityTier: "中波", cycleNote: "欧洲高端工业与出口巨头全收益基准（已含股息再投资），与 A 股低相关性，具备良好组合分散价值。", etfCodes: ["513030"], primaryEtfSymbol: "sh513030"),
         "935600": IndexValuationProfile(code: "935600", category: .global, method: .growthPePb, riskAnchor: .us10y, volatilityTier: "高波", cycleNote: "高成长新兴市场代表，但长期估值中枢偏贵（PE 35x+），切忌高位重仓追涨，宜等待显著回调或极小仓位定投。", etfCodes: ["164824"], primaryEtfSymbol: "sz164824")
     ]

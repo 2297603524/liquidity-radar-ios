@@ -12,10 +12,35 @@ struct AssetDetailView: View {
     var hidesDock: Bool = true
 
     @State private var chartStyle: Int = 0 // 0=蜡烛K线(若支持), 1=专业折线
+    @State private var fullBundle: FullKlineBundle? = nil
+    @State private var isLoadingFull: Bool = false
 
-    private var series: [TimePoint] { store.series(for: dest.id) }
-    private var ohlcvBars: [OHLCVBar] { store.ohlcv(for: dest.id) }
+    private var baseSeries: [TimePoint] { store.series(for: dest.id) }
+    private var baseOhlcvBars: [OHLCVBar] { store.ohlcv(for: dest.id) }
+
+    /// 优先使用上市以来全历史 K 线（覆盖创业板2010起 / 沪深300 2005起 / 上证1990起等）
+    private var ohlcvBars: [OHLCVBar] {
+        if let fb = fullBundle, !fb.daily.isEmpty { return fb.daily }
+        return baseOhlcvBars
+    }
+
+    private var series: [TimePoint] {
+        if let fb = fullBundle {
+            // 若全历史月/周/日K跨度早于内置折线，无缝拼接至全历史折线！
+            let extraPts = fb.daily.count >= 50 ? fb.daily.closePoints() : fb.weekly.closePoints()
+            if !extraPts.isEmpty {
+                var map = Dictionary(extraPts.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
+                for p in baseSeries { map[p.dateStr] = p }
+                return map.keys.sorted().compactMap { map[$0] }
+            }
+        }
+        return baseSeries
+    }
+
     private var techSignal: QuantSignalRow? { store.signal(for: dest.id) }
+    private var liveQuantDiag: QuantTechDiagnosis? {
+        DynamicAnalysisEngine.computeInstitutionalTech(bars: ohlcvBars, livePrice: series.last?.value)
+    }
     private var accentColor: Color { theme.semanticColor(dest.accentHex) }
     private var isWatched: Bool { store.isWatched(dest.id) }
 
@@ -66,7 +91,15 @@ struct AssetDetailView: View {
                     }
 
                     if !ohlcvBars.isEmpty && chartStyle == 0 {
-                        CandlestickChartView(bars: ohlcvBars, unit: dest.unit, digits: dest.digits, title: dest.title)
+                        CandlestickChartView(
+                            bars: ohlcvBars,
+                            unit: dest.unit,
+                            digits: dest.digits,
+                            title: dest.title,
+                            weeklyBars: fullBundle?.weekly ?? [],
+                            monthlyBars: fullBundle?.monthly ?? [],
+                            isLoadingFullHistory: isLoadingFull
+                        )
                     } else {
                         InteractiveSeriesChart(
                             points: series, accentColor: accentColor, unit: dest.unit, digits: dest.digits,
@@ -112,8 +145,10 @@ struct AssetDetailView: View {
                     }
                 }
 
-                // 量化技术面综合诊断卡
-                if let sig = techSignal {
+                // 机构级自适应量化技术面综合诊断卡（基于全历史 OHLCV 实时演算 ADX/EMA/OBV/MFI/背离/形态/ATR止损）
+                if let diag = liveQuantDiag {
+                    QuantTechDiagnosisCard(diag: diag, unit: dest.unit, digits: dest.digits)
+                } else if let sig = techSignal {
                     let scoreCol = sig.trendScore >= 65 ? theme.upRed : (sig.trendScore <= 35 ? theme.downGreen : theme.accent)
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
@@ -166,6 +201,13 @@ struct AssetDetailView: View {
                     ShareLink(item: shareSummary) { Image(systemName: "square.and.arrow.up").foregroundStyle(theme.inkSecondary) }
                 }
             }
+        }
+        .task(id: dest.id) {
+            guard FullHistoryKlineLoader.tencentSymbol(forCatalogId: dest.id) != nil else { return }
+            isLoadingFull = true
+            let loaded = await FullHistoryKlineLoader.shared.loadFullHistory(forCatalogId: dest.id, existingBars: baseOhlcvBars)
+            fullBundle = loaded
+            isLoadingFull = false
         }
     }
 
@@ -343,8 +385,8 @@ struct ValuationDetailView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).radarCard()
                 }
 
-                // 6. 实盘场内主力跟踪 ETF 直达卡（点入直达完整 K 线）
-                LinkedETFsCard(indexName: item.name, etfs: linkedETFs) { etf in
+                // 6. 实盘场内主力跟踪 ETF / 场外精准指数基金直达卡
+                LinkedETFsCard(indexName: item.name, etfs: linkedETFs, otcFunds: rep.profile.otcFunds) { etf in
                     router.push(.universeStockDetail(
                         symbol: etf.symbol, title: etf.name,
                         subtitle: "\(etf.fundType) \(etf.code) · 跟踪 \(item.name)",

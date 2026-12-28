@@ -70,9 +70,10 @@ enum AppRoute: Hashable {
     case fundIndustryList
     case globalQuotesBoard(initialRegion: String = "全部")
     case dataHealthCenter
+    case nationalTeam(initialTab: Int = 0)
 }
 
-/// 底部抽屉容器（Bottom Sheet · .sheet + .presentationDetents([.medium, .large])）
+/// 底部抽屉与大屏可下滑模态容器（统一单状态枚举，彻底规避 iOS 16 同视图多 .sheet 冲突，全部支持原生下滑返回 + 左滑返回）
 enum AppBottomSheet: Identifiable {
     case drillDown(DrillDownTarget)
     case watchlistManager
@@ -81,6 +82,20 @@ enum AppBottomSheet: Identifiable {
     case newsDetail(NewsWireItem)
     case updateCenter
     case autoUpdatePrompt
+    case globalSearch
+    case compareLab(lhs: String, rhs: String)
+    case dailyBrief
+    case alertCenter
+    case proSettings
+
+    var isFullDetentOnly: Bool {
+        switch self {
+        case .globalSearch, .compareLab, .dailyBrief, .alertCenter, .proSettings:
+            return true
+        default:
+            return false
+        }
+    }
 
     var id: String {
         switch self {
@@ -91,6 +106,11 @@ enum AppBottomSheet: Identifiable {
         case .newsDetail(let n): return "news_\(n.id)"
         case .updateCenter: return "update_center"
         case .autoUpdatePrompt: return "auto_update_prompt"
+        case .globalSearch: return "sheet_search"
+        case .compareLab(let a, let b): return "sheet_cmp_\(a)_\(b)"
+        case .dailyBrief: return "sheet_brief"
+        case .alertCenter: return "sheet_alerts"
+        case .proSettings: return "sheet_settings"
         }
     }
 }
@@ -210,7 +230,20 @@ final class AppRouter: ObservableObject {
 
     func presentModal(_ modal: AppFullModal) {
         RadarHaptics.light()
-        activeModal = modal
+        switch modal {
+        case .globalSearch:
+            activeSheet = .globalSearch
+        case .compareLab(let lhs, let rhs):
+            activeSheet = .compareLab(lhs: lhs, rhs: rhs)
+        case .dailyBrief:
+            activeSheet = .dailyBrief
+        case .alertCenter:
+            activeSheet = .alertCenter
+        case .proSettings:
+            activeSheet = .proSettings
+        case .fullscreenChart:
+            activeModal = modal
+        }
     }
 
     /// 根据资产 ID 智能路由（优先匹配 61 宏观/宽基，其次匹配 SQLite 全球旗舰/A股/场内ETF）
@@ -252,6 +285,12 @@ struct AppRouteDestinationView: View {
     let route: AppRoute
 
     var body: some View {
+        destinationContent
+            .enableUniversalBackGestures()
+    }
+
+    @ViewBuilder
+    private var destinationContent: some View {
         switch route {
         case .assetDetail(let id, let rngRaw, let isStep):
             if let dest = store.asset(for: id) {
@@ -357,6 +396,9 @@ struct AppRouteDestinationView: View {
 
         case .dataHealthCenter:
             DataHealthCenterView()
+
+        case .nationalTeam(let tab):
+            NationalTeamView(initialTab: tab, hidesDock: false)
         }
     }
 }

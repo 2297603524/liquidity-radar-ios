@@ -45,6 +45,25 @@ struct AShareDeepHubView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 13) {
+                Button {
+                    RadarHaptics.light()
+                    router.push(.nationalTeam(initialTab: 0))
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(theme.rawRed)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("国家队持仓与宽基 ETF 护盘专区").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("汇金资产 · 汇金投资 · 证金 · 国新 · 诚通 · 梧桐树 实时重仓明细").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                    }
+                    .radarCard(padding: 12, highlight: true)
+                }
+                .buttonStyle(ScalePressStyle())
+
                 topTabStrip
                 searchActionBar
                 activeTabBody

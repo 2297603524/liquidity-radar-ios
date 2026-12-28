@@ -402,3 +402,122 @@ struct IndexDriverAttributionCard: View {
         .radarCard(padding: 13)
     }
 }
+
+// MARK: - 5. 机构级自适应量化技术面诊断卡（ADX 状态机 + 6 因子评分 + 背离形态 + 2×ATR 动态止损）
+
+struct QuantTechDiagnosisCard: View {
+    @Environment(\.radarTheme) private var theme
+    let diag: QuantTechDiagnosis
+    let unit: String
+    let digits: Int
+
+    private var toneCol: Color {
+        diag.tone > 0 ? theme.upRed : (diag.tone < 0 ? theme.downGreen : theme.accent)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "cpu.fill")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(theme.accent)
+                    Text("机构级自适应技术面算法")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                }
+                Spacer()
+                Text("\(diag.signalTag) · \(diag.score)分")
+                    .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(toneCol)
+                    .padding(.horizontal, 8.5).padding(.vertical, 3.5)
+                    .background(Capsule().fill(toneCol.opacity(0.15)))
+            }
+
+            HStack(spacing: 6) {
+                Text(diag.regimeLabel)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(theme.blue)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(theme.blue.opacity(0.14)))
+                Text("ATR波动 \(Fmt.num(diag.atrPct, digits: 2))%")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.inkMuted)
+                Spacer()
+                Text("+DI \(Fmt.num(diag.plusDI, digits: 0)) / -DI \(Fmt.num(diag.minusDI, digits: 0))")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(diag.plusDI >= diag.minusDI ? theme.upRed : theme.downGreen)
+            }
+
+            ProgressBarSlim(ratio: Double(diag.score) / 100.0, color: toneCol).frame(height: 5)
+
+            // 关键价位（Pivot 支撑 / 2×ATR 止损 / Pivot 压力）
+            HStack(spacing: 6) {
+                pricePill("Pivot 支撑", Fmt.num(diag.pivotSupport, digits: digits) + unit, theme.rawGreen)
+                pricePill("2×ATR 止损", Fmt.num(diag.stopLossPrice, digits: digits) + unit, theme.orange)
+                pricePill("Pivot 压力", Fmt.num(diag.pivotResistance, digits: digits) + unit, theme.rawRed)
+            }
+
+            // 背离 / K 线形态高亮警示
+            if diag.divergenceAlert != nil || diag.candlePattern != nil {
+                HStack(spacing: 6) {
+                    if let d = diag.divergenceAlert {
+                        let isBull = d.contains("底背离")
+                        Text("⚡ \(d)")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(isBull ? theme.rawGreen : theme.rawRed)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 8).fill((isBull ? theme.rawGreen : theme.rawRed).opacity(0.14)))
+                    }
+                    if let p = diag.candlePattern {
+                        Text("🕯 \(p)")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(theme.accent)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(theme.accent.opacity(0.14)))
+                    }
+                }
+            }
+
+            // 6 因子透明拆解网格
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                ForEach(diag.factors) { f in
+                    let fc: Color = f.tone > 0 ? theme.upRed : (f.tone < 0 ? theme.downGreen : theme.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(f.name).font(.system(size: 11, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                            Spacer()
+                            Text("\(f.score)").font(.system(size: 11.5, weight: .heavy, design: .monospaced)).foregroundStyle(fc)
+                        }
+                        Text("\(f.reading) · \(f.signal)")
+                            .font(.system(size: 9.8, design: .monospaced))
+                            .foregroundStyle(theme.inkMuted)
+                            .lineLimit(1)
+                        ProgressBarSlim(ratio: Double(f.score) / 100.0, color: fc).frame(height: 3.5)
+                    }
+                    .padding(8)
+                    .liquidGlassInset(cornerRadius: 10)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "target").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent).padding(.top, 1.5)
+                Text(diag.playbook).font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.inkSecondary).lineSpacing(2.5)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .liquidGlassInset(cornerRadius: 10)
+        }
+        .radarCard(padding: 13, highlight: true)
+    }
+
+    private func pricePill(_ t: String, _ v: String, _ col: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(t).font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+            Text(v).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(col).lineLimit(1).minimumScaleFactor(0.72)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8).padding(.vertical, 6.5)
+        .liquidGlassInset(cornerRadius: 9)
+    }
+}

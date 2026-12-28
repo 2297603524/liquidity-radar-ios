@@ -15,6 +15,7 @@ struct RootTabView: View {
     @Environment(\.radarTheme) private var theme
     @Binding var themeRaw: String
     @Binding var intlColors: Bool
+    @Binding var glassOpacity: Double
 
     @StateObject private var dockState = DockVisibilityState()
     @State private var visitedTabs: Set<RootTab> = [.overview]
@@ -128,7 +129,7 @@ struct RootTabView: View {
                 router.activeSheet = .autoUpdatePrompt
             }
         }
-        // 容器形态 2：Bottom Sheet 底部抽屉（半屏/全屏两段拖拽，用于剖析/速览/筛选/快捷表单）
+        // 容器形态 2：统一可下滑 + 左边缘滑返回 Sheet（单状态枚举，彻底兼容 iOS 16）
         .sheet(item: $router.activeSheet) { sheet in
             Group {
                 switch sheet {
@@ -146,22 +147,6 @@ struct RootTabView: View {
                     AppUpdateCenterSheet()
                 case .autoUpdatePrompt:
                     AppAutoUpdatePromptSheet()
-                }
-            }
-            .environmentObject(store)
-            .environmentObject(router)
-            .environmentObject(updater)
-            .environmentObject(dockState)
-            .environment(\.radarTheme, theme)
-            .preferredColorScheme(theme.colorScheme)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            .liquidGlassSheetBackdrop()
-        }
-        // 容器形态 3：Full-Screen Modal 全屏模态弹窗（沉浸式全库搜索 / 对比实验室 / 机构晨报 / 预警中心 / 终端设置 / 全屏K线）
-        .fullScreenCover(item: $router.activeModal) { modal in
-            Group {
-                switch modal {
                 case .globalSearch:
                     GlobalSearchSheet()
                 case .compareLab(let lhs, let rhs):
@@ -171,9 +156,7 @@ struct RootTabView: View {
                 case .alertCenter:
                     AlertCenterSheet()
                 case .proSettings:
-                    ProSettingsSheet(themeRaw: $themeRaw, intlColors: $intlColors)
-                case .fullscreenChart(let aid):
-                    FullscreenChartModal(assetId: aid)
+                    ProSettingsSheet(themeRaw: $themeRaw, intlColors: $intlColors, glassOpacity: $glassOpacity)
                 }
             }
             .environmentObject(store)
@@ -182,6 +165,32 @@ struct RootTabView: View {
             .environmentObject(dockState)
             .environment(\.radarTheme, theme)
             .preferredColorScheme(theme.colorScheme)
+            .presentationDetents(sheet.isFullDetentOnly ? [.large] : [.medium, .large])
+            .presentationDragIndicator(.visible)
+            .liquidGlassSheetBackdrop()
+            .modalSwipeBackDismiss(allowPullDown: false) {
+                router.activeSheet = nil
+            }
+        }
+        // 容器形态 3：沉浸式全屏 K 线看盘（支持左滑返回 + 顶部下拉关闭）
+        .fullScreenCover(item: $router.activeModal) { modal in
+            Group {
+                switch modal {
+                case .fullscreenChart(let aid):
+                    FullscreenChartModal(assetId: aid)
+                default:
+                    EmptyView()
+                }
+            }
+            .environmentObject(store)
+            .environmentObject(router)
+            .environmentObject(updater)
+            .environmentObject(dockState)
+            .environment(\.radarTheme, theme)
+            .preferredColorScheme(theme.colorScheme)
+            .modalSwipeBackDismiss(allowPullDown: true) {
+                router.activeModal = nil
+            }
         }
     }
 

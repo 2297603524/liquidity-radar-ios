@@ -195,18 +195,21 @@ struct OverviewView: View {
         }.buttonStyle(.plain)
     }
 
-    // MARK: - 2. 统一 2×4 极简核心终端图标宫格（单卡收敛全部入口，彻底告别杂乱堆叠）
+    // MARK: - 2. 统一 3×4 极简核心终端图标宫格（对称排布 · 涵盖国家队/电报/定投/回测/持仓）
 
     private var unifiedLaunchpadCard: some View {
         let items: [(icon: String, title: String, color: Color, action: () -> Void)] = [
+            ("shield.lefthalf.filled", "国家队持仓", theme.rawRed, { router.push(.nationalTeam(initialTab: 0)) }),
             ("sparkles.rectangle.stack.fill", "A股阿尔法", theme.accent, { router.push(.aShareAlphaCenter(initialTab: 0)) }),
             ("flame.fill", "A股全景", theme.upRed, { router.push(.aSharePanorama(initialTab: 0)) }),
             ("binoculars.fill", "机构深水", theme.purple, { router.push(.aShareDeepHub(initialTab: 0)) }),
-            ("building.columns.fill", "全球中心", theme.accent, { router.push(.globalDataHub(initialTab: 0)) }),
+            ("briefcase.fill", "持仓账本", theme.rawGreen, { router.push(.portfolioLedger) }),
+            ("calendar.badge.clock", "智能定投", theme.teal, { router.push(.dcaSimulator(initialCode: "SH000300")) }),
+            ("waveform.path.ecg", "策略回测", theme.orange, { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) }),
+            ("bolt.horizontal.circle.fill", "金十电报", theme.rawRed, { router.push(.newsWire(initialCat: "全部")) }),
             ("line.3.horizontal.decrease.circle.fill", "全库选股", theme.blue, { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) }),
             ("globe.asia.australia.fill", "527旗舰", theme.teal, { router.push(.globalFlagships(initialMarket: "ALL")) }),
-            ("waveform.path.ecg", "策略回测", theme.orange, { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) }),
-            ("briefcase.fill", "持仓账本", theme.rawGreen, { router.push(.portfolioLedger) }),
+            ("building.columns.fill", "全球中心", theme.accent, { router.push(.globalDataHub(initialTab: 0)) }),
             ("square.grid.2x2.fill", "投研工坊", theme.inkSecondary, { router.switchTabAndPush(.macro) })
         ]
 
@@ -450,7 +453,36 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 11.5)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if store.isWatched(asset.id) {
+                Button(role: .destructive) {
+                    RadarHaptics.medium()
+                    store.toggleWatch(asset.id)
+                } label: {
+                    Label("取消自选", systemImage: "star.slash.fill")
+                }
+            } else {
+                Button {
+                    RadarHaptics.light()
+                    store.toggleWatch(asset.id)
+                } label: {
+                    Label("加入自选", systemImage: "star.fill")
+                }
+            }
+            Button {
+                RadarHaptics.light()
+                router.presentModal(.alertCenter)
+            } label: {
+                Label("设价格预警", systemImage: "bell.badge.fill")
+            }
+            Button {
+                router.push(.assetDetail(id: asset.id))
+            } label: {
+                Label("查看全历史K线", systemImage: "chart.xyaxis.line")
+            }
+        }
     }
 }
 

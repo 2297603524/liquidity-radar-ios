@@ -181,20 +181,30 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    // MARK: - Watchlist & Alerts
+    // MARK: - Watchlist & Alerts (双持久化：UserDefaults + Documents 永久保险库，更新绝不丢失用户数据)
 
     private func loadUserPreferences() {
+        let vault = UserDataVault.shared.loadVault()
+
         if let saved = UserDefaults.standard.stringArray(forKey: watchlistKey), !saved.isEmpty {
             watchlistIds = saved
+        } else if let vIds = vault?.watchlistIds, !vIds.isEmpty {
+            watchlistIds = vIds
+            UserDefaults.standard.set(vIds, forKey: watchlistKey)
         } else {
             watchlistIds = ["gold", "silver", "oil", "dxy", "hs300Erp", "margin", "netLiq"]
         }
-        // GC-017: Distinguish first-launch (rawW == nil) from user intentionally clearing all watchlist items (decodedW == [])
+
+        // 优先读 UserDefaults；若覆盖安装后 UserDefaults 缺失则从 Documents 保险库恢复；仅首次全新安装才写入默认示例
         if let rawW = UserDefaults.standard.data(forKey: universalWatchlistKey),
            let decodedW = try? JSONDecoder().decode([UniversalWatchItem].self, from: rawW) {
             universalWatchlist = decodedW
-        } else {
-            // 无缝迁移旧版 45 项自选，并补充旗舰 A 股 / 估值指数 / 场内 ETF 示例
+        } else if let vWatch = vault?.universalWatchlist, !vWatch.isEmpty {
+            universalWatchlist = vWatch
+            if let enc = try? JSONEncoder().encode(vWatch) {
+                UserDefaults.standard.set(enc, forKey: universalWatchlistKey)
+            }
+        } else if !UserDataVault.shared.hasSeededBefore {
             var migrated: [UniversalWatchItem] = watchlistIds.compactMap { cid in
                 guard let dest = Self.catalog.first(where: { $0.id == cid }) else { return nil }
                 return UniversalWatchItem(kind: .catalog, key: dest.id, title: dest.title, subtitle: dest.subtitle, market: "MACRO", currency: dest.unit)
@@ -209,10 +219,16 @@ final class MarketStore: ObservableObject {
             universalWatchlist = migrated
             saveUniversalWatchlist()
         }
+
         if let raw = UserDefaults.standard.data(forKey: alertsKey),
            let decoded = try? JSONDecoder().decode([PriceAlert].self, from: raw) {
             alerts = decoded
-        } else {
+        } else if let vAlerts = vault?.alerts, !vAlerts.isEmpty {
+            alerts = vAlerts
+            if let enc = try? JSONEncoder().encode(vAlerts) {
+                UserDefaults.standard.set(enc, forKey: alertsKey)
+            }
+        } else if !UserDataVault.shared.hasSeededBefore {
             alerts = [
                 PriceAlert(assetId: "vix", assetTitle: "VIX 恐慌指数", unit: "", condition: .above, threshold: 25.0, enabled: true, note: "情绪恐慌区间，逆向布局窗口"),
                 PriceAlert(assetId: "realYield", assetTitle: "10Y 实际利率", unit: "%", condition: .below, threshold: 2.0, enabled: true, note: "美元真实融资成本回落"),
@@ -221,6 +237,36 @@ final class MarketStore: ObservableObject {
                 PriceAlert(assetId: "dxy", assetTitle: "美元指数 DXY", unit: "", condition: .below, threshold: 100.0, enabled: true, note: "美元走弱释放全球流动性"),
                 PriceAlert(assetId: "margin", assetTitle: "A 股两融余额", unit: "亿", condition: .above, threshold: 23000.0, enabled: true, note: "杠杆资金突破加速")
             ]
+            saveAlerts()
+        }
+
+        UserDataVault.shared.updateVault(
+            universalWatchlist: universalWatchlist,
+            watchlistIds: watchlistIds,
+            alerts: alerts
+        )
+    }
+
+    func applyBackupPayload(_ payload: UserDataBackupPayload) {
+        if !payload.universalWatchlist.isEmpty {
+            universalWatchlist = payload.universalWatchlist
+            saveUniversalWatchlist()
+        }
+        if !payload.alerts.isEmpty {
+            alerts = payload.alerts
+            saveAlerts()
+        }
+        if !payload.searchHistory.isEmpty {
+            UserDataVault.shared.saveSearchHistory(payload.searchHistory)
+        }
+        if let t = payload.themeRaw {
+            UserDefaults.standard.set(t, forKey: "lr.v5.theme")
+        }
+        if let ic = payload.intlColors {
+            UserDefaults.standard.set(ic, forKey: "lr.v5.intlColors")
+        }
+        if let go = payload.glassOpacity {
+            UserDefaults.standard.set(go, forKey: "lr.v12.glassOpacity")
         }
     }
 
@@ -228,10 +274,10 @@ final class MarketStore: ObservableObject {
         if let encoded = try? JSONEncoder().encode(universalWatchlist) {
             UserDefaults.standard.set(encoded, forKey: universalWatchlistKey)
         }
-        // 同步旧版 watchlistIds，确保总览页等旧入口完全一致
         let syncedCatalog = universalWatchlist.filter { $0.kind == .catalog }.map(\.key)
         watchlistIds = syncedCatalog
         UserDefaults.standard.set(watchlistIds, forKey: watchlistKey)
+        UserDataVault.shared.updateVault(universalWatchlist: universalWatchlist, watchlistIds: watchlistIds)
     }
 
     func restoreDefaultWatchlist() {
@@ -306,6 +352,7 @@ final class MarketStore: ObservableObject {
         if let encoded = try? JSONEncoder().encode(alerts) {
             UserDefaults.standard.set(encoded, forKey: alertsKey)
         }
+        UserDataVault.shared.updateVault(alerts: alerts)
     }
 
     func addAlert(_ alert: PriceAlert) {
@@ -355,8 +402,58 @@ final class MarketStore: ObservableObject {
         }
     }
 
+    /// 统一解析任意预警标的（61宏观 / 5504 A股 / 2041 ETF / 527 全球）的实时现值与日涨跌幅
+    func alertCurrentSnapshot(for alert: PriceAlert) -> (value: Double?, dayPct: Double?) {
+        let sym = alert.symbol.isEmpty ? alert.assetId : alert.symbol
+        if let live = liveQuoteMap[sym] {
+            return (live.price, live.pct)
+        }
+        let s = series(for: alert.assetId)
+        if let last = s.last?.value {
+            return (last, s.dayPct)
+        }
+        if alert.market == "CN" || sym.hasPrefix("sh") || sym.hasPrefix("sz") || sym.hasPrefix("bj") {
+            if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) {
+                return (snap.price, snap.pct)
+            }
+            if let fn = UniverseDB.shared.queryCNFunds(query: sym, limit: 1).first {
+                return (fn.price, fn.pct)
+            }
+        }
+        if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first {
+            return (u.price, u.pct1d)
+        }
+        return (nil, nil)
+    }
+
+    func refreshAlertQuotes() async {
+        let targets: [(String, String)] = alerts.compactMap { a in
+            let sym = a.symbol.isEmpty ? a.assetId : a.symbol
+            if Self.catalog.contains(where: { $0.id == a.assetId }) { return nil }
+            return (sym, a.market)
+        }
+        if !targets.isEmpty {
+            await refreshLiveBatchQuotes(symbols: targets, force: true)
+        }
+        deliverTriggeredAlertNotifications()
+    }
+
+    func sendTestAlertNotification() {
+        let center = UNUserNotificationCenter.current()
+        let content = UNMutableNotificationContent()
+        content.title = "观潮智能预警 · 测试推送"
+        content.body = "通知通道正常！当自选股、ETF 或宏观指标触及设定阈值时将第一时间推送提醒。"
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1.0, repeats: false)
+        center.add(UNNotificationRequest(identifier: "gc_test_\(Int(Date().timeIntervalSince1970))", content: content, trigger: trigger))
+        showToast("已发送测试通知，1 秒后弹出")
+    }
+
     var triggeredAlerts: [PriceAlert] {
-        alerts.filter { $0.isTriggered(currentValue: series(for: $0.assetId).last?.value) }
+        alerts.filter { alert in
+            let snap = alertCurrentSnapshot(for: alert)
+            return alert.isTriggered(currentValue: snap.value, dayPct: snap.dayPct)
+        }
     }
 
     func refreshNotificationAuthorizationStatus() {
@@ -386,10 +483,14 @@ final class MarketStore: ObservableObject {
         for alert in hits {
             let dedupKey = "\(today)|\(alert.id)|\(alert.threshold)"
             guard !sent.contains(dedupKey) else { continue }
-            let cur = series(for: alert.assetId).last?.value
+            let snap = alertCurrentSnapshot(for: alert)
+            let cur = snap.value
             let content = UNMutableNotificationContent()
             content.title = "观潮预警触发：\(alert.assetTitle)"
-            content.body = "当前 \(Fmt.num(cur, digits: 2))\(alert.unit) 已\(alert.condition.label) \(Fmt.num(alert.threshold, digits: 2))\(alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)")
+            let valTxt = alert.condition.isPctCondition
+                ? "日涨跌 \(Fmt.signed(snap.dayPct, digits: 2, suffix: "%"))"
+                : "当前 \(Fmt.num(cur, digits: 2))\(alert.unit)"
+            content.body = "\(valTxt) 已触发 \(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(alert.condition.isPctCondition ? "%" : alert.unit)" + (alert.note.isEmpty ? "" : " · \(alert.note)")
             content.sound = .default
             let req = UNNotificationRequest(identifier: dedupKey, content: content, trigger: nil)
             center.add(req)
@@ -413,97 +514,267 @@ final class MarketStore: ObservableObject {
         let now = Date()
         var txToOrig: [String: String] = [:]
         for (sym, mkt) in symbols {
-            if !force, let hit = liveQuoteMap[sym], now.timeIntervalSince(hit.updatedAt) < 45 { continue }
+            if !force, let hit = liveQuoteMap[sym], now.timeIntervalSince(hit.updatedAt) < 30 { continue }
+            let low = sym.lowercased()
             let tx: String?
-            if sym.hasPrefix("sh") || sym.hasPrefix("sz") || sym.hasPrefix("bj") || sym.hasPrefix("hk") {
-                tx = sym
+            if low.hasPrefix("sh") || low.hasPrefix("sz") || low.hasPrefix("bj") || low.hasPrefix("hk") {
+                tx = low
+            } else if mkt == "CN" || mkt == "ETF" {
+                let pfx = (sym.hasPrefix("6") || sym.hasPrefix("5")) ? "sh" : ((sym.hasPrefix("4") || sym.hasPrefix("8") || sym.hasPrefix("92")) ? "bj" : "sz")
+                tx = pfx + sym
             } else if mkt == "US" || (sym.first?.isLetter == true && !sym.contains("_") && !sym.contains("-")) {
-                tx = "us" + sym
+                tx = "us" + sym.uppercased()
             } else {
                 tx = nil
             }
             if let t = tx { txToOrig[t] = sym }
         }
         guard !txToOrig.isEmpty else { return }
-        let keys = Array(txToOrig.keys.prefix(60))
-        guard let url = URL(string: "https://qt.gtimg.cn/q=" + keys.joined(separator: ",")) else { return }
-        var req = URLRequest(url: url)
-        req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
-        do {
-            let (bytes, _) = try await fastSession.data(for: req)
-            let txt = String(data: bytes, encoding: .isoLatin1) ?? ""
-            var updates: [String: LiveQuotePatch] = [:]
-            for line in txt.split(separator: "\n") {
-                let s = String(line)
-                guard let eq = s.range(of: "=\"") else { continue }
-                let key = String(s[..<eq.lowerBound]).replacingOccurrences(of: "v_", with: "").trimmingCharacters(in: .whitespaces)
-                let body = String(s[eq.upperBound...]).split(separator: "\"", maxSplits: 1).first.map(String.init) ?? ""
-                let cols = body.split(separator: "~", omittingEmptySubsequences: false)
-                if cols.count > 32, let px = Double(cols[3]), let pct = Double(cols[32]), px > 0, let orig = txToOrig[key] {
-                    updates[orig] = LiveQuotePatch(price: px, pct: (pct * 100).rounded() / 100, updatedAt: now)
+        let allKeys = Array(txToOrig.keys)
+        let batchSize = 50
+        var batches: [[String]] = []
+        var idx = 0
+        while idx < allKeys.count {
+            let end = min(idx + batchSize, allKeys.count)
+            batches.append(Array(allKeys[idx..<end]))
+            idx = end
+        }
+
+        let session = fastSession
+        let mapCopy = txToOrig
+        let merged: [String: LiveQuotePatch] = await withTaskGroup(of: [String: LiveQuotePatch].self) { group in
+            for chunk in batches {
+                group.addTask {
+                    guard let url = URL(string: "https://qt.gtimg.cn/q=" + chunk.joined(separator: ",")) else { return [:] }
+                    var req = URLRequest(url: url)
+                    req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
+                    do {
+                        let (bytes, _) = try await session.data(for: req)
+                        let txt = String(data: bytes, encoding: .isoLatin1) ?? ""
+                        var local: [String: LiveQuotePatch] = [:]
+                        for line in txt.split(separator: "\n") {
+                            let s = String(line)
+                            guard let eq = s.range(of: "=\"") else { continue }
+                            let key = String(s[..<eq.lowerBound]).replacingOccurrences(of: "v_", with: "").trimmingCharacters(in: .whitespaces)
+                            let body = String(s[eq.upperBound...]).split(separator: "\"", maxSplits: 1).first.map(String.init) ?? ""
+                            let cols = body.split(separator: "~", omittingEmptySubsequences: false)
+                            if cols.count > 32, let px = Double(cols[3]), px > 0 {
+                                let prevClose = Double(cols[4]) ?? 0
+                                let pctRaw = Double(cols[32]) ?? (prevClose > 0 ? ((px / prevClose - 1.0) * 100.0) : 0)
+                                if let orig = mapCopy[key] ?? mapCopy[key.lowercased()] {
+                                    local[orig] = LiveQuotePatch(
+                                        price: px,
+                                        pct: (pctRaw * 100).rounded() / 100,
+                                        prevClose: prevClose,
+                                        updatedAt: now
+                                    )
+                                }
+                            }
+                        }
+                        return local
+                    } catch {
+                        return [:]
+                    }
                 }
             }
-            for (k, v) in updates { liveQuoteMap[k] = v }
-        } catch {}
+            var out: [String: LiveQuotePatch] = [:]
+            for await partial in group {
+                for (k, v) in partial { out[k] = v }
+            }
+            return out
+        }
+        for (k, v) in merged { liveQuoteMap[k] = v }
     }
 
-    // MARK: - 7×24 Real-Time Breaking Financial News Wire (Zero-WAF Sina Finance Live Stream)
+    // MARK: - 7×24 金十数据风格高信噪比财经电报（金十 Flash 主源 + 华尔街见闻全球快讯融合 + 严苛去噪）
+
+    private nonisolated static let noiseFilterKeywords: [String] = [
+        "金十图示", "点击查看", "扫码", "直播间", "免责声明", "广告",
+        "互动易", "董秘回复", "投资者关系活动", "证券事务代表",
+        "收到政府补助", "日常经营合同", "股票交易异常波动",
+        "减持计划时间过半", "质押部分股份", "持股5%以上股东减持",
+        "补充质押", "解除质押", "闲置募集资金", "理财产品到期赎回"
+    ]
+
+    private nonisolated static func isNoisyNews(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.count < 10 { return true }
+        return noiseFilterKeywords.contains(where: { t.contains($0) })
+    }
 
     func refreshNewsWire(force: Bool = false) async {
-        if !force, let last = lastNewsFetchAt, Date().timeIntervalSince(last) < 30, !newsItems.isEmpty { return }
+        if !force, let last = lastNewsFetchAt, Date().timeIntervalSince(last) < 25, !newsItems.isEmpty { return }
         isLoadingNews = true
         newsError = nil
         defer { isLoadingNews = false }
 
-        let urlStr = "https://zhibo.sina.com.cn/api/zhibo/feed?page=1&page_size=50&zhibo_id=152&tag_id=0&type=0"
-        do {
-            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
-            var req = URLRequest(url: url); req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-            let (bytes, _) = try await fastSession.data(for: req)
-            guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                  let list = (((root["result"] as? [String: Any])?["data"] as? [String: Any])?["feed"] as? [String: Any])?["list"] as? [[String: Any]] else {
-                throw URLError(.cannotParseResponse)
-            }
-            var parsed: [NewsWireItem] = []
-            for (i, it) in list.enumerated() {
-                let rawHtml = (it["rich_text"] as? String) ?? ""
-                let clean = rawHtml.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
-                if clean.isEmpty { continue }
-                let (cat, linked, imp) = Self.classifyNews(clean)
-                var title = String(clean.prefix(38)) + (clean.count > 38 ? "…" : "")
-                var body = clean
-                if clean.hasPrefix("【"), let endIdx = clean.firstIndex(of: "】") {
-                    let t = String(clean[clean.index(after: clean.startIndex)..<endIdx]).trimmingCharacters(in: .whitespaces)
-                    let b = String(clean[clean.index(after: endIdx)...]).trimmingCharacters(in: .whitespaces)
-                    if !t.isEmpty { title = t; body = b.isEmpty ? t : b }
-                }
-                let id = "\(it["id"] ?? i)"
-                let tm = (it["create_time"] as? String) ?? ""
-                parsed.append(NewsWireItem(id: id, time: tm, title: title, body: body, category: cat, important: imp, linkedAsset: linked))
-            }
-            if !parsed.isEmpty {
-                newsItems = parsed
-                lastNewsFetchAt = Date()
-            }
-        } catch {
-            newsError = error.localizedDescription
+        let session = fastSession
+        async let jin10Task = Self.fetchJin10Flashes(session: session)
+        async let wscnTask = Self.fetchWSCNFlashes(session: session)
+        let (jList, wList) = await (jin10Task, wscnTask)
+
+        var combined = jList + wList
+        if combined.isEmpty {
+            combined = await Self.fetchSinaFallbackFlashes(session: session)
         }
+
+        // 按时间倒序排列并按标题前缀去重
+        combined.sort { $0.time > $1.time }
+        var seenPrefix = Set<String>()
+        var deduped: [NewsWireItem] = []
+        for item in combined {
+            let norm = String(item.title.replacingOccurrences(of: " ", with: "").prefix(16))
+            if seenPrefix.insert(norm).inserted {
+                deduped.append(item)
+            }
+        }
+
+        if !deduped.isEmpty {
+            newsItems = Array(deduped.prefix(80))
+            lastNewsFetchAt = Date()
+        } else {
+            newsError = "当前网络未能连接金十/华尔街见闻快讯通道"
+        }
+    }
+
+    private nonisolated static func fetchJin10Flashes(session: URLSession) async -> [NewsWireItem] {
+        guard let url = URL(string: "https://flash-api.jin10.com/get_flash_list?channel=-8200&vip=1") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("bVBF4FyRTn5NJF5n", forHTTPHeaderField: "x-app-id")
+        req.setValue("1.0.0", forHTTPHeaderField: "x-version")
+        req.setValue("https://www.jin10.com", forHTTPHeaderField: "Origin")
+        req.setValue("https://www.jin10.com/", forHTTPHeaderField: "Referer")
+        guard let (bytes, _) = try? await session.data(for: req),
+              let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              let list = root["data"] as? [[String: Any]] else { return [] }
+
+        var out: [NewsWireItem] = []
+        for (i, it) in list.enumerated() {
+            if let extras = it["extras"] as? [String: Any], (extras["ad"] as? Bool) == true { continue }
+            guard let d = it["data"] as? [String: Any] else { continue }
+            if (d["lock"] as? Bool) == true { continue }
+            let typeVal = (it["type"] as? Int) ?? 0
+            let impFlag = ((it["important"] as? Int) ?? 0) >= 1
+            let tm = (it["time"] as? String) ?? ""
+            let idStr = "j10_\(it["id"] ?? i)"
+
+            if typeVal == 1 {
+                // 金十结构化经济数据发布（今值 / 预期 / 前值）
+                let country = (d["country"] as? String) ?? ""
+                let name = (d["name"] as? String) ?? ""
+                guard !name.isEmpty else { continue }
+                let act = d["actual"].map { "\($0)" } ?? "—"
+                let cons = d["consensus"].map { "\($0)" } ?? "—"
+                let prev = d["previous"].map { "\($0)" } ?? "—"
+                let unit = (d["unit"] as? String) ?? ""
+                let title = "\(country)\(name)"
+                let metricTag = "今值 \(act)\(unit) | 预期 \(cons)\(unit) | 前值 \(prev)\(unit)"
+                let (cat, linked, _) = classifyNews(title)
+                out.append(NewsWireItem(
+                    id: idStr, time: tm, title: title, body: "\(title)公布：\(metricTag)",
+                    category: cat == "异动政策" ? "宏观央行" : cat,
+                    important: impFlag || true,
+                    linkedAsset: linked.isEmpty ? "realYield" : linked,
+                    source: "金十数据", dataMetricTag: metricTag
+                ))
+            } else {
+                let rawHtml = (d["content"] as? String) ?? ""
+                let clean = rawHtml
+                    .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                    .replacingOccurrences(of: "&nbsp;", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if clean.isEmpty || isNoisyNews(clean) { continue }
+                let (title, body) = splitBracketTitle(clean)
+                let (cat, linked, kwImp) = classifyNews(clean)
+                out.append(NewsWireItem(
+                    id: idStr, time: tm, title: title, body: body,
+                    category: cat, important: impFlag || kwImp, linkedAsset: linked,
+                    source: "金十数据", dataMetricTag: nil
+                ))
+            }
+        }
+        return out
+    }
+
+    private nonisolated static func fetchWSCNFlashes(session: URLSession) async -> [NewsWireItem] {
+        guard let url = URL(string: "https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&client=pc&limit=40&first_page=true") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://wallstreetcn.com/", forHTTPHeaderField: "Referer")
+        guard let (bytes, _) = try? await session.data(for: req),
+              let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              let items = (root["data"] as? [String: Any])?["items"] as? [[String: Any]] else { return [] }
+
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+
+        var out: [NewsWireItem] = []
+        for (i, it) in items.enumerated() {
+            let rawText = ((it["content_text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawTitle = ((it["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let fullText = rawTitle.isEmpty ? rawText : (rawText.isEmpty ? rawTitle : "【\(rawTitle)】\(rawText)")
+            if fullText.isEmpty || isNoisyNews(fullText) { continue }
+            let score = (it["score"] as? Int) ?? 1
+            let ts = (it["display_time"] as? Double) ?? 0
+            let tm = ts > 0 ? df.string(from: Date(timeIntervalSince1970: ts)) : ""
+            let (title, body) = rawTitle.isEmpty ? splitBracketTitle(rawText) : (rawTitle, rawText.isEmpty ? rawTitle : rawText)
+            let (cat, linked, kwImp) = classifyNews(fullText)
+            out.append(NewsWireItem(
+                id: "wscn_\(it["id"] ?? i)", time: tm, title: title, body: body,
+                category: cat, important: score >= 2 || kwImp, linkedAsset: linked,
+                source: "华尔街见闻", dataMetricTag: nil
+            ))
+        }
+        return out
+    }
+
+    private nonisolated static func fetchSinaFallbackFlashes(session: URLSession) async -> [NewsWireItem] {
+        guard let url = URL(string: "https://zhibo.sina.com.cn/api/zhibo/feed?page=1&page_size=40&zhibo_id=152&tag_id=0&type=0") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+        guard let (bytes, _) = try? await session.data(for: req),
+              let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              let list = (((root["result"] as? [String: Any])?["data"] as? [String: Any])?["feed"] as? [String: Any])?["list"] as? [[String: Any]] else { return [] }
+
+        var out: [NewsWireItem] = []
+        for (i, it) in list.enumerated() {
+            let rawHtml = (it["rich_text"] as? String) ?? ""
+            let clean = rawHtml.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.isEmpty || isNoisyNews(clean) { continue }
+            let (title, body) = splitBracketTitle(clean)
+            let (cat, linked, imp) = classifyNews(clean)
+            out.append(NewsWireItem(
+                id: "sina_\(it["id"] ?? i)", time: (it["create_time"] as? String) ?? "",
+                title: title, body: body, category: cat, important: imp, linkedAsset: linked,
+                source: "全球快讯", dataMetricTag: nil
+            ))
+        }
+        return out
+    }
+
+    private nonisolated static func splitBracketTitle(_ clean: String) -> (String, String) {
+        if clean.hasPrefix("【"), let endIdx = clean.firstIndex(of: "】") {
+            let t = String(clean[clean.index(after: clean.startIndex)..<endIdx]).trimmingCharacters(in: .whitespaces)
+            let b = String(clean[clean.index(after: endIdx)...]).trimmingCharacters(in: .whitespaces)
+            if !t.isEmpty { return (t, b.isEmpty ? t : b) }
+        }
+        let t = String(clean.prefix(40)) + (clean.count > 40 ? "…" : "")
+        return (t, clean)
     }
 
     private nonisolated static func classifyNews(_ text: String) -> (cat: String, linked: String, important: Bool) {
         let cat: String
-        if ["美联储", "央行", "降息", "加息", "LPR", "CPI", "PPI", "PMI", "非农", "国债", "GDP", "通胀", "社融"].contains(where: text.contains) {
+        if ["美联储", "央行", "降息", "加息", "LPR", "CPI", "PPI", "PMI", "非农", "国债", "GDP", "通胀", "社融", "欧央行", "日央行", "财政部"].contains(where: text.contains) {
             cat = "宏观央行"
-        } else if ["黄金", "白银", "原油", "铜", "天然气", "美元", "人民币", "日元", "比特币", "BTC", "ETH"].contains(where: text.contains) {
+        } else if ["黄金", "白银", "原油", "铜", "天然气", "美元", "人民币", "日元", "比特币", "BTC", "ETH", "OPEC", "金价", "油价"].contains(where: text.contains) {
             cat = "大宗外汇"
-        } else if ["美股", "纳斯达克", "标普", "道指", "英伟达", "苹果", "特斯拉", "微软", "日经"].contains(where: text.contains) {
+        } else if ["美股", "纳斯达克", "标普", "道指", "英伟达", "苹果", "特斯拉", "微软", "日经", "华尔街", "科技股"].contains(where: text.contains) {
             cat = "美股全球"
-        } else if ["A股", "沪指", "深成指", "创业板", "科创", "南向", "港股", "恒指", "两融", "ETF", "回购"].contains(where: text.contains) {
+        } else if ["A股", "沪指", "深成指", "创业板", "科创", "北证", "南向", "港股", "恒指", "两融", "ETF", "汇金", "国家队", "证监会"].contains(where: text.contains) {
             cat = "A股港股"
-        } else if text.contains("公告") || text.contains("业绩") || text.contains("股份") {
-            cat = "公司公告"
         } else {
-            cat = "全球财经"
+            cat = "异动政策"
         }
         var linked = ""
         let rules: [(String, [String])] = [
@@ -512,14 +783,15 @@ final class MarketStore: ObservableObject {
             ("btc", ["比特币", "BTC", "加密"]), ("usdcnh", ["人民币", "离岸"]),
             ("dxy", ["美元指数", "DXY"]), ("jpy", ["日元", "日本央行"]),
             ("realYield", ["美联储", "美债", "降息", "加息", "通胀", "非农", "FOMC"]),
-            ("hs300", ["A股", "沪深300", "沪指", "上证", "降准", "LPR"]),
+            ("hs300", ["A股", "沪深300", "沪指", "上证", "降准", "LPR", "汇金"]),
+            ("sz399006", ["创业板"]), ("bj899050", ["北证"]),
             ("hkHSTECH", ["港股", "恒生", "南向", "腾讯", "阿里"]),
             ("nasdaq", ["美股", "纳斯达克", "英伟达", "AI算力", "标普"])
         ]
         for (aid, kws) in rules {
             if kws.contains(where: text.contains) { linked = aid; break }
         }
-        let imp = ["美联储", "央行", "重磅", "突发", "降息", "加息", "降准", "暴涨", "暴跌", "新高", "通胀", "非农", "关税"].contains(where: text.contains)
+        let imp = ["美联储", "央行", "重磅", "突发", "降息", "加息", "降准", "暴涨", "暴跌", "新高", "通胀", "非农", "关税", "汇金", "国家队", "政治局", "国务院"].contains(where: text.contains)
         return (cat, linked, imp)
     }
 

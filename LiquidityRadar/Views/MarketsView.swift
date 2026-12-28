@@ -259,7 +259,41 @@ struct MarketsView: View {
                     DeltaPill(text: asset.unit == "%" ? Fmt.signed(series.dayDelta, digits: 2) : (pct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—"), direction: dir)
                 }.frame(minWidth: 84, alignment: .trailing)
             }.padding(.vertical, 11).padding(.horizontal, 14).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if store.isWatched(asset.id) {
+                Button(role: .destructive) {
+                    RadarHaptics.medium()
+                    store.toggleWatch(asset.id)
+                } label: {
+                    Label("取消自选", systemImage: "star.slash.fill")
+                }
+            } else {
+                Button {
+                    RadarHaptics.light()
+                    store.toggleWatch(asset.id)
+                } label: {
+                    Label("加入自选", systemImage: "star.fill")
+                }
+            }
+            Button {
+                RadarHaptics.light()
+                router.presentModal(.alertCenter)
+            } label: {
+                Label("设价格预警", systemImage: "bell.badge.fill")
+            }
+            Button {
+                router.push(.strategyBacktest(symbol: asset.id, name: asset.title))
+            } label: {
+                Label("量化策略回测", systemImage: "waveform.path.ecg")
+            }
+            Button {
+                router.push(.assetDetail(id: asset.id))
+            } label: {
+                Label("查看全历史K线", systemImage: "chart.xyaxis.line")
+            }
+        }
     }
 
     @ViewBuilder

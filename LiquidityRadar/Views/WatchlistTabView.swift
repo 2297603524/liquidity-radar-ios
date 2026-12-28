@@ -395,6 +395,37 @@ struct WatchlistTabView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .contextMenu {
+                Button(role: .destructive) {
+                    RadarHaptics.medium()
+                    store.removeUniversalWatch(id: item.id)
+                } label: {
+                    Label("取消自选", systemImage: "star.slash.fill")
+                }
+                Button {
+                    RadarHaptics.light()
+                    store.pinUniversalWatchToTop(id: item.id)
+                } label: {
+                    Label("置顶自选", systemImage: "arrow.up.to.line")
+                }
+                Button {
+                    RadarHaptics.light()
+                    router.presentModal(.alertCenter)
+                } label: {
+                    Label("设价格预警", systemImage: "bell.badge.fill")
+                }
+                Button {
+                    RadarHaptics.light()
+                    router.push(.portfolioLedger)
+                } label: {
+                    Label("加入持仓账本", systemImage: "briefcase.fill")
+                }
+                Button {
+                    openWatchItem(item)
+                } label: {
+                    Label("查看详情", systemImage: "chart.xyaxis.line")
+                }
+            }
         }
     }
 
@@ -519,6 +550,7 @@ struct UniversalAddWatchSheet: View {
 
     @State private var query: String = ""
     @State private var tab: Int = 0 // 0=A股, 1=ETF, 2=估值指数, 3=61宏观, 4=全球, 5=行业概念
+    @FocusState private var searchFocused: Bool
 
     private var qTrim: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -526,9 +558,12 @@ struct UniversalAddWatchSheet: View {
         NavigationStack {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(theme.inkMuted)
-                    TextField("搜全市场 8,000+ 标的（代码/简称/宏观/指数/行业）", text: $query)
-                        .font(.system(size: 14)).foregroundStyle(theme.ink).autocorrectionDisabled()
+                    Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(theme.accent)
+                    TextField("拼音缩写/代码/简称 (如 zjky, cyb, hs300, nvda)", text: $query)
+                        .font(.system(size: 14)).foregroundStyle(theme.ink)
+                        .focused($searchFocused)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
                     }
@@ -537,89 +572,98 @@ struct UniversalAddWatchSheet: View {
                 .liquidGlassInset(cornerRadius: 12)
                 .padding(.horizontal, 16)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach([(0, "A股 5504"), (1, "ETF 2041"), (2, "估值 63"), (3, "宏观 45"), (4, "全球 527"), (5, "行业 129")], id: \.0) { idx, title in
-                            let active = tab == idx
-                            Button {
-                                RadarHaptics.selection()
-                                tab = idx
-                            } label: {
-                                Text(title)
-                                    .font(.system(size: 12, weight: active ? .bold : .medium))
-                                    .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
-                                    .padding(.horizontal, 11).padding(.vertical, 6.5)
-                                    .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
-                            }.buttonStyle(.plain)
+                if !qTrim.isEmpty {
+                    let hits = PinyinSearchEngine.shared.search(query: qTrim, store: store, limit: 60)
+                    List {
+                        ForEach(hits) { h in
+                            if let wi = h.watchItem {
+                                addRow(wi)
+                            }
                         }
                     }
-                    .padding(.horizontal, 16)
-                }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            let evaCount = store.data?.eva.items.count ?? 57
+                            ForEach([(0, "A股 5504"), (1, "ETF 2041"), (2, "估值 \(evaCount)"), (3, "宏观 45"), (4, "全球 527"), (5, "行业 129")], id: \.0) { idx, title in
+                                let active = tab == idx
+                                Button {
+                                    RadarHaptics.selection()
+                                    tab = idx
+                                } label: {
+                                    Text(title)
+                                        .font(.system(size: 12, weight: active ? .bold : .medium))
+                                        .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                        .padding(.horizontal, 11).padding(.vertical, 6.5)
+                                        .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
 
-                List {
-                    switch tab {
-                    case 0:
-                        let stocks = UniverseDB.shared.queryCNStocks(query: qTrim, preset: .hotAmount, sort: .amountDesc, limit: 60)
-                        ForEach(stocks) { st in
-                            addRow(UniversalWatchItem(
-                                kind: .stock, key: st.symbol, title: st.name,
-                                subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏")",
-                                market: "CN", currency: "¥", extraCode: st.code
-                            ))
-                        }
-                    case 1:
-                        let funds = UniverseDB.shared.queryCNFunds(query: qTrim, limit: 60)
-                        ForEach(funds) { fn in
-                            addRow(UniversalWatchItem(
-                                kind: .etf, key: fn.symbol, title: fn.name,
-                                subtitle: "\(fn.fundType) \(fn.code) · 日额 \(Fmt.num(fn.amountYi, digits: 2))亿",
-                                market: "ETF", currency: "¥", extraCode: fn.code
-                            ))
-                        }
-                    case 2:
-                        let evas = (store.data?.eva.items ?? []).filter {
-                            qTrim.isEmpty || $0.name.localizedCaseInsensitiveContains(qTrim) || $0.code.localizedCaseInsensitiveContains(qTrim)
-                        }
-                        ForEach(evas) { ev in
-                            addRow(UniversalWatchItem(
-                                kind: .valuation, key: ev.code, title: ev.name,
-                                subtitle: "\(ev.code) · PE \(Fmt.num(ev.pe, digits: 1)) · 息 \(Fmt.num(ev.div, digits: 2))%",
-                                market: "EVA", currency: "", extraCode: ev.code
-                            ))
-                        }
-                    case 3:
-                        let cats = MarketStore.catalog.filter {
-                            qTrim.isEmpty || $0.title.localizedCaseInsensitiveContains(qTrim) || $0.subtitle.localizedCaseInsensitiveContains(qTrim) || $0.id.localizedCaseInsensitiveContains(qTrim)
-                        }
-                        ForEach(cats) { d in
-                            addRow(UniversalWatchItem(
-                                kind: .catalog, key: d.id, title: d.title,
-                                subtitle: d.subtitle, market: "MACRO", currency: d.unit
-                            ))
-                        }
-                    case 4:
-                        let globals = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: qTrim, sortBy: "trend").prefix(60)
-                        ForEach(Array(globals)) { u in
-                            let cur: String = (u.market == "US" || u.market == "CRYPTO") ? "$" : (u.market == "HK" ? "HK$" : "¥")
-                            addRow(UniversalWatchItem(
-                                kind: .global, key: u.symbol, title: u.name,
-                                subtitle: "\(u.market) · \(u.sector) · \(u.signalTag)",
-                                market: u.market, currency: cur, extraCode: u.symbol
-                            ))
-                        }
-                    default:
-                        let inds = UniverseDB.shared.fetchIndustryStats(query: qTrim, sortBy: "score", limit: 80)
-                        ForEach(inds) { ind in
-                            addRow(UniversalWatchItem(
-                                kind: .sector, key: ind.industry, title: ind.industry,
-                                subtitle: "\(ind.stockCount)只成分股 · 中位PE \(Fmt.num(ind.medianPe, digits: 1)) · 均ROE \(Fmt.num(ind.avgRoe, digits: 1))%",
-                                market: "SECTOR", currency: "", extraCode: ind.industry, isConcept: false
-                            ))
+                    List {
+                        switch tab {
+                        case 0:
+                            let stocks = UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: .amountDesc, limit: 60)
+                            ForEach(stocks) { st in
+                                addRow(UniversalWatchItem(
+                                    kind: .stock, key: st.symbol, title: st.name,
+                                    subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿 · PE \(st.pe > 0 ? Fmt.num(st.pe, digits: 1) : "亏")",
+                                    market: "CN", currency: "¥", extraCode: st.code
+                                ))
+                            }
+                        case 1:
+                            let funds = UniverseDB.shared.queryCNFunds(query: "", limit: 60)
+                            ForEach(funds) { fn in
+                                addRow(UniversalWatchItem(
+                                    kind: .etf, key: fn.symbol, title: fn.name,
+                                    subtitle: "\(fn.fundType) \(fn.code) · 日额 \(Fmt.num(fn.amountYi, digits: 2))亿",
+                                    market: "ETF", currency: "¥", extraCode: fn.code
+                                ))
+                            }
+                        case 2:
+                            let evas = store.data?.eva.items ?? []
+                            ForEach(evas) { ev in
+                                addRow(UniversalWatchItem(
+                                    kind: .valuation, key: ev.code, title: ev.name,
+                                    subtitle: "\(ev.code) · PE \(Fmt.num(ev.pe, digits: 1)) · 息 \(Fmt.num(ev.div, digits: 2))%",
+                                    market: "EVA", currency: "", extraCode: ev.code
+                                ))
+                            }
+                        case 3:
+                            ForEach(MarketStore.catalog) { d in
+                                addRow(UniversalWatchItem(
+                                    kind: .catalog, key: d.id, title: d.title,
+                                    subtitle: d.subtitle, market: "MACRO", currency: d.unit
+                                ))
+                            }
+                        case 4:
+                            let globals = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: "", sortBy: "trend").prefix(60)
+                            ForEach(Array(globals)) { u in
+                                let cur: String = (u.market == "US" || u.market == "CRYPTO") ? "$" : (u.market == "HK" ? "HK$" : "¥")
+                                addRow(UniversalWatchItem(
+                                    kind: .global, key: u.symbol, title: u.name,
+                                    subtitle: "\(u.market) · \(u.sector) · \(u.signalTag)",
+                                    market: u.market, currency: cur, extraCode: u.symbol
+                                ))
+                            }
+                        default:
+                            let inds = UniverseDB.shared.fetchIndustryStats(query: "", sortBy: "score", limit: 80)
+                            ForEach(inds) { ind in
+                                addRow(UniversalWatchItem(
+                                    kind: .sector, key: ind.industry, title: ind.industry,
+                                    subtitle: "\(ind.stockCount)只成分股 · 中位PE \(Fmt.num(ind.medianPe, digits: 1)) · 均ROE \(Fmt.num(ind.avgRoe, digits: 1))%",
+                                    market: "SECTOR", currency: "", extraCode: ind.industry, isConcept: false
+                                ))
+                            }
                         }
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
             }
             .padding(.top, 8)
             .background(AmbientCanvasBackground())
@@ -628,6 +672,11 @@ struct UniversalAddWatchSheet: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }.fontWeight(.bold)
+                }
+            }
+            .onAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    searchFocused = true
                 }
             }
         }

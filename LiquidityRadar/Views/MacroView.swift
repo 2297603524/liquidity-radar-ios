@@ -93,7 +93,7 @@ struct MacroView: View {
                   it.div >= evaMinDiv,
                   it.roe >= evaMinRoe,
                   (!evaOnlyWithChart || eva.peHist[it.code] != nil),
-                  (q.isEmpty || it.name.lowercased().contains(q) || it.code.lowercased().contains(q) || prof.category.rawValue.lowercased().contains(q) || prof.category.topGroup.rawValue.lowercased().contains(q))
+                  (q.isEmpty || PinyinHelper.matches(query: q, text: it.name, code: it.code) || prof.category.rawValue.lowercased().contains(q) || prof.category.topGroup.rawValue.lowercased().contains(q))
             else { return nil }
             return ValuationDCAEngine.analyze(item: it, snapshot: snap)
         }

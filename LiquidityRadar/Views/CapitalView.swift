@@ -64,6 +64,21 @@ struct CapitalView: View {
         let activeRows = sectorMode == 0 ? indRows : conRows
         let maxAbs = max(activeRows.map { abs($0.netYi) }.max() ?? 1.0, 1.0)
 
+        Button { router.push(.nationalTeam(initialTab: 0)) } label: {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.rawRed.opacity(0.16)).frame(width: 40, height: 40)
+                    Image(systemName: "shield.lefthalf.filled").font(.system(size: 17, weight: .bold)).foregroundStyle(theme.rawRed)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("国家队持仓 & 宽基 ETF 护盘追踪").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("中央汇金 · 证金公司 · 国新投资 · 诚通 · 梧桐树 实时十大股东与增持").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
+            }.radarCard(padding: 12, highlight: true)
+        }.buttonStyle(ScalePressStyle())
+
         Button { router.push(.aShareAlphaCenter(initialTab: 0)) } label: {
             HStack(spacing: 11) {
                 ZStack {
