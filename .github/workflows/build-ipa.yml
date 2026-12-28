@@ -3,6 +3,10 @@ name: Build iOS IPA
 on:
   push:
     branches: [ main, master ]
+    paths-ignore:
+      - '**/*.md'
+      - 'appstore.json'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -13,7 +17,34 @@ jobs:
     runs-on: macos-26
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Prepare database and XcodeGen in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          prepare_db() {
+            cd LiquidityRadar/Resources
+            if compgen -G "db_parts/titan_universe.db.gz.*" >/dev/null; then
+              cat db_parts/titan_universe.db.gz.* | gzip -dc > titan_universe.db
+            elif [[ -f titan_universe.db.gz ]]; then
+              gzip -dc titan_universe.db.gz > titan_universe.db
+            fi
+            test -s titan_universe.db
+          }
+          prepare_db &
+          db_pid=$!
+          if ! command -v xcodegen >/dev/null; then
+            if curl --retry 2 --connect-timeout 10 --max-time 45 -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip; then
+              unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xg"
+              bin=$(find "$RUNNER_TEMP/xg" -type f -name xcodegen -print -quit)
+              chmod +x "$bin"
+              echo "$(dirname "$bin")" >> "$GITHUB_PATH"
+            else
+              brew install xcodegen
+            fi
+          fi
+          wait "$db_pid"
 
       - name: Run core Swift regression checks
         shell: bash
@@ -78,39 +109,14 @@ jobs:
           swiftc Models.swift UserDataVault.swift FullHistoryKlineLoader.swift "$RUNNER_TEMP/Extracted.swift" "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/verify"
           "$RUNNER_TEMP/verify"
 
-      - name: Install prebuilt XcodeGen (fast)
+      - name: Generate Xcode project
         run: |
-          if curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip; then
-            unzip -q xcodegen.zip -d xcodegen_bin
-            XCG_BIN=$(find xcodegen_bin -type f -name xcodegen | head -n 1)
-            XCG_SHARE=$(find xcodegen_bin -type d -path "*/share/xcodegen" | head -n 1)
-            chmod +x "$XCG_BIN"
-            sudo mv "$XCG_BIN" /usr/local/bin/xcodegen
-            if [ -n "$XCG_SHARE" ]; then
-              sudo mkdir -p /usr/local/share/xcodegen
-              sudo cp -R "$XCG_SHARE"/* /usr/local/share/xcodegen/
-            fi
-            rm -rf xcodegen.zip xcodegen_bin
-          else
-            brew install xcodegen
-          fi
           xcodegen --version
-
-      - name: Reassemble & Decompress Mega SQLite Universe DB & Generate Xcode project
-        run: |
           APP_VER="11.0.${{ github.run_number }}"
           BUILD_NUM="$(date +%Y%m%d)${{ github.run_number }}"
           sed -i '' "s/CFBundleShortVersionString: \".*\"/CFBundleShortVersionString: \"${APP_VER}\"/" project.yml
           sed -i '' "s/CFBundleVersion: \".*\"/CFBundleVersion: \"${BUILD_NUM}\"/" project.yml
           echo "Injected version ${APP_VER} (${BUILD_NUM}) into project.yml"
-          if ls LiquidityRadar/Resources/db_parts/titan_universe.db.gz.* 1>/dev/null 2>&1; then
-            cat LiquidityRadar/Resources/db_parts/titan_universe.db.gz.* > LiquidityRadar/Resources/titan_universe.db.gz
-            ls -lh LiquidityRadar/Resources/titan_universe.db.gz
-          fi
-          if [ -f LiquidityRadar/Resources/titan_universe.db.gz ]; then
-            gunzip -kf LiquidityRadar/Resources/titan_universe.db.gz
-            ls -lh LiquidityRadar/Resources/titan_universe.db
-          fi
           xcodegen generate
 
       - name: Build unsigned ARM64 Release .app
