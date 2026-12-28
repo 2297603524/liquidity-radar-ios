@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build-ipa:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -120,7 +120,7 @@ jobs:
 
       - name: Build unsigned ARM64 Release .app
         run: |
-          xcodebuild -quiet \
+          xcodebuild \
             -project LiquidityRadar.xcodeproj \
             -scheme LiquidityRadar \
             -configuration Release \
@@ -148,7 +148,7 @@ jobs:
           IPA_NAME="GuanChao-v11.0.${{ github.run_number }}.ipa"
           rm -rf Payload "$IPA_NAME" LiquidityRadar-v8.0.0.ipa
           mkdir -p Payload
-          cp -cR "$APP_PATH" Payload/ || cp -R "$APP_PATH" Payload/
+          cp -R "$APP_PATH" Payload/
           zip -qry "$IPA_NAME" Payload
           unzip -tq "$IPA_NAME"
           ls -lh "$IPA_NAME"
