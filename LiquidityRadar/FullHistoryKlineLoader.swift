@@ -20,6 +20,19 @@ final class FullHistoryKlineLoader {
 
     private let lock = NSLock()
     private var memCache: [String: FullKlineBundle] = [:]
+    private var cacheDay = ""
+    private func cached(_ key: String) -> FullKlineBundle? {
+        let day = todayStamp()
+        lock.lock(); defer { lock.unlock() }
+        if day != cacheDay { memCache.removeAll(); cacheDay = day }
+        return memCache[key]
+    }
+
+    private func remember(_ key: String, _ bundle: FullKlineBundle) {
+        lock.lock(); defer { lock.unlock() }
+        if memCache.count >= 12 { memCache.removeAll(keepingCapacity: true) }
+        memCache[key] = bundle
+    }
 
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -92,124 +105,95 @@ final class FullHistoryKlineLoader {
         )
     }
 
-    func loadDaily(symbol: String, market: String = "CN") async -> [OHLCVBar] {
-        let bundle = await loadFullHistory(symbol: symbol, market: market, existingBars: [])
+    func loadDaily(symbol: String, market: String = "CN", existingBars: [OHLCVBar] = []) async -> [OHLCVBar] {
+        let mapped = Self.tencentSymbol(forCatalogId: symbol)
+        let bundle = await loadFullHistory(symbol: mapped?.sym ?? symbol, market: market, existingBars: existingBars)
         return bundle.daily
     }
 
-    func loadFullHistory(symbol: String, market: String, existingBars: [OHLCVBar]) async -> FullKlineBundle {
-        let cacheKey = symbol.lowercased()
-        lock.lock()
-        if let hit = memCache[cacheKey] {
-            lock.unlock()
-            return hit
-        }
-        lock.unlock()
-
-        if let disk = loadDiskCache(key: cacheKey) {
-            let mergedDaily = Self.mergeBars(disk.daily, existingBars)
-            let mergedWeekly = disk.weekly.isEmpty ? Self.resample(bars: mergedDaily, toWeekly: true) : disk.weekly
-            let mergedMonthly = disk.monthly.isEmpty ? Self.resample(bars: mergedDaily, toWeekly: false) : disk.monthly
-            let b = FullKlineBundle(daily: mergedDaily, weekly: mergedWeekly, monthly: mergedMonthly)
-            lock.lock(); memCache[cacheKey] = b; lock.unlock()
-            return b
-        }
-
-        let low = symbol.lowercased()
-        let isUS = (market == "US") || low.hasPrefix("us") || (symbol.first?.isLetter == true && !low.hasPrefix("sh") && !low.hasPrefix("sz") && !low.hasPrefix("bj") && !low.hasPrefix("hk") && !symbol.contains("-") && !symbol.hasSuffix("0"))
-        let isBJ = low.hasPrefix("bj") || market == "BJ"
-
-        if isBJ {
-            let sinaBars = await fetchSinaExtendedDaily(symbol: low, datalen: 1600)
-            let merged = Self.mergeBars(existingBars, sinaBars)
-            let bundle = FullKlineBundle(
-                daily: merged,
-                weekly: Self.resample(bars: merged, toWeekly: true),
-                monthly: Self.resample(bars: merged, toWeekly: false)
-            )
-            storeCaches(key: cacheKey, bundle: bundle)
-            return bundle
-        }
-
-        if low.hasPrefix("sh") || low.hasPrefix("sz") || low.hasPrefix("hk") {
-            async let mTask = fetchTencentChunk(endpoint: "fqkline", sym: low, kind: "month", start: "1990-01-01", end: "2027-12-31", count: 640)
-            async let wOldTask = fetchTencentChunk(endpoint: "fqkline", sym: low, kind: "week", start: "1990-01-01", end: "2014-12-31", count: 640)
-            async let wNewTask = fetchTencentChunk(endpoint: "fqkline", sym: low, kind: "week", start: "2015-01-01", end: "2027-12-31", count: 640)
-            async let dTask = fetchTencentMultiYearDaily(endpoint: "fqkline", sym: low)
-
-            let (monthlyRaw, wOld, wNew, dailyRaw) = await (mTask, wOldTask, wNewTask, dTask)
-            let mergedDaily = Self.mergeBars(dailyRaw, existingBars)
-            let mergedWeekly = Self.mergeBars(Self.mergeBars(wOld, wNew), Self.resample(bars: mergedDaily, toWeekly: true))
-            let mergedMonthly = Self.mergeBars(monthlyRaw, Self.resample(bars: mergedDaily, toWeekly: false))
-
-            let bundle = FullKlineBundle(daily: mergedDaily, weekly: mergedWeekly, monthly: mergedMonthly)
-            if !mergedDaily.isEmpty || !mergedMonthly.isEmpty {
-                storeCaches(key: cacheKey, bundle: bundle)
-            }
-            return bundle
-        }
-
-        if isUS {
-            let baseSym = low.hasPrefix("us") ? String(symbol.dropFirst(2)) : symbol
-            let candidates: [String] = baseSym.contains(".") ? ["us\(baseSym)"] : ["us\(baseSym).OQ", "us\(baseSym).N", "us\(baseSym)"]
-            var monthlyRaw: [OHLCVBar] = []
-            var weeklyRaw: [OHLCVBar] = []
-            var dailyRaw: [OHLCVBar] = []
-            for cand in candidates {
-                let m = await fetchTencentChunk(endpoint: "usfqkline", sym: cand, kind: "month", start: "1990-01-01", end: "2027-12-31", count: 640)
-                if !m.isEmpty {
-                    monthlyRaw = m
-                    async let w1 = fetchTencentChunk(endpoint: "usfqkline", sym: cand, kind: "week", start: "1990-01-01", end: "2014-12-31", count: 640)
-                    async let w2 = fetchTencentChunk(endpoint: "usfqkline", sym: cand, kind: "week", start: "2015-01-01", end: "2027-12-31", count: 640)
-                    async let d1 = fetchTencentChunk(endpoint: "usfqkline", sym: cand, kind: "day", start: "2023-01-01", end: "2027-12-31", count: 640)
-                    let (rw1, rw2, rd1) = await (w1, w2, d1)
-                    weeklyRaw = Self.mergeBars(rw1, rw2)
-                    dailyRaw = rd1
-                    break
-                }
-            }
-            let mergedDaily = Self.mergeBars(existingBars, dailyRaw)
-            let mergedWeekly = Self.mergeBars(weeklyRaw, Self.resample(bars: mergedDaily, toWeekly: true))
-            let mergedMonthly = Self.mergeBars(monthlyRaw, Self.resample(bars: mergedDaily, toWeekly: false))
-            let bundle = FullKlineBundle(daily: mergedDaily, weekly: mergedWeekly, monthly: mergedMonthly)
-            storeCaches(key: cacheKey, bundle: bundle)
-            return bundle
-        }
-
-        // 其他资产（期货/加密/外汇）：保留全部本地 K 线并精确聚合周K/月K
-        let bundle = FullKlineBundle(
-            daily: existingBars,
-            weekly: Self.resample(bars: existingBars, toWeekly: true),
-            monthly: Self.resample(bars: existingBars, toWeekly: false)
-        )
-        return bundle
+    // 一个自然周或自然月只保留一条记录。日线可用时按最后交易日重算。
+    static func aggregate(_ daily: [OHLCVBar], preserving history: [OHLCVBar], weekly: Bool) -> [OHLCVBar] {
+        let sampled = resample(bars: daily, toWeekly: weekly)
+        guard let first = sampled.first else { return history }
+        var cal = Calendar(identifier: .iso8601)
+        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let unit: Calendar.Component = weekly ? .weekOfYear : .month
+        let boundary = cal.dateInterval(of: unit, for: first.date)?.start ?? first.date
+        return history.filter { $0.date < boundary } + sampled
     }
 
-    private func fetchTencentMultiYearDaily(endpoint: String, sym: String) async -> [OHLCVBar] {
-        // 并发拉取近 16 年分片日 K（每片 2.5 年 ≤ 640 交易日，覆盖 2010–2027 全部日 K，耗时 < 350ms）
-        let windows: [(String, String)] = [
-            ("2010-01-01", "2012-07-31"),
-            ("2012-08-01", "2015-02-28"),
-            ("2015-03-01", "2017-09-30"),
-            ("2017-10-01", "2020-04-30"),
-            ("2020-05-01", "2022-11-30"),
-            ("2022-12-01", "2025-06-30"),
-            ("2025-07-01", "2027-12-31")
-        ]
-        let chunks: [[OHLCVBar]] = await withTaskGroup(of: [OHLCVBar].self) { group in
-            for (s, e) in windows {
-                group.addTask {
-                    await self.fetchTencentChunk(endpoint: endpoint, sym: sym, kind: "day", start: s, end: e, count: 640)
-                }
-            }
-            var list: [[OHLCVBar]] = []
-            for await arr in group {
-                if !arr.isEmpty { list.append(arr) }
-            }
-            return list
+    static func combined(_ bars: [OHLCVBar], with prior: FullKlineBundle? = nil) -> FullKlineBundle {
+        let daily = mergeBars(prior?.daily ?? [], bars)
+        return FullKlineBundle(daily: daily,
+            weekly: aggregate(daily, preserving: prior?.weekly ?? [], weekly: true),
+            monthly: aggregate(daily, preserving: prior?.monthly ?? [], weekly: false))
+    }
+
+    func loadFullHistory(symbol: String, market: String, existingBars: [OHLCVBar]) async -> FullKlineBundle {
+        let low = symbol.lowercased()
+        let cacheKey = "v2-" + low
+        if let hit = cached(cacheKey) ?? loadDiskCache(key: cacheKey) {
+            remember(cacheKey, hit)
+            if existingBars.isEmpty { return hit }
+            return Self.combined(Self.mergeBars(existingBars, hit.daily), with: hit)
         }
+        var daily: [OHLCVBar] = []
+        var monthly: [OHLCVBar] = []
+        if low.hasPrefix("bj") || market == "BJ" {
+            daily = await fetchSinaExtendedDaily(symbol: low, datalen: 6000)
+        } else {
+            let fromAsia = low.hasPrefix("sh") || low.hasPrefix("sz") || low.hasPrefix("hk")
+            let us = market == "US" || low.hasPrefix("us.") ||
+                (market == "CN" && symbol.first?.isLetter == true && !symbol.contains("-") && !symbol.hasSuffix("0"))
+            let endpoint = fromAsia ? "fqkline" : "usfqkline"
+            var candidates: [String] = []
+            if fromAsia {
+                candidates = [low.hasPrefix("hk") ? "hk" + String(symbol.dropFirst(2)).uppercased() : low]
+            } else if us {
+                let base = symbol.hasPrefix("us") ? String(symbol.dropFirst(2)) : symbol
+                candidates = base.contains(".") ? ["us\(base)"] : ["us\(base).OQ", "us\(base).N", "us\(base)"]
+            }
+            let year = Calendar(identifier: .gregorian).component(.year, from: Date())
+            for candidate in candidates {
+                if Task.isCancelled { break }
+                monthly = await fetchTencentChunk(endpoint: endpoint, sym: candidate, kind: "month",
+                    start: "1990-01-01", end: "\(year)-12-31", count: 640)
+                if monthly.isEmpty && !fromAsia { continue }
+                let firstYear = monthly.first.flatMap { Int($0.dateStr.prefix(4)) } ?? 2010
+                daily = await fetchTencentMultiYearDaily(endpoint: endpoint, sym: candidate,
+                    startYear: max(1990, min(firstYear, year)), endYear: year)
+                if !daily.isEmpty { break }
+            }
+        }
+        let seed = FullKlineBundle(daily: [], weekly: [], monthly: monthly)
+        let live = Self.combined(daily, with: seed)
+        // 下载失败或被取消时不把空结果或离线兜底写进全天缓存。
+        if !daily.isEmpty && !Task.isCancelled { storeCaches(key: cacheKey, bundle: live) }
+        if existingBars.isEmpty { return live }
+        return Self.combined(Self.mergeBars(existingBars, daily), with: live)
+    }
+
+    static func windows(startYear: Int, endYear: Int) -> [(String, String)] {
+        guard startYear <= endYear else { return [] }
+        return stride(from: endYear, through: startYear, by: -2).map {
+            ("\(max($0 - 1, startYear))-01-01", "\($0)-12-31")
+        }
+    }
+
+    private func fetchTencentMultiYearDaily(endpoint: String, sym: String, startYear: Int, endYear: Int) async -> [OHLCVBar] {
+        let windows = Self.windows(startYear: startYear, endYear: endYear)
         var combined: [OHLCVBar] = []
-        for arr in chunks { combined.append(contentsOf: arr) }
+        for i in stride(from: 0, to: windows.count, by: 4) {
+            if Task.isCancelled { return [] }
+            await withTaskGroup(of: [OHLCVBar].self) { group in
+                for (start, end) in windows[i..<min(i + 4, windows.count)] {
+                    group.addTask {
+                        await self.fetchTencentChunk(endpoint: endpoint, sym: sym, kind: "day", start: start, end: end, count: 640)
+                    }
+                }
+                for await chunk in group { combined.append(contentsOf: chunk) }
+            }
+        }
         return Self.dedupeAndSort(combined)
     }
 
@@ -221,9 +205,9 @@ final class FullHistoryKlineLoader {
             let (data, _) = try await session.data(from: url)
             guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let dataNode = root["data"] as? [String: Any],
-                  let node = (dataNode[sym] as? [String: Any]) ?? (dataNode.values.first as? [String: Any]),
+                  let node = (dataNode[sym] as? [String: Any]) ?? (dataNode.first(where: { $0.key.lowercased() == sym.lowercased() })?.value as? [String: Any]),
                   let rows = (node["qfq\(kind)"] as? [[Any]]) ?? (node[kind] as? [[Any]]) else { return [] }
-            return rows.compactMap { r in
+            return rows.compactMap { r -> OHLCVBar? in
                 guard r.count >= 5,
                       let dt = r[0] as? String,
                       let o = Double("\(r[1])"),
@@ -263,18 +247,18 @@ final class FullHistoryKlineLoader {
     // MARK: - K 线合并与周K/月K精准重采样
 
     static func mergeBars(_ a: [OHLCVBar], _ b: [OHLCVBar]) -> [OHLCVBar] {
-        if a.isEmpty { return dedupeAndSort(b) }
-        if b.isEmpty { return dedupeAndSort(a) }
-        var map = Dictionary(a.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
-        for item in b where item.close > 0 {
-            map[item.dateStr] = item
+        var map: [String: OHLCVBar] = [:]
+        map.reserveCapacity(max(a.count, b.count))
+        for batch in [a, b] {
+            for item in batch where item.low > 0 && item.high >= item.low && item.open > 0 && item.close > 0 {
+                map[item.dateStr] = item
+            }
         }
-        return map.keys.sorted().compactMap { map[$0] }
+        return map.values.sorted { $0.dateStr < $1.dateStr }
     }
 
     static func dedupeAndSort(_ bars: [OHLCVBar]) -> [OHLCVBar] {
-        let map = Dictionary(bars.filter { $0.close > 0 }.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
-        return map.keys.sorted().compactMap { map[$0] }
+        mergeBars([], bars)
     }
 
     static func resample(bars: [OHLCVBar], toWeekly: Bool) -> [OHLCVBar] {
@@ -351,10 +335,7 @@ final class FullHistoryKlineLoader {
     }
 
     private func storeCaches(key: String, bundle: FullKlineBundle) {
-        lock.lock()
-        if memCache.count > 40 { memCache.removeAll(keepingCapacity: true) }
-        memCache[key] = bundle
-        lock.unlock()
+        remember(key, bundle)
 
         guard let url = cacheFileURL(key: key) else { return }
         let payload = DiskPayload(dayStamp: todayStamp(), daily: bundle.daily, weekly: bundle.weekly, monthly: bundle.monthly)

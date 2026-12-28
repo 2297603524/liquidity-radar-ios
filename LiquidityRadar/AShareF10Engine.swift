@@ -848,8 +848,9 @@ enum AShareF10Engine {
                 candidateDates.append(df.string(from: d))
             }
         }
-        func fetchOne(ptype: String, ep: String, sort: String) async -> [AShareZTPoolItem] {
-            for ds in candidateDates {
+        let dates = candidateDates
+        @Sendable func fetchOne(ptype: String, ep: String, sort: String) async -> [AShareZTPoolItem] {
+            for ds in dates {
                 guard let r = req("https://push2ex.eastmoney.com/\(ep)?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=80&sort=\(sort)&date=\(ds)", referer: "https://quote.eastmoney.com/"),
                       let (data, _) = try? await session.data(for: r),
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

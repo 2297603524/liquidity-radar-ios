@@ -206,6 +206,7 @@ struct AssetDetailView: View {
             guard FullHistoryKlineLoader.tencentSymbol(forCatalogId: dest.id) != nil else { return }
             isLoadingFull = true
             let loaded = await FullHistoryKlineLoader.shared.loadFullHistory(forCatalogId: dest.id, existingBars: baseOhlcvBars)
+            guard !Task.isCancelled else { return }
             fullBundle = loaded
             isLoadingFull = false
         }
@@ -350,7 +351,7 @@ struct ValuationDetailView: View {
 
                 // 2. 交互式专属智能定投作战台（预算/频率/风险偏好实时演算 + 止盈方案 + 一键回测）
                 InteractiveDCAPlanCard(report: rep, hasTenYearChart: has10Y) {
-                    router.push(.dcaSimulator(initialCode: has10Y ? item.code : "SH000300"))
+                    router.push(.dcaSimulator(initialCode: item.code))
                 }
 
                 // 3. 6 档全周期「买-持-卖」触发纪律阶梯表
@@ -359,11 +360,11 @@ struct ValuationDetailView: View {
                 // 4. 博格公式预期年化收益拆解 + 格雷厄姆安全边际 + 四维机构打分
                 BogleAndFourDimCard(report: rep)
 
-                // 5. 10 年历史估值分位通道图 + 精密统计带（Z-Score / 7 档分位 / 盈亏比）
+                // 5. 历史估值分位通道图 + 精密统计带（Z-Score / 7 档分位 / 盈亏比）
                 if !peSeries.isEmpty || !pbSeries.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text("10 年历史估值分位通道").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("历史估值分位通道").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                             Spacer()
                             FluidSegmentedBar(options: [(0, "PE"), (1, "PB")], selection: $metricTab).frame(width: 118)
                         }
@@ -419,10 +420,15 @@ struct ValuationDetailView: View {
                 ))
             }
         }
+        .task(id: item.code) {
+            let target = item
+            let funds = await Task.detached(priority: .userInitiated) {
+                ValuationDCAEngine.resolveETFs(for: target)
+            }.value
+            guard !Task.isCancelled else { return }
+            linkedETFs = funds
+        }
         .onAppear {
-            if linkedETFs.isEmpty {
-                linkedETFs = ValuationDCAEngine.resolveETFs(for: item)
-            }
             if rep.hasPeDistortion && !pbSeries.isEmpty {
                 metricTab = 1
             }

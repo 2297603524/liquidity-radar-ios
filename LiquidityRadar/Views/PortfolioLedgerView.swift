@@ -839,6 +839,7 @@ struct AddPositionSheet: View {
                 let res = await Task.detached(priority: .userInitiated) {
                     PinyinSearchEngine.shared.search(query: q, tradableOnly: true, limit: 10)
                 }.value
+                guard !Task.isCancelled else { return }
                 hits = res
             }
             .onAppear {

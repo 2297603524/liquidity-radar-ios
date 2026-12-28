@@ -551,6 +551,11 @@ struct UniversalAddWatchSheet: View {
     @State private var query: String = ""
     @State private var tab: Int = 0 // 0=A股, 1=ETF, 2=估值指数, 3=61宏观, 4=全球, 5=行业概念
     @FocusState private var searchFocused: Bool
+    @State private var hits: [OmniSearchEntry] = []
+    @State private var stocks: [CNStockItem] = []
+    @State private var funds: [CNFundItem] = []
+    @State private var globals: [UniverseAssetItem] = []
+    @State private var inds: [AShareIndustryStatItem] = []
 
     private var qTrim: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -573,13 +578,6 @@ struct UniversalAddWatchSheet: View {
                 .padding(.horizontal, 16)
 
                 if !qTrim.isEmpty {
-                    let hits = PinyinSearchEngine.shared.search(
-                        query: qTrim,
-                        category: .all,
-                        evaItems: store.data?.eva.items ?? [],
-                        tradableOnly: false,
-                        limit: 60
-                    )
                     List {
                         ForEach(hits) { h in
                             if let wi = h.watchItem {
@@ -613,7 +611,6 @@ struct UniversalAddWatchSheet: View {
                     List {
                         switch tab {
                         case 0:
-                            let stocks = UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: .amountDesc, limit: 60)
                             ForEach(stocks) { st in
                                 addRow(UniversalWatchItem(
                                     kind: .stock, key: st.symbol, title: st.name,
@@ -622,7 +619,6 @@ struct UniversalAddWatchSheet: View {
                                 ))
                             }
                         case 1:
-                            let funds = UniverseDB.shared.queryCNFunds(query: "", limit: 60)
                             ForEach(funds) { fn in
                                 addRow(UniversalWatchItem(
                                     kind: .etf, key: fn.symbol, title: fn.name,
@@ -647,7 +643,6 @@ struct UniversalAddWatchSheet: View {
                                 ))
                             }
                         case 4:
-                            let globals = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: "", sortBy: "trend").prefix(60)
                             ForEach(Array(globals)) { u in
                                 let cur: String = (u.market == "US" || u.market == "CRYPTO") ? "$" : (u.market == "HK" ? "HK$" : "¥")
                                 addRow(UniversalWatchItem(
@@ -657,7 +652,6 @@ struct UniversalAddWatchSheet: View {
                                 ))
                             }
                         default:
-                            let inds = UniverseDB.shared.fetchIndustryStats(query: "", sortBy: "score", limit: 80)
                             ForEach(inds) { ind in
                                 addRow(UniversalWatchItem(
                                     kind: .sector, key: ind.industry, title: ind.industry,
@@ -674,6 +668,26 @@ struct UniversalAddWatchSheet: View {
             .padding(.top, 8)
             .background(AmbientCanvasBackground())
             .navigationTitle("添加任意指标至自选")
+            .task {
+                let defaults = await Task.detached(priority: .utility) {
+                    let stocks = UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: .amountDesc, limit: 60)
+                    let funds = UniverseDB.shared.queryCNFunds(query: "", limit: 60)
+                    let globals = Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", query: "", sortBy: "trend").prefix(60))
+                    let inds = UniverseDB.shared.fetchIndustryStats(query: "", sortBy: "score", limit: 80)
+                    return (stocks, funds, globals, inds)
+                }.value
+                guard !Task.isCancelled else { return }
+                stocks = defaults.0
+                funds = defaults.1
+                globals = defaults.2
+                inds = defaults.3
+            }
+            .task(id: qTrim) {
+                hits = []
+                let rows = await PinyinSearchEngine.shared.lookup(qTrim, evaItems: store.data?.eva.items ?? [])
+                guard !Task.isCancelled else { return }
+                hits = rows
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

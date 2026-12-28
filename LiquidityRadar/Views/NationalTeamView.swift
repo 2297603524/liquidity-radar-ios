@@ -13,6 +13,7 @@ struct NationalTeamView: View {
     @State private var tab: Int = 0 // 0=宽基ETF护盘, 1=全部重仓, 2=中央汇金, 3=证金公司, 4=国新/诚通, 5=梧桐树
     @State private var query: String = ""
     @State private var sortMode: Int = 0 // 0=估算市值↓, 1=占流通比↓, 2=新进/增持优先
+    @State private var fundSnapshots: [String: CNFundItem] = [:]
     @State private var holdings: [NationalTeamHoldingItem] = []
     @State private var isLoading: Bool = false
     @State private var didInit: Bool = false
@@ -108,16 +109,26 @@ struct NationalTeamView: View {
     }
 
     private func loadData(force: Bool) async {
+        guard !isLoading else { return }
         isLoading = true
+        defer { isLoading = false }
         async let ntTask = NationalTeamEngine.fetchLiveNationalTeamHoldings()
         async let etfQuotes: Void = store.refreshLiveBatchQuotes(
             symbols: NationalTeamEngine.coreBroadETFs.map { ($0.symbol, "ETF") },
             force: force
         )
+        let snapshots = await Task.detached(priority: .utility) {
+            var map: [String: CNFundItem] = [:]
+            for etf in NationalTeamEngine.coreBroadETFs {
+                map[etf.code] = UniverseDB.shared.queryCNFunds(query: etf.code, limit: 10).first { $0.code == etf.code }
+            }
+            return map
+        }.value
+        fundSnapshots = snapshots
         let list = await ntTask
         _ = await etfQuotes
+        guard !Task.isCancelled else { return }
         holdings = list
-        isLoading = false
         if force {
             store.showToast(list.isEmpty ? "暂未获取到持仓数据，请稍后重试" : "已刷新披露持仓")
         }
@@ -167,11 +178,13 @@ struct NationalTeamView: View {
                     .foregroundStyle(theme.inkMuted)
             } else {
                 HStack(spacing: 8) {
-                    statMini("追踪重仓股", "\(holdings.count) 只", theme.ink)
+                    statMini("持仓记录", "\(holdings.count) 笔", theme.ink)
                     statMini("估算持仓市值", "\(Fmt.num(totalEstYi / 10000.0, digits: 2)) 万亿", theme.upRed)
                     statMini("新进/增持", "\(addedCnt) 笔", theme.accent)
                     statMini("最新报告期", latestDate, theme.blue)
                 }
+                Text("仅统计本次返回的披露记录，各机构报告期可能不同。市值按本地行情快照估算，缺价记录不计入。")
+                    .font(.caption).foregroundStyle(theme.inkMuted)
             }
         }
         .radarCard(padding: 14, highlight: true)
@@ -193,7 +206,7 @@ struct NationalTeamView: View {
             LazyVStack(spacing: 9) {
                 ForEach(NationalTeamEngine.coreBroadETFs) { etf in
                     let live = store.liveQuote(for: etf.symbol)
-                    let dbFund = UniverseDB.shared.queryCNFunds(query: etf.code, limit: 1).first
+                    let dbFund = fundSnapshots[etf.code]
                     let px = live?.price ?? dbFund?.price ?? 0
                     let pct = live?.pct ?? dbFund?.pct ?? 0
                     let amtYi = dbFund?.amountYi ?? 0
@@ -205,7 +218,7 @@ struct NationalTeamView: View {
 
                     let watchItem = UniversalWatchItem(
                         kind: .etf, key: etf.symbol, title: etf.name,
-                        subtitle: "国家队护盘 · \(etf.indexLabel) (\(etf.code))",
+                        subtitle: "宽基 ETF · \(etf.indexLabel) (\(etf.code))",
                         market: "ETF", currency: "¥", extraCode: etf.code
                     )
 
@@ -213,7 +226,7 @@ struct NationalTeamView: View {
                         Button {
                             router.push(.universeStockDetail(
                                 symbol: etf.symbol, title: etf.name,
-                                subtitle: "国家队主力ETF \(etf.code) · \(etf.indexLabel)",
+                                subtitle: "宽基 ETF \(etf.code) · \(etf.indexLabel)",
                                 market: "ETF", currency: "¥", price: px, pct: pct
                             ))
                         } label: {
@@ -227,20 +240,22 @@ struct NationalTeamView: View {
                                         .padding(.horizontal, 6).padding(.vertical, 1.5)
                                         .background(Capsule().fill(theme.blue.opacity(0.14)))
                                     Spacer()
-                                    Text("¥\(Fmt.num(px, digits: 3))")
+                                    Text(px > 0 ? "¥\(Fmt.num(px, digits: 3))" : "—")
                                         .font(.system(size: 14, weight: .bold, design: .monospaced))
                                         .foregroundStyle(theme.ink)
-                                    DeltaPill(text: Fmt.signed(pct, digits: 2, suffix: "%"), direction: pct >= 0 ? 1 : -1)
+                                    if px > 0 {
+                                        DeltaPill(text: Fmt.signed(pct, digits: 2, suffix: "%"), direction: pct >= 0 ? 1 : -1)
+                                    }
                                 }
                                 HStack {
-                                    Text(etf.roleNote).font(.system(size: 11)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                                    Text(px <= 0 ? "暂无报价" : (live == nil ? "离线快照" : "联网行情")).font(.system(size: 11)).foregroundStyle(theme.inkSecondary).lineLimit(1)
                                     Spacer()
                                     if let c20 = chg20 {
                                         Text("20日份额 \(Fmt.signed(c20, digits: 1, suffix: "亿份"))")
                                             .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                             .foregroundStyle(c20 >= 0 ? theme.upRed : theme.downGreen)
                                     } else if amtYi > 0 {
-                                        Text("日成交 \(Fmt.num(amtYi, digits: 1))亿")
+                                        Text("快照成交 \(Fmt.num(amtYi, digits: 1))亿")
                                             .font(.system(size: 10.5, design: .monospaced))
                                             .foregroundStyle(theme.inkMuted)
                                     }

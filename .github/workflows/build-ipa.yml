@@ -10,10 +10,73 @@ permissions:
 
 jobs:
   build-ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Run core Swift regression checks
+        shell: bash
+        run: |
+          set -eu
+          cd LiquidityRadar
+          {
+            echo 'import Foundation'
+            sed -n '/^struct PortfolioPosition:/,/^}/p' Views/PortfolioLedgerView.swift
+            sed -n '/^enum PinyinHelper {/,/^}/p' PinyinSearchEngine.swift
+            sed -n '/^enum QuantStrategyType:/,/^struct StrategyBacktestView:/p' Views/StrategyBacktestView.swift | sed '$d'
+            echo 'enum BacktestChecks {'
+            sed -n '/^    nonisolated private static func runBacktest(/,/^    }[[:space:]]*$/p' Views/StrategyBacktestView.swift | sed 's/nonisolated private static func/static func/'
+            echo '}'
+          } > "$RUNNER_TEMP/Extracted.swift"
+          cat > "$RUNNER_TEMP/main.swift" <<'SWIFT'
+          import Foundation
+          let data = try Data(contentsOf: URL(fileURLWithPath: "Resources/baseline.json"))
+          let baseline = try JSONDecoder().decode(V5Snapshot.self, from: data)
+          precondition(baseline.eva.items.contains { $0.code == "BJ899050" })
+          for name in ["紫金矿业", "招金矿业"] {
+              precondition(PinyinHelper.matches(query: "zjky", name: name))
+          }
+          let vault = UserDataVault.shared
+          for invalid in ["{}", "[]", "{\"positions\":[{}]}", "{\"alerts\":\"bad\"}", "{\"schemaVersion\":99,\"watchlistIds\":[\"gold\"]}"] {
+              if case .success = vault.parseImportJSON(invalid) { fatalError("Invalid backup accepted") }
+          }
+          let valid = try vault.parseImportJSON("{\"watchlistIds\":[\"gold\"]}").get()
+          precondition(valid.watchlistIds == ["gold"])
+          let ranges = FullHistoryKlineLoader.windows(startYear: 1990, endYear: 2026)
+          precondition(ranges.count == 19 && ranges.last?.0 == "1990-01-01" && ranges.first?.1 == "2026-12-31")
+          func bar(_ day: String, _ px: Double) -> OHLCVBar {
+              OHLCVBar(dateStr: day, open: px, high: px+1, low: px-1, close: px, volume: 100)
+          }
+          let daily = [bar("2026-01-29", 10),bar("2026-01-30", 11),bar("2026-02-02", 12)]
+          let bad = OHLCVBar(dateStr:"2026-01-29", open:0, high:0, low:0, close:27.58, volume:0)
+          precondition(FullHistoryKlineLoader.mergeBars(daily,[bad]).first?.close == 10)
+          precondition(BacktestChecks.runBacktest(bars: daily, strategy: .ma20_120, horizon: .all, feeRate: 0, useATRStop: false) == nil)
+          let bundle = FullHistoryKlineLoader.combined(daily)
+          let updated = FullHistoryKlineLoader.combined([bar("2026-02-02", 13),bar("2026-02-03", 14)], with: bundle)
+          precondition(updated.daily.count == 4 && updated.daily[2].close == 13)
+          precondition(updated.weekly.count == 2 && updated.weekly.last?.volume == 200 && updated.monthly.last?.close == 14)
+          precondition(HistoricalSampling.samples(daily, weeks: 0).map(\.close) == [11,12])
+          let values = HistoricalSampling.values([TimePoint(dateStr:"2026-01-30",value:7)], on:daily.map(\.dateStr))
+          precondition(values[0] == nil && values[1] == 7 && values[2] == 7)
+          let f = DateFormatter()
+          f.locale = Locale(identifier:"en_US_POSIX")
+          f.timeZone = TimeZone(secondsFromGMT:0)
+          f.dateFormat = "yyyy-MM-dd"
+          var bars: [OHLCVBar] = []
+          for i in 0..<500 {
+              let d = Date(timeIntervalSince1970: 1609459200 + 86400 * Double(i))
+              let px = 100.0 + 0.1 * Double(i) + 10.0 * sin(Double(i)/12.0)
+              bars.append(bar(f.string(from:d),px))
+          }
+          for strategy in QuantStrategyType.allCases {
+              guard let r = BacktestChecks.runBacktest(bars: bars, strategy: strategy, horizon: .y1, feeRate: 0.0003, useATRStop: true) else { fatalError("No backtest") }
+              precondition(r.totalBars == 252 && r.totalRet.isFinite && r.maxDd <= 0 && r.winRate >= 0 && r.winRate <= 100)
+          }
+          print("PASS baseline, pinyin, backup, K-line, DCA and eight strategies")
+          SWIFT
+          swiftc Models.swift UserDataVault.swift FullHistoryKlineLoader.swift "$RUNNER_TEMP/Extracted.swift" "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/verify"
+          "$RUNNER_TEMP/verify"
 
       - name: Install prebuilt XcodeGen (fast)
         run: |
@@ -70,6 +133,11 @@ jobs:
           APP_PATH="build/Build/Products/Release-iphoneos/LiquidityRadar.app"
           test -d "$APP_PATH"
           file "$APP_PATH/LiquidityRadar"
+          lipo "$APP_PATH/LiquidityRadar" -verify_arch arm64
+          test "$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Info.plist")" = "11.0.${{ github.run_number }}"
+          test "$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Info.plist")" = "com.liquidityradar.app"
+          cmp "$APP_PATH/titan_universe.db" LiquidityRadar/Resources/titan_universe.db
+          cmp "$APP_PATH/baseline.json" LiquidityRadar/Resources/baseline.json
           ls -lh "$APP_PATH/baseline.json"
           ls -lh "$APP_PATH/titan_universe.db"
           IPA_NAME="GuanChao-v11.0.${{ github.run_number }}.ipa"
@@ -77,6 +145,7 @@ jobs:
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -qry "$IPA_NAME" Payload
+          unzip -tq "$IPA_NAME"
           ls -lh "$IPA_NAME"
 
       - name: Publish GitHub Release
@@ -84,7 +153,7 @@ jobs:
         with:
           tag_name: v11.0.${{ github.run_number }}
           name: "观潮 v11.0.${{ github.run_number }} 机构级宏观与全市场量化终端"
-          body: "观潮 v11.0.${{ github.run_number }} 更新。支持拼音首字母和全拼搜索，长按可取消自选，新增返回手势和玻璃透明度设置。扩展日、周、月 K 线，历史范围取决于标的和数据源。更新技术指标、指数关联基金、定投对比和八种策略回测。新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。支持 JSON 备份，建议覆盖安装前先导出数据。"
+          body: "观潮 v11.0.${{ github.run_number }} 更新。支持拼音首字母和全拼搜索，长按可取消自选，新增返回手势和玻璃透明度设置。扩展日、周、月 K 线，历史范围取决于标的和数据源。更新技术指标、指数关联基金、定投对比和八种策略回测。新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。修复自选恢复和异常行情处理，增强备份校验。建议覆盖安装前先导出数据。"
           files: |
             GuanChao-v11.0.${{ github.run_number }}.ipa
 
@@ -109,7 +178,7 @@ jobs:
               f"观潮 v{ver} 更新\n"
               "1. 支持拼音首字母和全拼搜索，长按可取消自选，新增返回手势和玻璃透明度设置。\n"
               "2. 扩展日、周、月 K 线，历史范围取决于标的和数据源。更新技术指标、指数关联基金、定投对比和八种策略回测。\n"
-              "3. 新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。支持 JSON 备份，建议覆盖安装前先导出数据。"
+              "3. 新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。修复自选恢复和异常行情处理，增强备份校验。建议覆盖安装前先导出数据。"
           )
           source = {
               "name": "观潮 · 官方专属软件源",
@@ -131,7 +200,7 @@ jobs:
                       "version": ver,
                       "versionDate": iso,
                       "versionDescription": desc,
-                      "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、527 全球旗舰 10-16 年蜡烛 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
+                      "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
                       "downloadURL": dl,
                       "iconURL": icon,
                       "tintColor": "#E8B84B",

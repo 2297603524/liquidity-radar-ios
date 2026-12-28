@@ -312,7 +312,7 @@ struct InteractiveDCAPlanCard: View {
                 HStack {
                     Image(systemName: "calendar.badge.clock")
                         .font(.system(size: 13.5, weight: .bold))
-                    Text(hasTenYearChart ? "用「\(report.item.name)」真实 10 年数据做智能定投回测" : "打开 10 年指数估值智能定投模拟器")
+                    Text("用「\(report.item.name)」的可用行情进行定投回测")
                         .font(.system(size: 13, weight: .bold))
                     Spacer()
                     Image(systemName: "arrow.right")
@@ -650,12 +650,12 @@ struct LinkedETFsCard: View {
                 Image(systemName: etfs.isEmpty ? "building.columns.fill" : "arrow.triangle.branch")
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(theme.blue)
-                Text(etfs.isEmpty ? "关联场外指数基金（暂无场内 ETF）" : "关联实盘场内 ETF（点入看 K 线）")
+                Text(etfs.isEmpty ? "关联场外指数基金" : "关联场内基金（点入看 K 线）")
                     .font(.system(size: 14.5, weight: .bold))
                     .foregroundStyle(theme.ink)
             }
             Spacer()
-            Text(etfs.isEmpty ? "\(otcFunds.count) 只场外" : "\(etfs.count) 只主力")
+            Text(etfs.isEmpty ? "\(otcFunds.count) 只场外" : "\(etfs.count) 只场内")
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(theme.inkMuted)
         }
@@ -710,7 +710,7 @@ struct LinkedETFsCard: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(theme.inkSecondary)
             } else {
-                Text("\(indexName) 目前尚无场内上市 ETF，以下为精准跟踪该指数的主流场外指数基金（点击代码一键复制）：")
+                Text("\(indexName) 关联场外基金，点击复制代码。")
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
