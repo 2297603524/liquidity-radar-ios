@@ -232,7 +232,7 @@ struct StockScreenerView: View {
                     if base.isEmpty && !qTrim.isEmpty {
                         // 拼音缩写兜底检索（如 zjky -> 紫金矿业、招金矿业）
                         let all = UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: sr, limit: 6000)
-                        base = Array(all.filter { PinyinHelper.matches(query: qTrim, text: $0.name, code: $0.code) }.prefix(120))
+                        base = Array(all.filter { PinyinHelper.matches(query: qTrim, name: $0.name, code: $0.code) }.prefix(120))
                     }
                     let filtered = base.filter { st in
                         (mpe >= 199.5 || (st.pe > 0 && st.pe <= mpe)) &&
@@ -261,7 +261,7 @@ struct StockScreenerView: View {
                     let qTrim = q.trimmingCharacters(in: .whitespacesAndNewlines)
                     if res.isEmpty && !qTrim.isEmpty {
                         let all = UniverseDB.shared.queryCNFunds(query: "", fundType: ft, limit: 2200)
-                        res = Array(all.filter { PinyinHelper.matches(query: qTrim, text: $0.name, code: $0.code) }.prefix(120))
+                        res = Array(all.filter { PinyinHelper.matches(query: qTrim, name: $0.name, code: $0.code) }.prefix(120))
                     }
                     return res
                 }.value
@@ -523,7 +523,7 @@ struct GlobalFlagshipsView: View {
                 let qTrim = q.trimmingCharacters(in: .whitespacesAndNewlines)
                 if base.isEmpty && !qTrim.isEmpty {
                     let all = UniverseDB.shared.queryUniverseAssets(market: m, query: "", sortBy: sb)
-                    base = all.filter { PinyinHelper.matches(query: qTrim, text: $0.name, code: $0.symbol) }
+                    base = all.filter { PinyinHelper.matches(query: qTrim, name: $0.name, code: $0.symbol) }
                 }
                 return base.filter { item in
                     (sf == "全部" || item.signalTag == sf) &&

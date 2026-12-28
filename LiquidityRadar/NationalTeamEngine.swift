@@ -101,9 +101,6 @@ enum NationalTeamEngine {
                 }
             }
         }
-        if combined.isEmpty {
-            return fallbackBaselineHoldings()
-        }
         return combined.sorted { $0.estMvYi > $1.estMvYi }
     }
 
@@ -159,17 +156,5 @@ enum NationalTeamEngine {
             )
         }
         return Array(latestByCode.values)
-    }
-
-    /// 断网/弱网兜底基线（确保首帧 0ms 秒开绝不白屏）
-    static func fallbackBaselineHoldings() -> [NationalTeamHoldingItem] {
-        [
-            NationalTeamHoldingItem(code: "601398", symbol: "sh601398", name: "工商银行", group: .huijin, holderName: "中央汇金投资有限责任公司", reportDate: "最新季报", holdSharesYi: 1237.18, freeRatioPct: 45.89, changeTag: "增持", changeRatioPct: 0.1, estMvYi: 8000),
-            NationalTeamHoldingItem(code: "601988", symbol: "sh601988", name: "中国银行", group: .huijin, holderName: "中央汇金投资有限责任公司", reportDate: "最新季报", holdSharesYi: 1887.92, freeRatioPct: 64.13, changeTag: "增持", changeRatioPct: 0.1, estMvYi: 9800),
-            NationalTeamHoldingItem(code: "601288", symbol: "sh601288", name: "农业银行", group: .huijin, holderName: "中央汇金投资有限责任公司", reportDate: "最新季报", holdSharesYi: 1404.89, freeRatioPct: 44.01, changeTag: "增持", changeRatioPct: 0.1, estMvYi: 7200),
-            NationalTeamHoldingItem(code: "601318", symbol: "sh601318", name: "中国平安", group: .huijin, holderName: "中央汇金资产管理有限责任公司", reportDate: "最新季报", holdSharesYi: 4.70, freeRatioPct: 2.60, changeTag: "不变", changeRatioPct: 0, estMvYi: 250),
-            NationalTeamHoldingItem(code: "600519", symbol: "sh600519", name: "贵州茅台", group: .huijin, holderName: "中央汇金资产管理有限责任公司", reportDate: "最新季报", holdSharesYi: 0.10, freeRatioPct: 0.83, changeTag: "不变", changeRatioPct: 0, estMvYi: 155),
-            NationalTeamHoldingItem(code: "688041", symbol: "sh688041", name: "海光信息", group: .guoxinChengtong, holderName: "国新投资有限公司", reportDate: "最新季报", holdSharesYi: 0.35, freeRatioPct: 1.50, changeTag: "增持", changeRatioPct: 5.2, estMvYi: 48)
-        ]
     }
 }

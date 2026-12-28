@@ -74,6 +74,25 @@ struct OmniSearchEntry: Identifiable, Hashable {
     let aliases: String        // 额外常用金融缩写别名，如 "au gc hj gold"
     let extraTargetSymbol: String // 可转债正股等附加目标
     let extraTargetName: String
+
+    var watchItem: UniversalWatchItem? {
+        switch kind {
+        case .catalog:
+            return UniversalWatchItem(kind: .catalog, key: symbol, title: name, subtitle: subtitle, market: "MACRO", currency: currency)
+        case .stock:
+            return UniversalWatchItem(kind: .stock, key: symbol, title: name, subtitle: subtitle, market: "CN", currency: "¥", extraCode: code)
+        case .etf:
+            return UniversalWatchItem(kind: .etf, key: symbol, title: name, subtitle: subtitle, market: "ETF", currency: "¥", extraCode: code)
+        case .flagship:
+            return UniversalWatchItem(kind: .global, key: symbol, title: name, subtitle: subtitle, market: market, currency: currency, extraCode: code)
+        case .valuation:
+            return UniversalWatchItem(kind: .valuation, key: code, title: name, subtitle: subtitle, market: "EVA", currency: "", extraCode: code)
+        case .industry:
+            return UniversalWatchItem(kind: .sector, key: symbol, title: name, subtitle: subtitle, market: "SECTOR", currency: "", extraCode: symbol)
+        case .cbond, .chapter, .crisis:
+            return nil
+        }
+    }
 }
 
 enum PinyinHelper {

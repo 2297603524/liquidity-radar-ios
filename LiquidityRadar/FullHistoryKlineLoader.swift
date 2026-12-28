@@ -92,6 +92,11 @@ final class FullHistoryKlineLoader {
         )
     }
 
+    func loadDaily(symbol: String, market: String = "CN") async -> [OHLCVBar] {
+        let bundle = await loadFullHistory(symbol: symbol, market: market, existingBars: [])
+        return bundle.daily
+    }
+
     func loadFullHistory(symbol: String, market: String, existingBars: [OHLCVBar]) async -> FullKlineBundle {
         let cacheKey = symbol.lowercased()
         lock.lock()
@@ -239,9 +244,9 @@ final class FullHistoryKlineLoader {
         var req = URLRequest(url: url)
         req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
         do {
-            let (data, _) = try await session.data(from: req)
+            let (data, _) = try await session.data(for: req)
             guard let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
-            return arr.compactMap { r in
+            return arr.compactMap { r -> OHLCVBar? in
                 guard let dt = r["day"] as? String,
                       let o = Double("\(r["open"] ?? "")"),
                       let h = Double("\(r["high"] ?? "")"),

@@ -119,14 +119,14 @@ struct NationalTeamView: View {
         holdings = list
         isLoading = false
         if force {
-            store.showToast("已刷新国家队最新持股与宽基 ETF 盘口")
+            store.showToast(list.isEmpty ? "暂未获取到持仓数据，请稍后重试" : "已刷新披露持仓")
         }
     }
 
     private var heroSummaryCard: some View {
         let totalEstYi = holdings.map(\.estMvYi).reduce(0, +)
         let addedCnt = holdings.filter { $0.changeTag == "新进" || $0.changeTag == "增持" }.count
-        let latestDate = holdings.map(\.reportDate).max() ?? "最新季报"
+        let latestDate = holdings.map(\.reportDate).filter { !$0.isEmpty }.max() ?? "—"
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -161,11 +161,17 @@ struct NationalTeamView: View {
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 8) {
-                statMini("追踪重仓股", "\(holdings.count) 只", theme.ink)
-                statMini("估算持仓市值", "\(Fmt.num(totalEstYi / 10000.0, digits: 2)) 万亿", theme.upRed)
-                statMini("新进/增持", "\(addedCnt) 笔", theme.accent)
-                statMini("最新报告期", latestDate, theme.blue)
+            if holdings.isEmpty {
+                Text(isLoading ? "正在获取披露持仓…" : "暂未获取到披露持仓，请稍后刷新。")
+                    .font(.footnote)
+                    .foregroundStyle(theme.inkMuted)
+            } else {
+                HStack(spacing: 8) {
+                    statMini("追踪重仓股", "\(holdings.count) 只", theme.ink)
+                    statMini("估算持仓市值", "\(Fmt.num(totalEstYi / 10000.0, digits: 2)) 万亿", theme.upRed)
+                    statMini("新进/增持", "\(addedCnt) 笔", theme.accent)
+                    statMini("最新报告期", latestDate, theme.blue)
+                }
             }
         }
         .radarCard(padding: 14, highlight: true)
@@ -176,10 +182,10 @@ struct NationalTeamView: View {
     @ViewBuilder
     private var broadETFTrackerSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("中央汇金主力增持宽基 ETF 实时风向标")
+            Text("宽基 ETF 行情与份额变化")
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(theme.ink)
-            Text("近期国家队主要通过申购沪深300、上证50、中证500、中证1000及科创50宽基 ETF 稳定市场。以下实时追踪 8 大核心护盘 ETF 盘口与 20 日份额净申购（点入查看上市以来全历史 K 线）：")
+            Text("以下为宽基 ETF 的行情和份额变化。份额变化包含所有投资者的申赎，不能据此判断某家机构的买卖。")
                 .font(.system(size: 12))
                 .foregroundStyle(theme.inkSecondary)
                 .lineSpacing(3)
@@ -285,6 +291,10 @@ struct NationalTeamView: View {
         let list = filteredHoldings
         if isLoading && list.isEmpty {
             RadarLoadingSkeletonView(rows: 5, message: "正在直连拉取中央汇金/证金/国新最新季报重仓数据…")
+        } else if holdings.isEmpty {
+            RadarEmptyStateView(icon: "arrow.clockwise", title: "暂未获取到持仓数据", message: "请检查网络或稍后重试。", primaryTitle: "重新加载") {
+                Task { await loadData(force: true) }
+            }
         } else if list.isEmpty {
             RadarEmptyStateView(icon: "magnifyingglass", title: "暂无匹配的国家队持仓", message: "可清空搜索词或切换其他国家队机构分栏。", primaryTitle: "清空搜索") {
                 query = ""

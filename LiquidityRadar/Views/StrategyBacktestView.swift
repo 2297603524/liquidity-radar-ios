@@ -151,21 +151,42 @@ struct StrategyBacktestView: View {
         let ma20 = sma(20), ma60 = sma(60), ma120 = sma(120)
         let rsiMap = Dictionary(slice.rsiSeries(period: 14).map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
         let macdMap = Dictionary(slice.macdSeries().map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
-        let adxVals = slice.adxSeries(period: 14)
 
-        // ATR(14) 序列用于 2×ATR 追踪止损
+        // 逐日 Wilder ADX(14) 与 ATR(14) 序列
         var atrArr = Array(repeating: 0.0, count: n)
-        if n > 14 {
+        var adxArr = Array(repeating: 20.0, count: n)
+        if n > 28 {
             var trs = Array(repeating: 0.0, count: n)
+            var pdm = Array(repeating: 0.0, count: n)
+            var mdm = Array(repeating: 0.0, count: n)
             for i in 1..<n {
                 let h = slice[i].high, l = slice[i].low, pc = slice[i - 1].close
                 trs[i] = max(h - l, max(abs(h - pc), abs(l - pc)))
+                let up = h - slice[i - 1].high
+                let dn = slice[i - 1].low - l
+                pdm[i] = (up > dn && up > 0) ? up : 0.0
+                mdm[i] = (dn > up && dn > 0) ? dn : 0.0
             }
-            var cur = trs[1...14].reduce(0, +) / 14.0
-            atrArr[14] = cur
+            var sTR = trs[1...14].reduce(0, +)
+            var sPDM = pdm[1...14].reduce(0, +)
+            var sMDM = mdm[1...14].reduce(0, +)
+            atrArr[14] = sTR / 14.0
+            var dxList: [Double] = []
             for i in 15..<n {
-                cur = (cur * 13.0 + trs[i]) / 14.0
-                atrArr[i] = cur
+                sTR = sTR - sTR / 14.0 + trs[i]
+                sPDM = sPDM - sPDM / 14.0 + pdm[i]
+                sMDM = sMDM - sMDM / 14.0 + mdm[i]
+                atrArr[i] = sTR / 14.0
+                let pdi = sTR > 1e-9 ? (100.0 * sPDM / sTR) : 0
+                let mdi = sTR > 1e-9 ? (100.0 * sMDM / sTR) : 0
+                let diSum = pdi + mdi
+                let dx = diSum > 1e-9 ? (100.0 * abs(pdi - mdi) / diSum) : 0
+                dxList.append(dx)
+                if dxList.count == 14 {
+                    adxArr[i] = dxList.reduce(0, +) / 14.0
+                } else if dxList.count > 14 {
+                    adxArr[i] = (adxArr[i - 1] * 13.0 + dx) / 14.0
+                }
             }
         }
 
@@ -240,7 +261,7 @@ struct StrategyBacktestView: View {
                 wantBuy = sigPx > hi20 && prevSigPx <= hi20
                 wantSell = sigPx < lo10
             case .adxTrend:
-                let adx = sigIdx < adxVals.count ? adxVals[sigIdx] : 20.0
+                let adx = adxArr[sigIdx]
                 wantBuy = ma20[sigIdx] > ma60[sigIdx] && adx >= 22.0
                 wantSell = ma20[sigIdx] < ma60[sigIdx]
             }
@@ -601,16 +622,73 @@ private struct BacktestAssetPickerSheet: View {
     @State private var query: String = ""
     @FocusState private var focused: Bool
 
-    private var hits: [PinyinSearchHit] {
+    private var hits: [OmniSearchEntry] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty { return [] }
-        return PinyinSearchEngine.shared.search(query: q, store: store, limit: 45).filter {
-            $0.category != .macro && $0.category != .industry
-        }
+        return PinyinSearchEngine.shared.search(
+            query: q,
+            category: .all,
+            evaItems: store.data?.eva.items ?? [],
+            tradableOnly: true,
+            limit: 45
+        )
     }
 
     private var defaults: [UniverseAssetItem] {
         Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", sortBy: "trend").prefix(40))
+    }
+
+    @ViewBuilder
+    private var defaultAssetList: some View {
+        Text("全市场高流动热门标的（支持上方拼音搜全部 8000+ 标的）")
+            .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.inkMuted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        ForEach(defaults) { it in
+            Button {
+                onSelect(it.symbol, it.name)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(it.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("\(it.symbol) · \(it.market)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                }
+                .padding(11)
+                .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary.opacity(0.65)))
+            }.buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var searchResultList: some View {
+        if hits.isEmpty {
+            Text("未找到匹配标的，试试拼音首字母如 zjky / hs300 / nvda")
+                .font(.system(size: 13)).foregroundStyle(theme.inkMuted).padding(.top, 30)
+        } else {
+            ForEach(hits) { h in
+                Button {
+                    onSelect(h.symbol, h.name)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(h.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                                Text(h.kind.badgeText).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.accent)
+                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                    .background(Capsule().fill(theme.accent.opacity(0.14)))
+                            }
+                            Text("\(h.code) · \(h.subtitle)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    .padding(11)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary.opacity(0.65)))
+                }.buttonStyle(.plain)
+            }
+        }
     }
 
     var body: some View {
@@ -635,51 +713,9 @@ private struct BacktestAssetPickerSheet: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 8) {
                         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("全市场高流动热门标的（支持上方拼音搜全部 8000+ 标的）")
-                                .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.inkMuted)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            ForEach(defaults) { it in
-                                Button {
-                                    onSelect(it.symbol, it.name)
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(it.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                                            Text("\(it.symbol) · \(it.market)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                                    }
-                                    .padding(11)
-                                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary.opacity(0.65)))
-                                }.buttonStyle(.plain)
-                            }
-                        } else if hits.isEmpty {
-                            Text("未找到匹配标的，试试拼音首字母如 zjky / hs300 / nvda")
-                                .font(.system(size: 13)).foregroundStyle(theme.inkMuted).padding(.top, 30)
+                            defaultAssetList
                         } else {
-                            ForEach(hits) { h in
-                                Button {
-                                    let sym = h.watchItem?.symbol ?? h.code
-                                    onSelect(sym, h.title)
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 6) {
-                                                Text(h.title).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                                                Text(h.badge).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.accent)
-                                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
-                                                    .background(Capsule().fill(theme.accent.opacity(0.14)))
-                                            }
-                                            Text("\(h.code) · \(h.subtitle)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                                    }
-                                    .padding(11)
-                                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary.opacity(0.65)))
-                                }.buttonStyle(.plain)
-                            }
+                            searchResultList
                         }
                     }
                     .padding(.horizontal, 16).padding(.bottom, 24)

@@ -1027,12 +1027,16 @@ private struct DCATargetPickerSheet: View {
     @State private var query: String = ""
     @FocusState private var focused: Bool
 
-    private var hits: [PinyinSearchHit] {
+    private var hits: [OmniSearchEntry] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty { return [] }
-        return PinyinSearchEngine.shared.search(query: q, store: store, limit: 40).filter {
-            $0.category != .macro && $0.category != .industry
-        }
+        return PinyinSearchEngine.shared.search(
+            query: q,
+            category: .all,
+            evaItems: store.data?.eva.items ?? [],
+            tradableOnly: true,
+            limit: 40
+        )
     }
 
     private var popularEva: [EvaItem] {
@@ -1046,6 +1050,64 @@ private struct DCATargetPickerSheet: View {
             out.append(it)
         }
         return out
+    }
+
+    @ViewBuilder
+    private var defaultEvaList: some View {
+        Text("全市场核心宽基与行业指数（点击切换）")
+            .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.inkMuted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
+
+        ForEach(popularEva) { it in
+            Button {
+                let prof = ValuationDCAEngine.profile(for: it)
+                let sym = prof.primaryEtfSymbol ?? it.code.lowercased()
+                onSelect(it.code, it.name, sym)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(it.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("\(it.code) · PE分位 \(Fmt.num(it.pePct, digits: 0))%").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    if it.name == selectedName {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent)
+                    }
+                }
+                .padding(11)
+                .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary.opacity(0.65)))
+            }.buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var searchHitsList: some View {
+        if hits.isEmpty {
+            Text("未找到匹配的定投标的").font(.system(size: 13)).foregroundStyle(theme.inkMuted).padding(.top, 30)
+        } else {
+            ForEach(hits) { h in
+                Button {
+                    onSelect(h.code, h.name, h.symbol)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(h.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                                Text(h.kind.badgeText).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.accent)
+                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                    .background(Capsule().fill(theme.accent.opacity(0.14)))
+                            }
+                            Text("\(h.code) · \(h.subtitle)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    }
+                    .padding(11)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary.opacity(0.65)))
+                }.buttonStyle(.plain)
+            }
+        }
     }
 
     var body: some View {
@@ -1070,56 +1132,9 @@ private struct DCATargetPickerSheet: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 8) {
                         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("全市场核心宽基与行业指数（点击切换）")
-                                .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.inkMuted)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 4)
-
-                            ForEach(popularEva) { it in
-                                Button {
-                                    let prof = ValuationDCAEngine.profile(for: it)
-                                    let sym = prof.primaryEtfSymbol ?? it.code.lowercased()
-                                    onSelect(it.code, it.name, sym)
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(it.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                                            Text("\(it.code) · PE分位 \(Fmt.num(it.pePct, digits: 0))%").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                                        }
-                                        Spacer()
-                                        if it.name == selectedName {
-                                            Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent)
-                                        }
-                                    }
-                                    .padding(11)
-                                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary.opacity(0.65)))
-                                }.buttonStyle(.plain)
-                            }
-                        } else if hits.isEmpty {
-                            Text("未找到匹配的定投标的").font(.system(size: 13)).foregroundStyle(theme.inkMuted).padding(.top, 30)
+                            defaultEvaList
                         } else {
-                            ForEach(hits) { h in
-                                Button {
-                                    let kSym = h.watchItem?.symbol ?? h.code
-                                    onSelect(h.code, h.title, kSym)
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 6) {
-                                                Text(h.title).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                                                Text(h.badge).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.accent)
-                                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
-                                                    .background(Capsule().fill(theme.accent.opacity(0.14)))
-                                            }
-                                            Text("\(h.code) · \(h.subtitle)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                                    }
-                                    .padding(11)
-                                    .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardSecondary.opacity(0.65)))
-                                }.buttonStyle(.plain)
-                            }
+                            searchHitsList
                         }
                     }
                     .padding(.horizontal, 16).padding(.bottom, 24)

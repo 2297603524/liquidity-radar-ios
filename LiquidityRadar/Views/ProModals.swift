@@ -70,25 +70,6 @@ struct GlobalSearchSheet: View {
         }
     }
 
-    private func watchItem(for entry: OmniSearchEntry) -> UniversalWatchItem? {
-        switch entry.kind {
-        case .catalog:
-            return UniversalWatchItem(kind: .catalog, key: entry.symbol, title: entry.name, subtitle: entry.subtitle, market: "MACRO", currency: entry.currency)
-        case .stock:
-            return UniversalWatchItem(kind: .stock, key: entry.symbol, title: entry.name, subtitle: entry.subtitle, market: "CN", currency: "¥", extraCode: entry.code)
-        case .etf:
-            return UniversalWatchItem(kind: .etf, key: entry.symbol, title: entry.name, subtitle: entry.subtitle, market: "ETF", currency: "¥", extraCode: entry.code)
-        case .flagship:
-            return UniversalWatchItem(kind: .global, key: entry.symbol, title: entry.name, subtitle: entry.subtitle, market: entry.market, currency: entry.currency, extraCode: entry.code)
-        case .valuation:
-            return UniversalWatchItem(kind: .valuation, key: entry.code, title: entry.name, subtitle: entry.subtitle, market: "EVA", currency: "", extraCode: entry.code)
-        case .industry:
-            return UniversalWatchItem(kind: .sector, key: entry.symbol, title: entry.name, subtitle: entry.subtitle, market: "SECTOR", currency: "", extraCode: entry.symbol)
-        default:
-            return nil
-        }
-    }
-
     private func badgeColor(_ kind: OmniSearchKind) -> Color {
         switch kind {
         case .stock:     return theme.upRed
@@ -417,7 +398,7 @@ struct GlobalSearchSheet: View {
             }
             .buttonStyle(.plain)
 
-            if let wi = watchItem(for: entry) {
+            if let wi = entry.watchItem {
                 UniversalWatchStarButton(item: wi)
                     .padding(.trailing, 14)
             } else {

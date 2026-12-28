@@ -459,14 +459,14 @@ struct OverviewView: View {
             if store.isWatched(asset.id) {
                 Button(role: .destructive) {
                     RadarHaptics.medium()
-                    store.toggleWatch(asset.id)
+                    store.toggleWatchlist(asset.id)
                 } label: {
                     Label("取消自选", systemImage: "star.slash.fill")
                 }
             } else {
                 Button {
                     RadarHaptics.light()
-                    store.toggleWatch(asset.id)
+                    store.toggleWatchlist(asset.id)
                 } label: {
                     Label("加入自选", systemImage: "star.fill")
                 }

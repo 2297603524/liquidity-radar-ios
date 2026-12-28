@@ -727,16 +727,21 @@ extension Array where Element == OHLCVBar {
 
     func bollingerStats(window: Int = 20, k: Double = 2.0) -> (percentB: Double, bandwidthPct: Double, isSqueeze: Bool) {
         guard count >= window else { return (0.5, 10.0, false) }
-        let closes = map(\.close)
-        let tail = Array(closes.suffix(window))
-        let mean = tail.reduce(0, +) / Double(window)
-        let variance = tail.reduce(0.0) { $0 + ($1 - mean) * ($1 - mean) } / Double(window)
-        let sd = sqrt(variance)
-        let upper = mean + k * sd
-        let lower = mean - k * sd
-        let cur = tail.last ?? mean
-        let pctB = (upper - lower) > 1e-9 ? ((cur - lower) / (upper - lower)) : 0.5
-        let bw = mean > 1e-9 ? ((upper - lower) / mean * 100.0) : 10.0
+        let tail: [Double] = suffix(window).map { $0.close }
+        let denom = Double(window)
+        let mean: Double = tail.reduce(0.0, +) / denom
+        var sumSq: Double = 0.0
+        for x in tail {
+            let diff = x - mean
+            sumSq += diff * diff
+        }
+        let sd: Double = sqrt(sumSq / denom)
+        let upper: Double = mean + k * sd
+        let lower: Double = mean - k * sd
+        let cur: Double = tail.last ?? mean
+        let bandWidth: Double = upper - lower
+        let pctB: Double = bandWidth > 1e-9 ? ((cur - lower) / bandWidth) : 0.5
+        let bw: Double = mean > 1e-9 ? (bandWidth / mean * 100.0) : 10.0
         return (pctB, bw, bw <= 6.5)
     }
 

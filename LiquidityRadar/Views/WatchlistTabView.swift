@@ -573,7 +573,13 @@ struct UniversalAddWatchSheet: View {
                 .padding(.horizontal, 16)
 
                 if !qTrim.isEmpty {
-                    let hits = PinyinSearchEngine.shared.search(query: qTrim, store: store, limit: 60)
+                    let hits = PinyinSearchEngine.shared.search(
+                        query: qTrim,
+                        category: .all,
+                        evaItems: store.data?.eva.items ?? [],
+                        tradableOnly: false,
+                        limit: 60
+                    )
                     List {
                         ForEach(hits) { h in
                             if let wi = h.watchItem {

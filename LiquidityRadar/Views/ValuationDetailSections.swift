@@ -644,112 +644,126 @@ struct LinkedETFsCard: View {
     let onSelectETF: (CNFundItem) -> Void
     @State private var copiedCode: String? = nil
 
+    private var headerRow: some View {
+        HStack {
+            HStack(spacing: 6) {
+                Image(systemName: etfs.isEmpty ? "building.columns.fill" : "arrow.triangle.branch")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(theme.blue)
+                Text(etfs.isEmpty ? "关联场外指数基金（暂无场内 ETF）" : "关联实盘场内 ETF（点入看 K 线）")
+                    .font(.system(size: 14.5, weight: .bold))
+                    .foregroundStyle(theme.ink)
+            }
+            Spacer()
+            Text(etfs.isEmpty ? "\(otcFunds.count) 只场外" : "\(etfs.count) 只主力")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.inkMuted)
+        }
+    }
+
+    private var etfListView: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(etfs.enumerated()), id: \.element.id) { idx, etf in
+                Button {
+                    RadarHaptics.light()
+                    onSelectETF(etf)
+                } label: {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(etf.name)
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                            Text("\(etf.code) · \(etf.fundType) · 日额 \(Fmt.num(etf.amountYi, digits: 2))亿")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("¥\(Fmt.num(etf.price, digits: 3))")
+                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(theme.ink)
+                            Text(Fmt.signed(etf.pct, digits: 2, suffix: "%"))
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(etf.pct >= 0 ? theme.upRed : theme.downGreen)
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if idx < etfs.count - 1 {
+                    Divider().overlay(theme.hairline)
+                }
+            }
+        }
+    }
+
+    private var otcListView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !etfs.isEmpty {
+                Divider().overlay(theme.hairline)
+                Text("关联场外指数/联接基金（点代码复制）")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(theme.inkSecondary)
+            } else {
+                Text("\(indexName) 目前尚无场内上市 ETF，以下为精准跟踪该指数的主流场外指数基金（点击代码一键复制）：")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(otcFunds.enumerated()), id: \.element.id) { idx, f in
+                    otcFundRow(f)
+                    if idx < otcFunds.count - 1 {
+                        Divider().overlay(theme.hairline)
+                    }
+                }
+            }
+        }
+    }
+
+    private func otcFundRow(_ f: OTCIndexFundInfo) -> some View {
+        let isCopied = copiedCode == f.code
+        let tagCol = isCopied ? theme.rawGreen : theme.accent
+        return Button {
+            UIPasteboard.general.string = f.code
+            RadarHaptics.light()
+            copiedCode = f.code
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(f.name)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                    Text("\(f.code) · \(f.tag)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(theme.inkMuted)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text(isCopied ? "已复制" : "复制代码")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(tagCol)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Capsule().fill(tagCol.opacity(0.14)))
+            }
+            .padding(.vertical, 8.5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     var body: some View {
         if !etfs.isEmpty || !otcFunds.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Image(systemName: etfs.isEmpty ? "building.columns.fill" : "arrow.triangle.branch")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundStyle(theme.blue)
-                        Text(etfs.isEmpty ? "关联场外指数基金（暂无场内 ETF）" : "关联实盘场内 ETF（点入看 K 线）")
-                            .font(.system(size: 14.5, weight: .bold))
-                            .foregroundStyle(theme.ink)
-                    }
-                    Spacer()
-                    Text(etfs.isEmpty ? "\(otcFunds.count) 只场外" : "\(etfs.count) 只主力")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(theme.inkMuted)
-                }
-
-                if !etfs.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(Array(etfs.enumerated()), id: \.element.id) { idx, etf in
-                            Button {
-                                RadarHaptics.light()
-                                onSelectETF(etf)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(etf.name)
-                                            .font(.system(size: 13.5, weight: .bold))
-                                            .foregroundStyle(theme.ink)
-                                            .lineLimit(1)
-                                        Text("\(etf.code) · \(etf.fundType) · 日额 \(Fmt.num(etf.amountYi, digits: 2))亿")
-                                            .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(theme.inkMuted)
-                                    }
-                                    Spacer()
-                                    VStack(alignment: .trailing, spacing: 2) {
-                                        Text("¥\(Fmt.num(etf.price, digits: 3))")
-                                            .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(theme.ink)
-                                        Text(Fmt.signed(etf.pct, digits: 2, suffix: "%"))
-                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(etf.pct >= 0 ? theme.upRed : theme.downGreen)
-                                    }
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(theme.inkMuted)
-                                }
-                                .padding(.vertical, 9)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            if idx < etfs.count - 1 {
-                                Divider().overlay(theme.hairline)
-                            }
-                        }
-                    }
-                }
-
-                if !otcFunds.isEmpty {
-                    if !etfs.isEmpty {
-                        Divider().overlay(theme.hairline)
-                        Text("关联场外指数/联接基金（点代码复制）")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(theme.inkSecondary)
-                    } else {
-                        Text("\(indexName) 目前尚无场内上市 ETF，以下为精准跟踪该指数的主流场外指数基金（点击代码一键复制）：")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(theme.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    VStack(spacing: 0) {
-                        ForEach(Array(otcFunds.enumerated()), id: \.element.id) { idx, f in
-                            Button {
-                                UIPasteboard.general.string = f.code
-                                RadarHaptics.success()
-                                copiedCode = f.code
-                            } label: {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(f.name)
-                                            .font(.system(size: 13.5, weight: .bold))
-                                            .foregroundStyle(theme.ink)
-                                            .lineLimit(1)
-                                        Text("\(f.code) · \(f.manager) · \(f.note)")
-                                            .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(theme.inkMuted)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Text(copiedCode == f.code ? "已复制" : "复制代码")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                        .foregroundStyle(copiedCode == f.code ? theme.rawGreen : theme.accent)
-                                        .padding(.horizontal, 8).padding(.vertical, 4)
-                                        .background(Capsule().fill((copiedCode == f.code ? theme.rawGreen : theme.accent).opacity(0.14)))
-                                }
-                                .padding(.vertical, 8.5)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            if idx < otcFunds.count - 1 {
-                                Divider().overlay(theme.hairline)
-                            }
-                        }
-                    }
-                }
+                headerRow
+                if !etfs.isEmpty { etfListView }
+                if !otcFunds.isEmpty { otcListView }
             }
             .radarCard(padding: 13)
         }
