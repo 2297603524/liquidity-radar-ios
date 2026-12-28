@@ -212,6 +212,7 @@ struct GlobalSearchSheet: View {
                 let rawQ = qTrim
                 let cat = selectedCategory
                 guard !rawQ.isEmpty else {
+                    isIndexing = false
                     results = []
                     return
                 }
@@ -1069,6 +1070,7 @@ struct CreateAlertSheet: View {
                 let hits = await Task.detached(priority: .userInitiated) {
                     PinyinSearchEngine.shared.search(query: q, tradableOnly: true, limit: 12)
                 }.value
+                guard !Task.isCancelled else { return }
                 searchHits = hits
             }
             .task {
@@ -1548,7 +1550,7 @@ struct ProSettingsSheet: View {
     private var importBackupSheet: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("粘贴此前导出的观潮备份 JSON，即可一键还原全部自选、持仓、预警与玻璃设置：")
+                Text("请先导出当前数据。恢复时，备份中的非空列表会替换对应的自选、持仓、预警或搜索记录；空列表保留本机内容。")
                     .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary)
 
                 TextEditor(text: $importText)

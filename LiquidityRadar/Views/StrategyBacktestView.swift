@@ -41,7 +41,7 @@ enum BacktestHorizon: Int, CaseIterable, Identifiable {
         case .y3:  return "3年"
         case .y5:  return "5年"
         case .y10: return "10年"
-        case .all: return "上市全部"
+        case .all: return "可用全部"
         }
     }
 }
@@ -71,7 +71,7 @@ struct StrategyBacktestResult {
     let calmar: Double
     let maxDd: Double
     let winRate: Double
-    let profitFactor: Double
+    let profitFactor: Double?
     let trades: [BacktestTradeRecord]
 }
 
@@ -92,24 +92,26 @@ struct StrategyBacktestView: View {
     @State private var useATRStop: Bool = true     // 2×ATR 追踪止损
     @State private var bars: [OHLCVBar] = []
     @State private var isLoadingBars: Bool = false
+    @State private var barsRevision: Int = 0
     @State private var result: StrategyBacktestResult? = nil
     @State private var showPicker: Bool = false
     @State private var didInit: Bool = false
 
     private var computeKey: String {
-        "\(selectedSymbol)|\(strategy.rawValue)|\(horizon.rawValue)|\(Int(feeBps))|\(useATRStop)|\(bars.count)"
+        "\(selectedSymbol)|\(strategy.rawValue)|\(horizon.rawValue)|\(Int(feeBps))|\(useATRStop)|\(bars.count)|\(barsRevision)"
     }
 
     private func loadFullHistory(for sym: String) async {
         isLoadingBars = true
-        let fetched = await FullHistoryKlineLoader.shared.loadDaily(symbol: sym)
+        let local = await Task.detached(priority: .userInitiated) {
+            UniverseDB.shared.fetchKlineBars(symbol: sym, limit: 25000)
+        }.value
+        guard !Task.isCancelled else { return }
+        let fetched = await FullHistoryKlineLoader.shared.loadDaily(symbol: sym, existingBars: local)
         await MainActor.run {
-            if self.selectedSymbol == sym {
-                if !fetched.isEmpty {
-                    self.bars = fetched
-                } else {
-                    self.bars = UniverseDB.shared.fetchKlineBars(symbol: sym, limit: 5000)
-                }
+            if !Task.isCancelled && self.selectedSymbol == sym {
+                if !fetched.isEmpty || self.bars.isEmpty { self.bars = fetched }
+                self.barsRevision += 1
                 self.isLoadingBars = false
             }
         }
@@ -124,12 +126,13 @@ struct StrategyBacktestView: View {
     ) -> StrategyBacktestResult? {
         let warmup = 125
         let slice: [OHLCVBar] = {
-            if horizon == .all || bars.count <= horizon.rawValue + warmup {
+            if horizon == .all || bars.count <= horizon.rawValue + warmup + 1 {
                 return bars
             }
-            return Array(bars.suffix(horizon.rawValue + warmup))
+            return Array(bars.suffix(horizon.rawValue + warmup + 1))
         }()
-        let startIdx = min(warmup, max(35, slice.count / 5))
+        let required = strategy == .ma20_120 ? 119 : (strategy == .ma20_60 || strategy == .adxTrend ? 59 : 35)
+        let startIdx = max(required, min(warmup, slice.count / 5), horizon == .all ? 0 : slice.count - horizon.rawValue - 1)
         guard slice.count > startIdx + 20 else { return nil }
 
         let closes = slice.map(\.close)
@@ -171,7 +174,7 @@ struct StrategyBacktestView: View {
             var sPDM = pdm[1...14].reduce(0, +)
             var sMDM = mdm[1...14].reduce(0, +)
             atrArr[14] = sTR / 14.0
-            var dxList: [Double] = []
+            var dxList: [Double] = [sPDM + sMDM > 1e-9 ? 100.0 * abs(sPDM - sMDM) / (sPDM + sMDM) : 0.0]
             for i in 15..<n {
                 sTR = sTR - sTR / 14.0 + trs[i]
                 sPDM = sPDM - sPDM / 14.0 + pdm[i]
@@ -288,7 +291,7 @@ struct StrategyBacktestView: View {
                 highestSinceEntry = max(execPx, b.high)
             } else if inPos && wantSell && execPx > 0 {
                 cash = shares * execPx * (1.0 - feeRate)
-                let ret = ((execPx * (1.0 - feeRate)) / (entryPrice * (1.0 + feeRate)) - 1.0) * 100.0
+                let ret = (execPx / entryPrice * (1.0 - feeRate) * (1.0 - feeRate) - 1.0) * 100.0
                 trades.append(BacktestTradeRecord(
                     buyDate: entryDate, buyPrice: entryPrice,
                     sellDate: b.dateStr, sellPrice: execPx,
@@ -315,7 +318,7 @@ struct StrategyBacktestView: View {
         }
 
         if inPos, let lastB = slice.last {
-            let ret = (lastB.close / entryPrice - 1.0) * 100.0
+            let ret = (lastB.close / entryPrice * (1.0 - feeRate) - 1.0) * 100.0
             trades.append(BacktestTradeRecord(
                 buyDate: entryDate, buyPrice: entryPrice,
                 sellDate: "持仓中", sellPrice: lastB.close,
@@ -323,10 +326,10 @@ struct StrategyBacktestView: View {
             ))
         }
 
-        let finalNav = eqPts.last?.value ?? 100.0
-        let finalBh = bhPts.last?.value ?? 100.0
+        let finalNav = prevNav
+        let finalBh = closes[n - 1] / startPx * 100.0
         let activeBars = max(1, n - startIdx - 1)
-        let yrs = max(0.25, Double(activeBars) / 252.0)
+        let yrs = max(1.0 / 365.25, slice[n - 1].date.timeIntervalSince(slice[startIdx].date) / (86400.0 * 365.25))
         let cagr = (pow(max(finalNav / 100.0, 0.01), 1.0 / yrs) - 1.0) * 100.0
 
         // Sharpe & Sortino & Calmar (无风险利率 2.0%)
@@ -342,12 +345,13 @@ struct StrategyBacktestView: View {
         let sortino = stdDown > 1e-8 ? ((meanR - rfDaily) / stdDown) * sqrt(252.0) : 0.0
         let calmar = abs(maxDd) > 0.5 ? (cagr / abs(maxDd)) : 0.0
 
-        let wins = trades.filter { $0.returnPct > 0 }
-        let losses = trades.filter { $0.returnPct <= 0 }
-        let winRate = trades.isEmpty ? 0 : (Double(wins.count) / Double(trades.count) * 100.0)
+        let closed = trades.filter { $0.sellDate != "持仓中" }
+        let wins = closed.filter { $0.returnPct > 0 }
+        let losses = closed.filter { $0.returnPct <= 0 }
+        let winRate = closed.isEmpty ? 0 : (Double(wins.count) / Double(closed.count) * 100.0)
         let sumWin = wins.map(\.returnPct).reduce(0, +)
         let sumLoss = abs(losses.map(\.returnPct).reduce(0, +))
-        let pf = sumLoss > 0.01 ? (sumWin / sumLoss) : (sumWin > 0 ? 9.9 : 0)
+        let pf: Double? = sumLoss > 1e-9 ? sumWin / sumLoss : nil
 
         let rangeStr = "\(slice[startIdx + 1].dateStr) → \(slice[n - 1].dateStr)"
         return StrategyBacktestResult(
@@ -376,7 +380,7 @@ struct StrategyBacktestView: View {
                 VStack(alignment: .leading, spacing: 11) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("回测标的（全市场拼音检索 · 上市全历史）").font(.system(size: 11.5)).foregroundStyle(theme.inkMuted)
+                            Text("回测标的（全市场拼音检索 · 历史行情）").font(.system(size: 11.5)).foregroundStyle(theme.inkMuted)
                             HStack(spacing: 6) {
                                 Text(selectedName).font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
                                 Text(selectedSymbol.uppercased())
@@ -456,13 +460,17 @@ struct StrategyBacktestView: View {
                 if isLoadingBars && bars.isEmpty {
                     HStack(spacing: 10) {
                         ProgressView().tint(theme.accent)
-                        Text("正在加载 \(selectedName) 上市以来全历史 K 线…")
+                        Text("正在加载 \(selectedName) 历史 K 线…")
                             .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .radarCard()
                 }
 
+                if !isLoadingBars && bars.isEmpty && didInit {
+                    Text("暂未获取到该标的历史行情，请检查网络或切换标的。")
+                        .font(.footnote).foregroundStyle(theme.inkSecondary).radarCard()
+                }
                 if let res = result {
                     let alpha = res.totalRet - res.benchRet
                     VStack(alignment: .leading, spacing: 11) {
@@ -525,7 +533,7 @@ struct StrategyBacktestView: View {
                         StatTile(title: "夏普 Sharpe", value: Fmt.num(res.sharpe, digits: 2), suffix: "")
                         StatTile(title: "索提诺 Sortino", value: Fmt.num(res.sortino, digits: 2), suffix: "")
                         StatTile(title: "卡玛 Calmar", value: Fmt.num(res.calmar, digits: 2), suffix: "")
-                        StatTile(title: "交易胜率", value: Fmt.num(res.winRate, digits: 0), suffix: "%")
+                        StatTile(title: "平仓胜率", value: res.trades.contains(where: { $0.sellDate != "持仓中" }) ? Fmt.num(res.winRate, digits: 0) + "%" : "—", suffix: "")
                         StatTile(title: "盈亏比", value: Fmt.num(res.profitFactor, digits: 2), suffix: "")
                         StatTile(title: "交易笔数", value: "\(res.trades.count)", suffix: "笔")
                     }
@@ -570,18 +578,19 @@ struct StrategyBacktestView: View {
                 selectedName = initialName
                 if preloadedBars.count >= 600 {
                     bars = preloadedBars
-                    return
                 }
             }
             await loadFullHistory(for: selectedSymbol)
         }
         .task(id: computeKey) {
+            let requestedKey = computeKey
             let curBars = bars
             let curStrat = strategy
             let curHor = horizon
             let curFee = feeBps / 10000.0
             let curStop = useATRStop
             guard !curBars.isEmpty else { result = nil; return }
+            result = nil
             let computed = await Task.detached(priority: .userInitiated) {
                 StrategyBacktestView.runBacktest(
                     bars: curBars,
@@ -592,15 +601,18 @@ struct StrategyBacktestView: View {
                 )
             }.value
             await MainActor.run {
+                guard !Task.isCancelled, computeKey == requestedKey else { return }
                 self.result = computed
             }
         }
         .sheet(isPresented: $showPicker) {
             BacktestAssetPickerSheet(onSelect: { sym, name in
-                selectedSymbol = sym
+                if selectedSymbol != sym {
+                    bars = []
+                    result = nil
+                    selectedSymbol = sym
+                }
                 selectedName = name
-                bars = []
-                result = nil
                 showPicker = false
             })
             .environmentObject(store)
@@ -622,21 +634,9 @@ private struct BacktestAssetPickerSheet: View {
     @State private var query: String = ""
     @FocusState private var focused: Bool
 
-    private var hits: [OmniSearchEntry] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { return [] }
-        return PinyinSearchEngine.shared.search(
-            query: q,
-            category: .all,
-            evaItems: store.data?.eva.items ?? [],
-            tradableOnly: true,
-            limit: 45
-        )
-    }
-
-    private var defaults: [UniverseAssetItem] {
-        Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", sortBy: "trend").prefix(40))
-    }
+    @State private var hits: [OmniSearchEntry] = []
+    @State private var lookingUp = false
+    @State private var defaults: [UniverseAssetItem] = []
 
     @ViewBuilder
     private var defaultAssetList: some View {
@@ -663,7 +663,9 @@ private struct BacktestAssetPickerSheet: View {
 
     @ViewBuilder
     private var searchResultList: some View {
-        if hits.isEmpty {
+        if lookingUp {
+            ProgressView().padding()
+        } else if hits.isEmpty {
             Text("未找到匹配标的，试试拼音首字母如 zjky / hs300 / nvda")
                 .font(.system(size: 13)).foregroundStyle(theme.inkMuted).padding(.top, 30)
         } else {
@@ -723,6 +725,20 @@ private struct BacktestAssetPickerSheet: View {
             }
             .background(AmbientCanvasBackground())
             .navigationTitle("选择回测标的")
+            .task(id: query) {
+                let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                lookingUp = !q.isEmpty
+                hits = []
+                let found = await PinyinSearchEngine.shared.lookup(q, historical: true)
+                guard !Task.isCancelled else { return }
+                hits = found
+                lookingUp = false
+            }
+            .task {
+                defaults = await Task.detached(priority: .utility) {
+                    Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", sortBy: "trend").prefix(40))
+                }.value
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }

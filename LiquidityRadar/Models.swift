@@ -726,7 +726,7 @@ extension Array where Element == OHLCVBar {
     }
 
     func bollingerStats(window: Int = 20, k: Double = 2.0) -> (percentB: Double, bandwidthPct: Double, isSqueeze: Bool) {
-        guard count >= window else { return (0.5, 10.0, false) }
+        guard window > 0, count >= window else { return (0.5, 10.0, false) }
         let tail: [Double] = suffix(window).map { $0.close }
         let denom = Double(window)
         let mean: Double = tail.reduce(0.0, +) / denom
@@ -1309,4 +1309,43 @@ struct DailyBriefModel {
     let executiveSummary: String
     let bullets: [String]
     let shareText: String
+}
+
+// 只使用交易当日或此前披露的估值。月度数据视为月末观测，次月才能使用。
+enum HistoricalSampling {
+    static func values(_ points: [TimePoint], on dates: [String]) -> [Double?] {
+        let data = points.filter { $0.value > 0 && $0.value.isFinite && $0.dateStr.count >= 7 }
+            .sorted { $0.dateStr < $1.dateStr }
+        var index = 0
+        var last: Double?
+        return dates.map { day in
+            while index < data.count {
+                let point = data[index]
+                let key = point.dateStr.count == 7 ? point.dateStr + "-32" : point.dateStr
+                if key > day { break }
+                last = point.value
+                index += 1
+            }
+            return last
+        }
+    }
+
+    static func samples(_ bars: [OHLCVBar], weeks: Int) -> [OHLCVBar] {
+        var cal = Calendar(identifier: .iso8601)
+        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        var out: [OHLCVBar] = []
+        var lastBucket: Int?
+        for b in bars where b.close.isFinite && b.close > 0 {
+            let bucket: Int
+            if weeks == 0 {
+                bucket = cal.component(.year, from: b.date) * 12 + cal.component(.month, from: b.date)
+            } else {
+                let sinceMonday = b.date.timeIntervalSinceReferenceDate / 86400
+                bucket = Int(floor(sinceMonday / Double(7 * weeks)))
+            }
+            if bucket == lastBucket { out[out.count - 1] = b }
+            else { out.append(b); lastBucket = bucket }
+        }
+        return out
+    }
 }

@@ -251,7 +251,7 @@ enum DCAHorizonOption: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .all: return "上市全部"
+        case .all: return "可用全部"
         case .y10: return "近10年"
         case .y5:  return "近5年"
         case .y3:  return "近3年"
@@ -385,14 +385,14 @@ struct DCASimulatorView: View {
     private func loadFullHistoryForCurrent() async {
         isLoadingBars = true
         let sym = selectedKlineSymbol
-        let fetched = await FullHistoryKlineLoader.shared.loadDaily(symbol: sym)
+        let local = await Task.detached(priority: .userInitiated) {
+            UniverseDB.shared.fetchKlineBars(symbol: sym, limit: 25000)
+        }.value
+        guard !Task.isCancelled else { return }
+        let fetched = await FullHistoryKlineLoader.shared.loadDaily(symbol: sym, existingBars: local)
         await MainActor.run {
-            if self.selectedKlineSymbol == sym {
-                if !fetched.isEmpty {
-                    self.loadedBars = fetched
-                } else {
-                    self.loadedBars = UniverseDB.shared.fetchKlineBars(symbol: sym, limit: 5000)
-                }
+            if !Task.isCancelled && self.selectedKlineSymbol == sym {
+                self.loadedBars = fetched
                 self.isLoadingBars = false
             }
         }
@@ -402,60 +402,25 @@ struct DCASimulatorView: View {
         let eva = store.data?.eva
         let pePts = eva?.peHist[selectedCode] ?? []
         let pbPts = eva?.pbHist[selectedCode] ?? []
-        var peByYM: [String: Double] = [:]
-        var pbByYM: [String: Double] = [:]
-        for p in pePts where p.value > 0 { peByYM[String(p.dateStr.prefix(7))] = p.value }
-        for p in pbPts where p.value > 0 { pbByYM[String(p.dateStr.prefix(7))] = p.value }
-
-        // 构建全历史价格序列（优先真实全历史日K，按周/双周/月采样；无K线时降级到PE月序列）
-        var fullPoints: [(dateStr: String, date: Date, price: Double, ym: String)] = []
-        let useRealPrice: Bool
-
-        if loadedBars.count >= 25 {
-            useRealPrice = true
-            let step = frequency.rawValue
-            var idx = 0
-            while idx < loadedBars.count {
-                let b = loadedBars[idx]
-                if b.close > 0 {
-                    fullPoints.append((b.dateStr, b.date, b.close, String(b.dateStr.prefix(7))))
-                }
-                idx += step
-            }
-            if let last = loadedBars.last, last.close > 0, fullPoints.last?.dateStr != last.dateStr {
-                fullPoints.append((last.dateStr, last.date, last.close, String(last.dateStr.prefix(7))))
-            }
-        } else if pePts.count >= 20 {
-            useRealPrice = false
-            var seenYM = Set<String>()
-            var step = 0
-            for p in pePts where p.value > 0 {
-                let ym = String(p.dateStr.prefix(7))
-                if !seenYM.contains(ym) {
-                    seenYM.insert(ym)
-                    let px = p.value * pow(1.05, Double(step) / 12.0)
-                    fullPoints.append((p.dateStr, p.date, px, ym))
-                    step += 1
-                }
-            }
-        } else {
-            return nil
+        let weeks = frequency == .monthly ? 0 : (frequency == .weekly ? 1 : 2)
+        let fullPoints = HistoricalSampling.samples(loadedBars, weeks: weeks).map {
+            (dateStr: $0.dateStr, date: $0.date, price: $0.close)
         }
-
         guard fullPoints.count >= 8 else { return nil }
 
-        let targetPeriods: Int = {
-            if horizon == .all { return fullPoints.count }
-            return max(8, Int(round(Double(horizon.rawValue) / 12.0 * frequency.periodsPerYear)))
-        }()
-        let startIndex = max(0, fullPoints.count - targetPeriods)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        guard let endDate = fullPoints.last?.date else { return nil }
+        let cutoff = calendar.date(byAdding: .month, value: -horizon.rawValue, to: endDate) ?? .distantPast
+        let startIndex = horizon == .all ? 0 : (fullPoints.firstIndex { $0.date > cutoff } ?? fullPoints.count)
         let activeCount = fullPoints.count - startIndex
         guard activeCount >= 6 else { return nil }
 
         // 预计算历史价格序列（用于无PE时的动态估值分位回退，严格无未来函数）
         let allPrices = fullPoints.map(\.price)
-        let allPEHistory: [Double?] = fullPoints.map { peByYM[$0.ym] }
-        let allPBHistory: [Double?] = fullPoints.map { pbByYM[$0.ym] }
+        let dates = fullPoints.map(\.dateStr)
+        let allPEHistory = HistoricalSampling.values(pePts, on: dates)
+        let allPBHistory = HistoricalSampling.values(pbPts, on: dates)
 
         var normShares = 0.0, normInv = 0.0
         var smartShares = 0.0, smartInv = 0.0, smartCash = 0.0
@@ -472,7 +437,7 @@ struct DCASimulatorView: View {
 
         let startDate = fullPoints[startIndex].date
         let startPrice = max(0.0001, fullPoints[startIndex].price)
-        let cashGrowthPerPeriod = pow(1.022, 1.0 / frequency.periodsPerYear)
+        var previousDays = 0.0
         let maWindow = max(12, Int(round(frequency.periodsPerYear))) // ~1年均线周期
 
         for globalIdx in startIndex..<fullPoints.count {
@@ -505,7 +470,8 @@ struct DCASimulatorView: View {
             }
 
             // 2) 现金池计提 2.2% 年化货基收益
-            if smartCash > 0 { smartCash *= cashGrowthPerPeriod }
+            if smartCash > 0 { smartCash *= pow(1.022, (daysSinceStart - previousDays) / 365.0) }
+            previousDays = daysSinceStart
 
             // 3) 普通等额定投
             normInv += perPeriodAmount
@@ -640,15 +606,13 @@ struct DCASimulatorView: View {
         }
 
         let rangeText = "\(fullPoints[startIndex].dateStr) → \(lastPt.dateStr)"
-        let priceLabel = useRealPrice
-            ? "上市以来真实复权行情 (\(selectedKlineSymbol.uppercased()))"
-            : "PE×5%盈利复利锚（加载真实K线中）"
+        let priceLabel = "历史收盘价 (\(selectedKlineSymbol.uppercased()))"
 
         return DCAResult(
             periods: activeCount,
             dateRangeText: rangeText,
             priceSourceLabel: priceLabel,
-            isRealPrice: useRealPrice,
+            isRealPrice: true,
             normalInvested: normInv, normalValue: nValFinal,
             normalRet: (nValFinal / normInv - 1.0) * 100.0,
             normalXIRR: ValuationDCAEngine.solveXIRR(cashFlows: normCF),
@@ -678,7 +642,7 @@ struct DCASimulatorView: View {
                 if isLoadingBars && loadedBars.isEmpty {
                     HStack(spacing: 10) {
                         ProgressView().tint(theme.accent)
-                        Text("正在拉取 \(selectedName) 上市以来全历史复权行情…")
+                        Text("正在拉取 \(selectedName) 历史行情…")
                             .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -688,6 +652,9 @@ struct DCASimulatorView: View {
                     resultChartCard(res)
                     resultMetricsGrid(res)
                     zoneAllocationCard(res)
+                } else if !isLoadingBars && didInit {
+                    Text("当前标的没有足够的历史成交价或有效投入期。请稍后重试，或调整周期、策略与标的。")
+                        .font(.footnote).foregroundStyle(theme.inkSecondary).radarCard()
                 }
             }
             .padding(.horizontal, 16)
@@ -719,8 +686,10 @@ struct DCASimulatorView: View {
                     onSelect: { code, name, klineSym in
                         selectedCode = code
                         selectedName = name
-                        selectedKlineSymbol = klineSym
-                        loadedBars = []
+                        if klineSym != selectedKlineSymbol {
+                            loadedBars = []
+                            selectedKlineSymbol = klineSym
+                        }
                         activeSheet = nil
                     }
                 )
@@ -1027,17 +996,8 @@ private struct DCATargetPickerSheet: View {
     @State private var query: String = ""
     @FocusState private var focused: Bool
 
-    private var hits: [OmniSearchEntry] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { return [] }
-        return PinyinSearchEngine.shared.search(
-            query: q,
-            category: .all,
-            evaItems: store.data?.eva.items ?? [],
-            tradableOnly: true,
-            limit: 40
-        )
-    }
+    @State private var hits: [OmniSearchEntry] = []
+    @State private var lookingUp = false
 
     private var popularEva: [EvaItem] {
         let items = store.data?.eva.items ?? []
@@ -1083,7 +1043,9 @@ private struct DCATargetPickerSheet: View {
 
     @ViewBuilder
     private var searchHitsList: some View {
-        if hits.isEmpty {
+        if lookingUp {
+            ProgressView().padding()
+        } else if hits.isEmpty {
             Text("未找到匹配的定投标的").font(.system(size: 13)).foregroundStyle(theme.inkMuted).padding(.top, 30)
         } else {
             ForEach(hits) { h in
@@ -1142,6 +1104,15 @@ private struct DCATargetPickerSheet: View {
             }
             .background(AmbientCanvasBackground())
             .navigationTitle("选择定投标的")
+            .task(id: query) {
+                let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                lookingUp = !q.isEmpty
+                hits = []
+                let found = await PinyinSearchEngine.shared.lookup(q, historical: true)
+                guard !Task.isCancelled else { return }
+                hits = found
+                lookingUp = false
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }

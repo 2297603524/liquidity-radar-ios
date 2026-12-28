@@ -268,7 +268,8 @@ final class AppUpdateManager: ObservableObject {
         if let custom = remoteDBDownloadURL, !custom.isEmpty { urls.append(custom) }
         urls.append(Self.hotDBRollingURL)
         urls.append(Self.hotDBReleaseURL)
-        for (idx, uStr) in urls.enumerated() {
+        var seenURLs = Set<String>()
+        for (idx, uStr) in urls.enumerated() where seenURLs.insert(uStr).inserted {
             guard let url = URL(string: "\(uStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
             if !silent {
                 hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新 345MB 全市场离线库…" : "正在切换备用源下载全市场库…"
@@ -283,7 +284,9 @@ final class AppUpdateManager: ObservableObject {
                     hotDBProgressText = "下载完成，正在流式解压并校验 SQLite 数据完整性…"
                 }
                 let ok = await Task.detached(priority: .utility) {
-                    UniverseDB.shared.installHotDatabase(fromGzippedFile: localTmp)
+                    let installed = UniverseDB.shared.installHotDatabase(fromGzippedFile: localTmp)
+                    if installed { PinyinSearchEngine.shared.invalidate() }
+                    return installed
                 }.value
                 try? FileManager.default.removeItem(at: localTmp)
                 if ok {
@@ -473,6 +476,7 @@ struct AppUpdateCenterSheet: View {
                             if UniverseDB.shared.isUsingHotUpdatedDB {
                                 Button("恢复内置") {
                                     UniverseDB.shared.resetToBundledDatabase()
+                                    Task.detached(priority: .utility) { PinyinSearchEngine.shared.invalidate() }
                                     store.showToast("已恢复内置离线库")
                                 }
                                 .font(.system(size: 12.5, weight: .semibold))

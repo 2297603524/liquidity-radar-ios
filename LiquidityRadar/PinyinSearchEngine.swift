@@ -164,6 +164,14 @@ final class PinyinSearchEngine {
     static let shared = PinyinSearchEngine()
 
     private let lock = NSLock()
+    private let buildLock = NSLock()
+
+    func invalidate() {
+        buildLock.lock(); defer { buildLock.unlock() }
+        lock.lock(); defer { lock.unlock() }
+        isBuilt = false
+        staticEntries = []
+    }
     private var staticEntries: [OmniSearchEntry] = []
     private var isBuilt: Bool = false
 
@@ -213,6 +221,7 @@ final class PinyinSearchEngine {
 
     /// 确保全库拼音索引已构建（后台调用，约 60–90ms 一次性完成，后续搜索 < 3ms）
     func ensureIndexBuilt() {
+        buildLock.lock(); defer { buildLock.unlock() }
         lock.lock()
         let ready = isBuilt
         lock.unlock()
@@ -426,6 +435,19 @@ final class PinyinSearchEngine {
         lock.unlock()
     }
 
+    func lookup(_ query: String, evaItems: [EvaItem] = [], historical: Bool = false) async -> [OmniSearchEntry] {
+        guard !query.isEmpty else { return [] }
+        try? await Task.sleep(nanoseconds: 90_000_000)
+        guard !Task.isCancelled else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            self.search(query: query, evaItems: evaItems, tradableOnly: historical, limit: 80).filter { item in
+                guard historical else { return item.watchItem != nil }
+                if item.kind == .catalog { return FullHistoryKlineLoader.tencentSymbol(forCatalogId: item.symbol) != nil }
+                return item.kind != .cbond
+            }
+        }.value
+    }
+
     /// 顶级金融软件级多维度相关性搜索（代码精确 > 拼音首字母完全命中如 zjky > 首字母前缀 > 中文前缀 > 全拼/别名）
     func search(
         query: String,
@@ -434,9 +456,9 @@ final class PinyinSearchEngine {
         tradableOnly: Bool = false,
         limit: Int = 60
     ) -> [OmniSearchEntry] {
-        ensureIndexBuilt()
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return [] }
+        guard !q.isEmpty && limit > 0 else { return [] }
+        ensureIndexBuilt()
 
         lock.lock()
         var pool = staticEntries
@@ -517,17 +539,20 @@ final class PinyinSearchEngine {
             }
 
             if baseScore > 0 {
-                let total = baseScore + entry.weightMetric * 0.25
+                let primary = entry.kind == .stock || entry.kind == .etf
+                let total = baseScore + (primary ? 10.0 : 0.0) + min(999.0, max(0, entry.weightMetric)) * 0.01
                 scored.append((total, entry))
             }
         }
 
-        scored.sort { $0.score > $1.score }
+        scored.sort { $0.score == $1.score ? $0.entry.id < $1.entry.id : $0.score > $1.score }
         var seenKey = Set<String>()
         var result: [OmniSearchEntry] = []
         result.reserveCapacity(limit)
         for (_, item) in scored {
-            let dedup = "\(item.kind.rawValue)|\(item.symbol)"
+            let instrument = item.kind == .etf || item.kind == .stock || item.kind == .flagship
+            let group = instrument ? "security" : item.kind.rawValue
+            let dedup = "\(group)|\(item.symbol.lowercased())"
             if seenKey.insert(dedup).inserted {
                 result.append(item)
                 if result.count >= limit { break }

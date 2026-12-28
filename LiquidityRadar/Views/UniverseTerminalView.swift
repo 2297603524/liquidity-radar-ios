@@ -895,7 +895,11 @@ struct UniverseStockDetailView: View {
 
     private func loadBars() async {
         loadError = nil
-        let local = UniverseDB.shared.fetchKlineBars(symbol: symbol, limit: 2500)
+        let code = symbol
+        let local = await Task.detached(priority: .userInitiated) {
+            UniverseDB.shared.fetchKlineBars(symbol: code, limit: 25000)
+        }.value
+        guard !Task.isCancelled else { return }
         if !local.isEmpty {
             bars = local
         } else {
@@ -909,14 +913,15 @@ struct UniverseStockDetailView: View {
         let (tail, fullBundle) = await (tailTask, fullTask)
         _ = await liveQuoteTask
 
-        var merged = fullBundle.daily.isEmpty ? local : fullBundle.daily
-        if !tail.isEmpty {
-            merged = FullHistoryKlineLoader.mergeBars(merged, tail)
-        }
-        if !merged.isEmpty {
-            bars = merged
-            weeklyBars = fullBundle.weekly.isEmpty ? FullHistoryKlineLoader.resample(bars: merged, toWeekly: true) : fullBundle.weekly
-            monthlyBars = fullBundle.monthly.isEmpty ? FullHistoryKlineLoader.resample(bars: merged, toWeekly: false) : fullBundle.monthly
+        guard !Task.isCancelled else { return }
+        let updated = await Task.detached(priority: .userInitiated) {
+            tail.isEmpty ? fullBundle : FullHistoryKlineLoader.combined(tail, with: fullBundle)
+        }.value
+        guard !Task.isCancelled else { return }
+        if !updated.daily.isEmpty {
+            bars = updated.daily
+            weeklyBars = updated.weekly
+            monthlyBars = updated.monthly
         } else if bars.isEmpty {
             loadError = "当前网络未能连接实时 K 线源"
         }

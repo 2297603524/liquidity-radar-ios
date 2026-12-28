@@ -185,6 +185,17 @@ final class MarketStore: ObservableObject {
 
     private func loadUserPreferences() {
         let vault = UserDataVault.shared.loadVault()
+        let firstLaunch = !UserDataVault.shared.hasSeededBefore
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "lr.v5.theme") == nil, let theme = vault?.themeRaw {
+            defaults.set(theme, forKey: "lr.v5.theme")
+        }
+        if defaults.object(forKey: "lr.v5.intlColors") == nil, let intl = vault?.intlColors {
+            defaults.set(intl, forKey: "lr.v5.intlColors")
+        }
+        if defaults.object(forKey: "lr.v12.glassOpacity") == nil, let opacity = vault?.glassOpacity {
+            defaults.set(opacity, forKey: "lr.v12.glassOpacity")
+        }
 
         if let saved = UserDefaults.standard.stringArray(forKey: watchlistKey), !saved.isEmpty {
             watchlistIds = saved
@@ -204,7 +215,7 @@ final class MarketStore: ObservableObject {
             if let enc = try? JSONEncoder().encode(vWatch) {
                 UserDefaults.standard.set(enc, forKey: universalWatchlistKey)
             }
-        } else if !UserDataVault.shared.hasSeededBefore {
+        } else if firstLaunch {
             var migrated: [UniversalWatchItem] = watchlistIds.compactMap { cid in
                 guard let dest = Self.catalog.first(where: { $0.id == cid }) else { return nil }
                 return UniversalWatchItem(kind: .catalog, key: dest.id, title: dest.title, subtitle: dest.subtitle, market: "MACRO", currency: dest.unit)
@@ -220,6 +231,10 @@ final class MarketStore: ObservableObject {
             saveUniversalWatchlist()
         }
 
+        // 空自选是有效状态。以统一列表为准，避免重启后默认品种重新点亮。
+        watchlistIds = universalWatchlist.filter { $0.kind == .catalog }.map(\.key)
+        defaults.set(watchlistIds, forKey: watchlistKey)
+
         if let raw = UserDefaults.standard.data(forKey: alertsKey),
            let decoded = try? JSONDecoder().decode([PriceAlert].self, from: raw) {
             alerts = decoded
@@ -228,7 +243,7 @@ final class MarketStore: ObservableObject {
             if let enc = try? JSONEncoder().encode(vAlerts) {
                 UserDefaults.standard.set(enc, forKey: alertsKey)
             }
-        } else if !UserDataVault.shared.hasSeededBefore {
+        } else if firstLaunch {
             alerts = [
                 PriceAlert(assetId: "vix", assetTitle: "VIX 恐慌指数", unit: "", condition: .above, threshold: 25.0, enabled: true, note: "情绪恐慌区间，逆向布局窗口"),
                 PriceAlert(assetId: "realYield", assetTitle: "10Y 实际利率", unit: "%", condition: .below, threshold: 2.0, enabled: true, note: "美元真实融资成本回落"),
@@ -252,6 +267,13 @@ final class MarketStore: ObservableObject {
             universalWatchlist = payload.universalWatchlist
             saveUniversalWatchlist()
         }
+        if payload.universalWatchlist.isEmpty && !payload.watchlistIds.isEmpty {
+            let legacy = payload.watchlistIds.compactMap { key in Self.catalog.first { $0.id == key } }
+            if !legacy.isEmpty {
+                universalWatchlist = legacy.map { UniversalWatchItem(kind: .catalog, key: $0.id, title: $0.title, subtitle: $0.subtitle, market: "MACRO", currency: $0.unit) }
+                saveUniversalWatchlist()
+            }
+        }
         if !payload.alerts.isEmpty {
             alerts = payload.alerts
             saveAlerts()
@@ -268,6 +290,7 @@ final class MarketStore: ObservableObject {
         if let go = payload.glassOpacity {
             UserDefaults.standard.set(go, forKey: "lr.v12.glassOpacity")
         }
+        UserDataVault.shared.updateVault()
     }
 
     func saveUniversalWatchlist() {

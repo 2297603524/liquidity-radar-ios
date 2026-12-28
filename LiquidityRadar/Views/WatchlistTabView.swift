@@ -551,6 +551,7 @@ struct UniversalAddWatchSheet: View {
     @State private var query: String = ""
     @State private var tab: Int = 0 // 0=A股, 1=ETF, 2=估值指数, 3=61宏观, 4=全球, 5=行业概念
     @FocusState private var searchFocused: Bool
+    @State private var hits: [OmniSearchEntry] = []
 
     private var qTrim: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -573,13 +574,6 @@ struct UniversalAddWatchSheet: View {
                 .padding(.horizontal, 16)
 
                 if !qTrim.isEmpty {
-                    let hits = PinyinSearchEngine.shared.search(
-                        query: qTrim,
-                        category: .all,
-                        evaItems: store.data?.eva.items ?? [],
-                        tradableOnly: false,
-                        limit: 60
-                    )
                     List {
                         ForEach(hits) { h in
                             if let wi = h.watchItem {
@@ -674,6 +668,12 @@ struct UniversalAddWatchSheet: View {
             .padding(.top, 8)
             .background(AmbientCanvasBackground())
             .navigationTitle("添加任意指标至自选")
+            .task(id: qTrim) {
+                hits = []
+                let rows = await PinyinSearchEngine.shared.lookup(qTrim, evaItems: store.data?.eva.items ?? [])
+                guard !Task.isCancelled else { return }
+                hits = rows
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

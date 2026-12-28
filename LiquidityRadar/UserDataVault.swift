@@ -134,7 +134,7 @@ final class UserDataVault {
     }
 
     func loadSearchHistory() -> [String] {
-        if let arr = UserDefaults.standard.stringArray(forKey: searchHistoryKey), !arr.isEmpty {
+        if let arr = UserDefaults.standard.stringArray(forKey: searchHistoryKey) {
             return arr
         }
         if let v = loadVault(), !v.searchHistory.isEmpty {
@@ -181,7 +181,29 @@ final class UserDataVault {
             return .failure(NSError(domain: "UserDataVault", code: 1, userInfo: [NSLocalizedDescriptionKey: "备份文本编码无效"]))
         }
         do {
-            let payload = try JSONDecoder().decode(UserDataBackupPayload.self, from: data)
+            let decoder = JSONDecoder()
+            let payload = try decoder.decode(UserDataBackupPayload.self, from: data)
+            // 对外部导入严格验证，不能让兼容旧镜像的容错解码把坏备份当作恢复成功。
+            guard let fields = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (1...12).contains(payload.schemaVersion),
+                  fields["schemaVersion"] == nil || fields["schemaVersion"] as? Int == payload.schemaVersion,
+                  fields["universalWatchlist"] == nil || (fields["universalWatchlist"] as? [Any])?.count == payload.universalWatchlist.count,
+                  fields["positions"] == nil || (fields["positions"] as? [Any])?.count == payload.positions.count,
+                  fields["alerts"] == nil || (fields["alerts"] as? [Any])?.count == payload.alerts.count,
+                  fields["watchlistIds"] == nil || (fields["watchlistIds"] as? [String]) == payload.watchlistIds,
+                  fields["searchHistory"] == nil || (fields["searchHistory"] as? [String]) == payload.searchHistory,
+                  !payload.universalWatchlist.isEmpty || !payload.positions.isEmpty || !payload.alerts.isEmpty ||
+                    !payload.searchHistory.isEmpty || !payload.watchlistIds.isEmpty || payload.themeRaw != nil ||
+                    payload.intlColors != nil || payload.glassOpacity != nil,
+                  payload.positions.allSatisfy({ !$0.symbol.isEmpty && $0.shares > 0 && $0.costPrice >= 0 }),
+                  payload.universalWatchlist.allSatisfy({ !$0.key.isEmpty }),
+                  payload.alerts.allSatisfy({ !$0.assetId.isEmpty }),
+                  Set(payload.positions.map(\.id)).count == payload.positions.count,
+                  Set(payload.alerts.map(\.id)).count == payload.alerts.count,
+                  Set(payload.universalWatchlist.map(\.id)).count == payload.universalWatchlist.count,
+                  (0.0...1.0).contains(payload.glassOpacity ?? 0.7) else {
+                return .failure(NSError(domain: "UserDataVault", code: 3, userInfo: [NSLocalizedDescriptionKey: "备份内容为空、重复、损坏或版本不兼容。未更改当前数据。"]))
+            }
             return .success(payload)
         } catch {
             return .failure(NSError(domain: "UserDataVault", code: 2, userInfo: [NSLocalizedDescriptionKey: "JSON 格式解析失败：\(error.localizedDescription)"]))

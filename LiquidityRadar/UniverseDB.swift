@@ -282,8 +282,8 @@ final class UniverseDB {
     /// 流式解压下载的 .db.gz 并完成 SQLite 完整性校验后原子热替换（免重装 IPA、免重签，仅占 64KB 内存）
     func installHotDatabase(fromGzippedFile gzURL: URL) -> Bool {
         let fm = FileManager.default
-        let tmpDB = hotDBURL.deletingLastPathComponent().appendingPathComponent("titan_universe_tmp.db")
-        try? fm.removeItem(at: tmpDB)
+        let tmpDB = hotDBURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".db")
+        defer { try? fm.removeItem(at: tmpDB) }
         guard fm.createFile(atPath: tmpDB.path, contents: nil),
               let outHandle = try? FileHandle(forWritingTo: tmpDB) else { return false }
 
@@ -297,6 +297,7 @@ final class UniverseDB {
                 let n = gzread(gz, &buf, UInt32(buf.count))
                 if n < 0 { readErr = true; break }
                 if n == 0 { break }
+                if totalBytes + Int(n) > 1_073_741_824 { readErr = true; break }
                 // GC-002: Use throwing FileHandle.write(contentsOf:) so disk-full errors are caught safely
                 do {
                     try outHandle.write(contentsOf: buf.prefix(Int(n)))
@@ -314,43 +315,57 @@ final class UniverseDB {
             return false
         }
 
-        // 校验 SQLite 魔数与核心表可读性
-        var testPtr: OpaquePointer?
-        var validCount = 0
-        if sqlite3_open_v2(tmpDB.path, &testPtr, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
-            var stmt: OpaquePointer?
-            if sqlite3_prepare_v2(testPtr, "SELECT COUNT(*) FROM universe_assets", -1, &stmt, nil) == SQLITE_OK {
-                if sqlite3_step(stmt) == SQLITE_ROW {
-                    validCount = Int(sqlite3_column_int(stmt, 0))
-                }
-                sqlite3_finalize(stmt)
-            }
-            sqlite3_close(testPtr)
-        }
-        guard validCount >= 100 else {
-            try? fm.removeItem(at: tmpDB)
-            return false
-        }
-
+        // 在写锁外进行完整性检查，保留正在使用的库直到新库验证完毕。
+        guard Self.validCandidate(tmpDB) else { return false }
+        let candidate = readMetaVersionInfo(atPath: tmpDB.path)
+        let bundled = Bundle.main.url(forResource: "titan_universe", withExtension: "db")
+            .map { readMetaVersionInfo(atPath: $0.path) } ?? (tablesCount: 0, generatedAt: "")
+        guard candidate.tablesCount >= bundled.tablesCount,
+              candidate.generatedAt > bundled.generatedAt else { return false }
         lock.lock()
         defer { lock.unlock() }
+        if isUsingHotUpdatedDB {
+            let current = readMetaVersionInfo(atPath: hotDBURL.path)
+            guard candidate.tablesCount >= current.tablesCount, candidate.generatedAt > current.generatedAt else { return false }
+        }
         if let ptr = db {
             sqlite3_close(ptr)
             db = nil
         }
-        try? fm.removeItem(at: hotDBURL)
         do {
-            try fm.moveItem(at: tmpDB, to: hotDBURL)
+            if fm.fileExists(atPath: hotDBURL.path) {
+                _ = try fm.replaceItemAt(hotDBURL, withItemAt: tmpDB)
+            } else {
+                try fm.moveItem(at: tmpDB, to: hotDBURL)
+            }
             var fileURL = hotDBURL
             var rv = URLResourceValues()
             rv.isExcludedFromBackup = true
             try? fileURL.setResourceValues(rv)
             openDatabase()
-            return db != nil
+            return db != nil && isUsingHotUpdatedDB
         } catch {
             try? fm.removeItem(at: tmpDB)
             openDatabase()
             return false
+        }
+    }
+
+    private static func validCandidate(_ file: URL) -> Bool {
+        var handle: OpaquePointer?
+        defer { if let handle = handle { sqlite3_close(handle) } }
+        guard sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return false }
+        func scalar(_ sql: String) -> String? {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK,
+                  sqlite3_step(stmt) == SQLITE_ROW, let raw = sqlite3_column_text(stmt, 0) else { return nil }
+            return String(cString: raw)
+        }
+        guard scalar("PRAGMA quick_check(1)") == "ok",
+              (Int(scalar("SELECT COUNT(*) FROM universe_assets") ?? "") ?? 0) >= 100 else { return false }
+        return ["stocks_cn", "funds_cn", "kline_daily", "a_share_quant_factors"].allSatisfy {
+            scalar("SELECT 1 FROM \($0) LIMIT 1") == "1"
         }
     }
 
