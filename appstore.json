@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "11.0.39",
-      "versionDate": "2026-12-28T18:58:31+08:00",
-      "versionDescription": "观潮 v11.0.39 更新\n1. 支持拼音首字母和全拼搜索，长按可取消自选，新增返回手势和玻璃透明度设置。\n2. 扩展日、周、月 K 线，历史范围取决于标的和数据源。更新技术指标、指数关联基金、定投对比和八种策略回测。\n3. 新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。修复自选恢复和异常行情处理，增强备份校验。建议覆盖安装前先导出数据。",
+      "version": "11.0.43",
+      "versionDate": "2026-12-29T11:24:12+08:00",
+      "versionDescription": "观潮 v11.0.43 更新\n1. 日线技术分析可查看因子权重、贡献和同档信号的历史表现，新增本地日线排名。\n2. 支持九种回测策略，加入滑点压力测试、分段对比和完整平仓统计。历史模拟不代表未来收益。\n3. 补充 28 个指数历史日线，优化行情图表、持仓账本、自选与数据检查。覆盖安装前请先导出持仓、预警和自选。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.39/GuanChao-v11.0.39.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.43/GuanChao-v11.0.43.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 118094376,
+      "size": 120329668,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "11.0.39",
-          "date": "2026-12-28T18:58:31+08:00",
-          "localizedDescription": "观潮 v11.0.39 更新\n1. 支持拼音首字母和全拼搜索，长按可取消自选，新增返回手势和玻璃透明度设置。\n2. 扩展日、周、月 K 线，历史范围取决于标的和数据源。更新技术指标、指数关联基金、定投对比和八种策略回测。\n3. 新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。修复自选恢复和异常行情处理，增强备份校验。建议覆盖安装前先导出数据。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.39/GuanChao-v11.0.39.ipa",
-          "size": 118094376
+          "version": "11.0.43",
+          "date": "2026-12-29T11:24:12+08:00",
+          "localizedDescription": "观潮 v11.0.43 更新\n1. 日线技术分析可查看因子权重、贡献和同档信号的历史表现，新增本地日线排名。\n2. 支持九种回测策略，加入滑点压力测试、分段对比和完整平仓统计。历史模拟不代表未来收益。\n3. 补充 28 个指数历史日线，优化行情图表、持仓账本、自选与数据检查。覆盖安装前请先导出持仓、预警和自选。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.43/GuanChao-v11.0.43.ipa",
+          "size": 120329668
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v11.0.39 已发布",
-      "identifier": "news_11.0.39",
-      "date": "2026-12-28T18:58:31+08:00",
+      "title": "观潮 v11.0.43 已发布",
+      "identifier": "news_11.0.43",
+      "date": "2026-12-29T11:24:12+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v11.0.39 更新\n1. 支持拼音首字母和全拼搜索，长按可取消自选，新增返回手势和玻璃透明度设置。\n2. 扩展日、周、月 K 线，历史范围取决于标的和数据源。更新技术指标、指数关联基金、定投对比和八种策略回测。\n3. 新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。修复自选恢复和异常行情处理，增强备份校验。建议覆盖安装前先导出数据。",
+      "body": "观潮 v11.0.43 更新\n1. 日线技术分析可查看因子权重、贡献和同档信号的历史表现，新增本地日线排名。\n2. 支持九种回测策略，加入滑点压力测试、分段对比和完整平仓统计。历史模拟不代表未来收益。\n3. 补充 28 个指数历史日线，优化行情图表、持仓账本、自选与数据检查。覆盖安装前请先导出持仓、预警和自选。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v11.0.39"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v11.0.43"
     }
   ]
 }
