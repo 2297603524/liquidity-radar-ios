@@ -1058,7 +1058,7 @@ struct HistoricalTempForwardReturnCard: View {
         let curRow = rows.first { $0.bucketIdx == currentBucket }
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("历史同温实证 · 未来 1年 / 3年胜率", systemImage: "clock.arrow.circlepath")
+                Label("历史分组 · 1 年与 3 年正收益占比", systemImage: "clock.arrow.circlepath")
                     .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
                 Spacer()
                 Text("当前 \(Fmt.num(currentTemp, digits: 0))°")
@@ -1070,7 +1070,7 @@ struct HistoricalTempForwardReturnCard: View {
 
             if let cr = curRow {
                 let winCol = cr.fwd1yWinRate >= 65 ? theme.rawGreen : (cr.fwd1yWinRate <= 40 ? theme.rawRed : theme.accent)
-                Text("历史上「\(indexName)」处于当前 \(cr.bucketLabel) 区间共 \(cr.sampleDays) 个交易日：往后持有 1 年正收益概率 \(Fmt.num(cr.fwd1yWinRate, digits: 1))%（中位 \(Fmt.signed(cr.fwd1yMedian, digits: 1, suffix: "%"))）\(cr.fwd3yWinRate >= 0 ? "，持有 3 年正收益概率 \(Fmt.num(cr.fwd3yWinRate, digits: 1))%（中位 \(Fmt.signed(cr.fwd3yMedian, digits: 1, suffix: "%"))）" : "")。")
+                Text("\(cr.method) · \(cr.bucketLabel) · 截至 \(cr.lastDay)\n1 年样本 \(cr.sampleDays) 个，3 年样本 \(cr.samples3) 个。1 年收益第 10 百分位 \(Fmt.signed(cr.tail10, digits: 1, suffix: "%"))，最差 \(Fmt.signed(cr.fwd1yMin, digits: 1, suffix: "%"))。\n隔日滚动样本有重叠。历史分位与当前综合温度口径不同，仅作区间参考。")
                     .font(.system(size: 11.8, weight: .medium))
                     .foregroundStyle(winCol)
                     .lineSpacing(2.6)
@@ -1140,7 +1140,8 @@ struct MyDCAExecutionPlanCard: View {
     let onOpenIndex: (String) -> Void
 
     @State private var expanded: Bool = true
-    @State private var syncToLedger: Bool = true
+    @State private var draft: ExecutionDraft?
+    @State private var pendingRemoval: DCAPlanItem?
 
     var body: some View {
         let calc = planStore.computeThisPeriodOutflow(eva: eva, snapshot: snapshot)
@@ -1153,7 +1154,7 @@ struct MyDCAExecutionPlanCard: View {
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text("我的定投作战计划 (\(planStore.plans.count)只)")
                             .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                        Text(planStore.plans.isEmpty ? "点上方「采纳组合」或单指数页添加持久化定投清单" : "按今日实时温度：本期合计建议扣款 ¥\(Fmt.num(calc.totalSuggested, digits: 0))")
+                        Text(planStore.plans.isEmpty ? "点上方「采纳组合」或单指数页添加持久化定投清单" : "各计划本期尚未打卡合计 ¥\(Fmt.num(calc.totalSuggested, digits: 0))")
                             .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(planStore.plans.isEmpty ? theme.inkMuted : theme.rawGreen)
                     }
                     Spacer()
@@ -1163,8 +1164,9 @@ struct MyDCAExecutionPlanCard: View {
 
             if expanded && !planStore.plans.isEmpty {
                 HStack(spacing: 8) {
-                    Toggle("打卡同步至持仓账本", isOn: $syncToLedger)
-                        .font(.system(size: 11, weight: .semibold)).tint(theme.rawGreen)
+                    Text("估值日 \(eva.date) · 仅记账，不自动交易")
+                        .font(.caption).foregroundStyle(theme.inkSecondary)
+                    Spacer()
                     Button {
                         RadarHaptics.light()
                         store.generateDCAPlanAlerts(plans: planStore.plans)
@@ -1179,18 +1181,18 @@ struct MyDCAExecutionPlanCard: View {
                 VStack(spacing: 7) {
                     ForEach(calc.items, id: \.plan.id) { row in
                         let col = row.mult >= 1.2 ? theme.rawGreen : (row.mult <= 0.4 ? theme.rawRed : theme.accent)
-                        let todayDone = row.plan.lastExecutedDate == FastDateFmt.ymd()
+                        let todayDone = PlanCalendar.completed(row.plan, today: FastDateFmt.ymdShanghai())
                         HStack(spacing: 8) {
                             Button { onOpenIndex(row.plan.code) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 5) {
                                         Text(row.plan.name).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                                        Text("\(Fmt.num(row.temp, digits: 0))° · \(Fmt.num(row.mult, digits: 1))×")
+                                        Text(row.stageTitle == "待估值" ? "待估值" : "\(Fmt.num(row.temp, digits: 0))° · \(Fmt.num(row.mult, digits: 1))×")
                                             .font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
                                             .padding(.horizontal, 5.5).padding(.vertical, 1.5)
                                             .background(Capsule().fill(col.opacity(0.14)))
                                     }
-                                    Text("基准 ¥\(Fmt.num(row.plan.baseMonthlyAmount, digits: 0))/月 · 已投 \(row.plan.totalExecutedCount) 期 (¥\(Fmt.num(row.plan.totalExecutedAmount / 10000.0, digits: 2))万)")
+                                    Text("\(row.plan.frequencyRaw) · 基准 ¥\(Fmt.num(row.plan.baseMonthlyAmount, digits: 0))/月 · 已投 \(row.plan.totalExecutedCount) 期 (¥\(Fmt.num(row.plan.totalExecutedAmount / 10000.0, digits: 2))万)")
                                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                 }
                                 .contentShape(Rectangle())
@@ -1199,33 +1201,24 @@ struct MyDCAExecutionPlanCard: View {
                             Spacer(minLength: 4)
 
                             VStack(alignment: .trailing, spacing: 3) {
-                                Text(row.suggested <= 0 ? "暂停止盈" : "¥\(Fmt.num(row.suggested, digits: 0))")
+                                Text(row.suggested <= 0 ? (row.stageTitle == "待估值" ? "数据待更新" : "暂停新增") : "¥\(Fmt.num(row.suggested, digits: 0))")
                                     .font(.system(size: 13, weight: .heavy, design: .monospaced)).foregroundStyle(col)
                                 HStack(spacing: 5) {
                                     if row.suggested > 0 {
                                         Button {
                                             RadarHaptics.medium()
-                                            let px = store.liveQuote(for: row.plan.etfSymbol)?.price ?? 0
-                                            planStore.recordExecution(
-                                                plan: row.plan,
-                                                amount: row.suggested,
-                                                temperature: row.temp,
-                                                multiplier: row.mult,
-                                                syncToLedger: syncToLedger,
-                                                latestPrice: px
-                                            )
-                                            store.showToast("已打卡：\(row.plan.name) ¥\(Fmt.num(row.suggested, digits: 0))")
+                                            draft = ExecutionDraft(plan: row.plan, amount: row.suggested, temp: row.temp, multiplier: row.mult)
                                         } label: {
-                                            Text(todayDone ? "今日已投" : "打卡")
+                                            Text(todayDone ? "本期已投" : "打卡")
                                                 .font(.system(size: 10, weight: .bold))
                                                 .foregroundStyle(todayDone ? theme.inkMuted : theme.onAccent)
                                                 .padding(.horizontal, 8).padding(.vertical, 3.5)
                                                 .background(Capsule().fill(todayDone ? theme.cardSecondary : theme.rawGreen))
-                                        }.buttonStyle(.plain)
+                                        }.buttonStyle(.plain).disabled(todayDone)
                                     }
                                     Button {
                                         RadarHaptics.light()
-                                        planStore.removePlan(id: row.plan.id)
+                                        pendingRemoval = row.plan
                                     } label: {
                                         Image(systemName: "trash").font(.system(size: 10.5)).foregroundStyle(theme.rawRed.opacity(0.8))
                                     }.buttonStyle(.plain)
@@ -1239,5 +1232,70 @@ struct MyDCAExecutionPlanCard: View {
             }
         }
         .radarCard(padding: 13)
+        .confirmationDialog("移除这项计划？已记账的持仓会保留。", isPresented: Binding(
+            get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
+        ), titleVisibility: .visible, presenting: pendingRemoval) { plan in
+            Button("移除 \(plan.name)", role: .destructive) { planStore.removePlan(id: plan.id) }
+        }
+        .sheet(item: $draft) { item in
+            ExecutionForm(draft: item) { amount, price, shares, sync in
+                let saved = planStore.recordExecution(plan: item.plan, amount: amount, temperature: item.temp,
+                    multiplier: item.multiplier, syncToLedger: sync, latestPrice: price, shares: shares,
+                    note: sync ? "\(item.plan.etfSymbol) · \(shares) 份 × \(price)" : "手动确认")
+                if saved { store.showToast(sync ? "已记录成交并同步持仓" : "已记入定投账本") }
+                return saved
+            }
+        }
+    }
+}
+
+private struct ExecutionDraft: Identifiable {
+    let plan: DCAPlanItem
+    let amount, temp, multiplier: Double
+    var id: String { plan.id }
+}
+
+private struct ExecutionForm: View {
+    @Environment(\.dismiss) private var dismiss
+    let draft: ExecutionDraft
+    let save: (Double, Double, Double, Bool) -> Bool
+    @State private var sync = false
+    @State private var cash = ""
+    @State private var unit = ""
+    @State private var quantity = ""
+    @State private var error = false
+
+    var body: some View {
+        let px = Double(unit) ?? 0
+        let count = Double(quantity) ?? 0
+        let amount = sync ? px * count : (Double(cash) ?? 0)
+        NavigationStack {
+            Form {
+                Section("确认已成交的金额") {
+                    LabeledContent("本期参考", value: "¥\(Fmt.num(draft.amount, digits: 0))")
+                    if !draft.plan.etfSymbol.isEmpty {
+                        Toggle("同步 \(draft.plan.etfSymbol) 持仓", isOn: $sync)
+                    }
+                    if sync {
+                        TextField("实际成交均价（元）", text: $unit).keyboardType(.decimalPad)
+                        TextField("实际成交份额", text: $quantity).keyboardType(.numberPad)
+                    } else {
+                        TextField("实际投入金额（元）", text: $cash).keyboardType(.decimalPad)
+                    }
+                    LabeledContent("入账合计", value: "¥\(Fmt.num(amount, digits: 2))")
+                    if amount > draft.amount { Text("本次超出参考金额，请核对。").foregroundStyle(.orange) }
+                }
+                Section("每期仅记录一次，不会向券商下单") {
+                    Button("确认打卡") {
+                        if save(amount, px, count, sync) { dismiss() } else { error = true }
+                    }.disabled(!(0.01...1e10).contains(amount) || (sync && (px <= 0 || count <= 0 || count.rounded() != count)))
+                    if error { Text("计划已变化或本期已记录，请返回核对。").foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle(draft.plan.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
+        .onAppear { cash = String(format: "%.2f", draft.amount) }
     }
 }

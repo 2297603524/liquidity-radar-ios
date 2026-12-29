@@ -620,7 +620,7 @@ struct PriceAlert: Identifiable, Hashable, Codable {
     func canNotifyNow(now: Double = Date().timeIntervalSince1970) -> Bool {
         if lastTriggeredAt <= 0 { return true }
         if cooldownMinutes == 0 { return false }
-        return (now - lastTriggeredAt) >= Double(cooldownMinutes * 60)
+        return (now - lastTriggeredAt) >= Double(max(1, cooldownMinutes)) * 60
     }
 
     func isTriggered(currentValue: Double?) -> Bool {
@@ -1449,5 +1449,40 @@ enum HistoricalSampling {
             else { out.append(b); lastBucket = bucket }
         }
         return out
+    }
+}
+
+/// 将计划日历与交易时钟统一到北京时间。双周以 1970 年首个周一为锚点。
+enum PlanCalendar {
+    static func period(_ date: String, frequency: String) -> Int? {
+        let fields = date.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard fields.count == 3 else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let dc = DateComponents(year: fields[0], month: fields[1], day: fields[2])
+        guard dc.isValidDate(in: cal), let stamp = cal.date(from: dc) else { return nil }
+        if frequency == "每月" { return fields[0] * 12 + fields[1] }
+        let days = Int(stamp.timeIntervalSince1970 / 86400) - 4
+        return days / (frequency == "双周" ? 14 : 7)
+    }
+
+    static func completed(_ plan: DCAPlanItem, today: String) -> Bool {
+        guard let last = period(plan.lastExecutedDate, frequency: plan.frequencyRaw) else { return false }
+        return last == period(today, frequency: plan.frequencyRaw)
+    }
+
+    /// 对整个组合同时恢复目标权重，买卖双边按成交额收取费用。
+    static func rebalance(_ values: [Double], weights: [Double], fee: Double) -> [Double]? {
+        let gross = values.reduce(0,+)
+        guard gross > 0, values.count == weights.count, (0..<1).contains(fee),
+              abs(weights.reduce(0,+)-1) < 1e-8,
+              values.indices.contains(where: { abs(values[$0]/gross - weights[$0]) >= 0.03 }) else { return nil }
+        var net = gross
+        for _ in 0..<16 {
+            var traded = 0.0
+            for idx in values.indices { traded += abs(values[idx] - net * weights[idx]) }
+            net = gross - traded * fee
+        }
+        return weights.map { $0 * net }
     }
 }

@@ -1,6 +1,19 @@
 import Foundation
 
 func verifyQuant(_ sample: [OHLCVBar]) {
+    precondition(PinyinHelper.normalized(" ６００５１９．ＳＨ，银行  ") == "sh600519 银行")
+    precondition(PinyinHelper.normalized("700.HK") == "hk00700")
+    precondition(PinyinHelper.normalized("ＡＡＰＬ.US") == "aapl")
+    var plan = DCAPlanItem(code: "SH000300", name: "沪深300", baseMonthlyAmount: 1200, lastExecutedDate: "2026-12-14")
+    precondition(PlanCalendar.completed(plan, today: "2026-12-31"))
+    precondition(!PlanCalendar.completed(plan, today: "2027-01-01"))
+    plan.frequencyRaw = "每周"
+    precondition(PlanCalendar.completed(plan, today: "2026-12-20"))
+    precondition(!PlanCalendar.completed(plan, today: "2026-12-21"))
+    guard let targets = PlanCalendar.rebalance([45, 28, 27], weights: [0.4, 0.3, 0.3], fee: 0.001) else { fatalError("rebalance") }
+    let fees = (abs(45-targets[0])+abs(28-targets[1])+abs(27-targets[2]))*0.001
+    precondition(abs(targets.reduce(0,+) + fees - 100) < 1e-8)
+    precondition(PlanCalendar.rebalance([40,30,30], weights: [0.4,0.3,0.3], fee: 0.001) == nil)
     func bar(_ i: Int, _ px: Double, volume: Double = 100) -> OHLCVBar {
         OHLCVBar(dateStr: sample[i].dateStr, open: px, high: px+1, low: px-1, close: px, volume: volume)
     }

@@ -23,8 +23,9 @@ private func configureLiquidGlassNavigationChrome() {
 // GC-026: 移除常驻空转 120Hz CADisplayLink，由 Info.plist 的 CADisableMinimumFrameDurationOnPhone=true 原生支持 120Hz ProMotion，同时保留静态页面 LTPO 10–24Hz 节能降频
 
 @main
+@MainActor
 struct LiquidityRadarApp: App {
-    @StateObject private var store = MarketStore()
+    @StateObject private var store: MarketStore
     @StateObject private var router = AppRouter()
     @StateObject private var updater = AppUpdateManager()
     @Environment(\.scenePhase) private var scenePhase
@@ -38,6 +39,11 @@ struct LiquidityRadarApp: App {
 
     init() {
         AlertNotificationDelegate.shared.configure()
+        let market = MarketStore()
+        _store = StateObject(wrappedValue: market)
+        AlertBackgroundScheduler.setHandler { [weak market] in
+            await market?.runBackgroundAlertCheck()
+        }
         AlertBackgroundScheduler.registerTask()
     }
 
@@ -57,9 +63,9 @@ struct LiquidityRadarApp: App {
             .environmentObject(updater)
             .onAppear {
                 configureLiquidGlassNavigationChrome()
-                let s = store
-                AlertBackgroundScheduler.setHandler {
-                    await s.runBackgroundAlertCheck()
+                if scenePhase == .active {
+                    store.startAlertWatchdog()
+                    Task { await store.refreshAlertQuotesIfNeeded() }
                 }
             }
             .onChange(of: scenePhase) { phase in
@@ -91,7 +97,7 @@ struct LiquidityRadarApp: App {
                 }
             }
             .task {
-                store.startAlertWatchdog()
+                if scenePhase == .active { store.startAlertWatchdog() }
                 async let sTask: Void = store.maybeSilentRefreshOnLaunch()
                 async let uTask: Void = updater.checkForUpdates(silent: true, allowAutoPrompt: true)
                 _ = await (sTask, uTask)

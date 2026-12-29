@@ -23,8 +23,7 @@ struct RootTabView: View {
 
     @StateObject private var dockState = DockVisibilityState()
     @State private var visitedTabs: Set<RootTab> = [.overview]
-    @State private var tabDirection: CGFloat = 1
-    @State private var lastTabRaw: Int = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var dockNS
 
     /// 兼容旧子视图传递的 Binding，统一转发至 AppRouter 的 Full-Screen Modal 容器
@@ -82,8 +81,6 @@ struct RootTabView: View {
             }
             .environmentObject(dockState)
             .onChange(of: router.selectedTab) { newTab in
-                tabDirection = newTab.rawValue >= lastTabRaw ? 1 : -1
-                lastTabRaw = newTab.rawValue
                 visitedTabs.insert(newTab)
             }
 
@@ -107,7 +104,7 @@ struct RootTabView: View {
                 .offset(y: dockHidden ? 118 : 0)
                 .opacity(dockHidden ? 0 : 1)
                 .allowsHitTesting(!dockHidden)
-                .animation(RadarMotion.snappy, value: dockHidden)
+                .animation(reduceMotion ? nil : RadarMotion.snappy, value: dockHidden)
         }
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
@@ -166,8 +163,8 @@ struct RootTabView: View {
                 }
             }
             .padding(.top, 8)
-            .animation(RadarMotion.elastic, value: store.toastMessage)
-            .animation(RadarMotion.elastic, value: store.activeAlertBanner?.id)
+            .animation(reduceMotion ? nil : RadarMotion.elastic, value: store.toastMessage)
+            .animation(reduceMotion ? nil : RadarMotion.elastic, value: store.activeAlertBanner?.id)
         }
         .onChange(of: updater.pendingAutoPromptVersion) { newVer in
             guard !newVer.isEmpty, router.activeSheet == nil, router.activeModal == nil else { return }
@@ -265,6 +262,7 @@ struct RootTabView: View {
                     }
             }
             .opacity(isActive ? 1 : 0)
+            .accessibilityHidden(!isActive)
             .allowsHitTesting(isActive)
             .zIndex(isActive ? 1 : 0)
         }
@@ -305,7 +303,7 @@ struct RootTabView: View {
                                 .matchedGeometryEffect(id: "dockPill", in: dockNS)
                         }
                     }
-                    .animation(RadarMotion.snappy, value: active)
+                    .animation(reduceMotion ? nil : RadarMotion.snappy, value: active)
                 }
                 .buttonStyle(.plain)
             }

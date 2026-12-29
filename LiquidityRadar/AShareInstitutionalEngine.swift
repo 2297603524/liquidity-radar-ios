@@ -1217,6 +1217,10 @@ struct IndexValuationStatRow: Identifiable, Hashable {
     let fwd1yMin: Double
     let fwd3yWinRate: Double
     let fwd3yMedian: Double
+    let method: String
+    let samples3: Int
+    let tail10: Double
+    let lastDay: String
 }
 
 extension UniverseDB {
@@ -1351,7 +1355,7 @@ extension UniverseDB {
     func fetchIndexValuationStats(code: String) -> [IndexValuationStatRow] {
         lock.lock(); defer { lock.unlock() }
         guard let db = db else { return [] }
-        let sql = "SELECT code,bucket_idx,bucket_label,sample_days,fwd_1y_win_rate,fwd_1y_median,fwd_1y_min,fwd_3y_win_rate,fwd_3y_median FROM index_valuation_stats WHERE code = ? ORDER BY bucket_idx ASC"
+        let sql = "SELECT code,bucket_idx,bucket_label,sample_days,fwd_1y_win_rate,fwd_1y_median,fwd_1y_min,fwd_3y_win_rate,fwd_3y_median,method,n3,tail10,last_day FROM index_valuation_stats JOIN index_evidence USING(code,bucket_idx) WHERE code = ? ORDER BY bucket_idx ASC"
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
@@ -1367,9 +1371,37 @@ extension UniverseDB {
                 fwd1yMedian: sqlite3_column_double(stmt, 5),
                 fwd1yMin: sqlite3_column_double(stmt, 6),
                 fwd3yWinRate: sqlite3_column_double(stmt, 7),
-                fwd3yMedian: sqlite3_column_double(stmt, 8)
+                fwd3yMedian: sqlite3_column_double(stmt, 8), method: colText(stmt, 9),
+                samples3: Int(sqlite3_column_int(stmt, 10)), tail10: sqlite3_column_double(stmt, 11), lastDay: colText(stmt, 12)
             ))
         }
         return out
+    }
+}
+
+struct RiskObservation {
+    let day: String
+    let beta, excess, tail, downside, amount, defense: Double
+    let net: Double?
+}
+
+extension UniverseDB {
+    func riskObservations() -> [String: RiskObservation] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return [:] }
+        let sql = "SELECT r.code,r.dt,r.beta,r.relative60,r.expected_shortfall,r.downside,r.liquidity_yi,r.defense,CASE WHEN r.flow_pct IS NOT NULL THEN f.net_wan END FROM a_share_risk_lens r LEFT JOIN a_share_flow_daily f ON r.code=f.code AND r.dt=f.dt"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [:] }
+        defer { sqlite3_finalize(stmt) }
+        var rows: [String: RiskObservation] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            rows[colText(stmt, 0)] = RiskObservation(day: colText(stmt, 1),
+                beta: sqlite3_column_double(stmt, 2), excess: sqlite3_column_double(stmt, 3),
+                tail: sqlite3_column_double(stmt, 4), downside: sqlite3_column_double(stmt, 5),
+                amount: sqlite3_column_double(stmt, 6), defense: sqlite3_column_double(stmt, 7),
+                net: sqlite3_column_type(stmt, 8) == SQLITE_NULL ? nil : sqlite3_column_double(stmt, 8))
+        }
+        return rows
     }
 }

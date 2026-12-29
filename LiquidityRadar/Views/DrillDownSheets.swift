@@ -1151,7 +1151,7 @@ struct DrillDownSheetView: View {
                         Text(Fmt.signed(alpha, digits: 1, suffix: "%")).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(alpha >= 0 ? theme.upRed : theme.downGreen).frame(width: 54, alignment: .trailing)
                     }
                     if r.realizedCash > 100 {
-                        Text("截至年末止盈现金池累计：¥\(Fmt.num(r.realizedCash / 10000, digits: 2))万（按 2.2% 货基滚存）")
+                        Text("截至年末止盈现金池累计：¥\(Fmt.num(r.realizedCash / 10000, digits: 2))万（现金按零收益计算）")
                             .font(.system(size: 9.5, design: .monospaced))
                             .foregroundStyle(theme.teal)
                     }

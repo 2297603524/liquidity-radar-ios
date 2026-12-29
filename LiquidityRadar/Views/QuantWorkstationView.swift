@@ -629,7 +629,7 @@ enum DCAStrategyMode: Int, CaseIterable, Identifiable {
         case .valuationTemp:
             return "无未来函数计算历史 PE+PB 综合分位：冰点(<15%)全倍投、低估(15-30%)加速、合理(30-70%)标准投、高估(>75%)暂停。"
         case .takeProfitRebalance:
-            return "解决“会买不会卖”！低估倍投收集筹码；估值突破止盈线时每月分批兑现 20% 转入 2.2% 货基现金池，回落至 <35% 自动加仓回流！"
+            return "解决“会买不会卖”！低估倍投收集筹码；估值突破止盈线时每月分批兑现 20% 转入零收益现金池，回落至 <35% 自动加仓回流！"
         case .grahamEarningsYield:
             return "经典格雷厄姆法则：盈利收益率(1/PE) ≥10% 重仓倍投，8%-10% 稳步加仓，6.4%-8% 减量持有，<6.4% 停止加仓并分批止盈 15%。"
         case .maDeviationDual:
@@ -734,7 +734,7 @@ struct DCASimulatorView: View {
     @State private var targetProfitPct: Double = 25.0
     @State private var loadedBars: [OHLCVBar] = []
     @State private var isLoadingBars: Bool = false
-    @State private var includeDividend: Bool = true
+    @State private var includeDividend: Bool = false
     @State private var useRealFee: Bool = true
     @State private var cachedSimResult: DCAResult? = nil
     @State private var dcaArena: [ValuationDCAEngine.DCAStrategyPKRow] = []
@@ -751,7 +751,7 @@ struct DCASimulatorView: View {
     @State private var isComputingPort: Bool = false
 
     private var simComputeKey: String {
-        "\(selectedCode)|\(selectedKlineSymbol)|\(strategyMode.rawValue)|\(frequency.rawValue)|\(horizon.rawValue)|\(Int(perPeriodAmount))|\(Int(lowMultiplier * 10))|\(Int(takeProfitPct))|\(Int(targetProfitPct))|\(includeDividend)|\(useRealFee)|\(loadedBars.count)"
+        "\(selectedCode)|\(selectedKlineSymbol)|\(strategyMode.rawValue)|\(frequency.rawValue)|\(horizon.rawValue)|\(Int(perPeriodAmount))|\(Int(lowMultiplier * 10))|\(Int(takeProfitPct))|\(Int(targetProfitPct))|\(includeDividend)|\(useRealFee)|\(loadedBars.count)|\(loadedBars.last?.dateStr ?? "")|\(loadedBars.last?.close ?? 0)|\(store.data?.eva.date ?? "")"
     }
 
     private var portComputeKey: String {
@@ -806,6 +806,8 @@ struct DCASimulatorView: View {
 
     private func resolveKlineSymbol(for code: String) -> String {
         let up = code.uppercased()
+        if ["SH", "SZ", "BJ"].contains(String(up.prefix(2))), up.count == 8 { return up.lowercased() }
+        if ["NDX", "SP500", "HKHSI", "HKHSTECH"].contains(up) { return up.lowercased() }
         if let item = store.data?.eva.items.first(where: { $0.code.uppercased() == up }) {
             let prof = ValuationDCAEngine.profile(for: item)
             if let sym = prof.primaryEtfSymbol, !sym.isEmpty { return sym }
@@ -813,7 +815,7 @@ struct DCASimulatorView: View {
         if up.hasPrefix("SH") || up.hasPrefix("SZ") || up.hasPrefix("BJ") {
             return up.lowercased()
         }
-        return code
+        return code.lowercased()
     }
 
     private func loadFullHistoryForCurrent() async {
@@ -824,10 +826,16 @@ struct DCASimulatorView: View {
             return UniverseDB.shared.fetchKlineBars(symbol: mapped, limit: 25000)
         }.value
         guard !Task.isCancelled else { return }
+        guard selectedKlineSymbol == sym else { return }
+        if !local.isEmpty { loadedBars = local }
+        if ["ndx","sp500","hkhsi","hkhstech"].contains(sym) {
+            isLoadingBars = false
+            return
+        }
         let fetched = await FullHistoryKlineLoader.shared.loadDaily(symbol: sym, existingBars: local)
         await MainActor.run {
             if !Task.isCancelled && self.selectedKlineSymbol == sym {
-                self.loadedBars = fetched
+                self.loadedBars = fetched.isEmpty ? local : fetched
                 self.isLoadingBars = false
             }
         }
@@ -852,11 +860,14 @@ struct DCASimulatorView: View {
         let divYield = ValuationDCAEngine.estimateAnnualDivYield(forCode: codeSnap, eva: evaSnap)
 
         guard barsSnap.count >= 8 else {
+            isComputingSim = false
             cachedSimResult = nil
             dcaArena = []
             rollingStats = []
             return
         }
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        guard !Task.isCancelled else { return }
         isComputingSim = true
 
         let output = await Task.detached(priority: .userInitiated) { () -> (DCAResult?, [ValuationDCAEngine.DCAStrategyPKRow], [ValuationDCAEngine.DCARollingHorizonStat]) in
@@ -901,8 +912,8 @@ struct DCASimulatorView: View {
                 dcaRes = DCAResult(
                     periods: activeCount,
                     dateRangeText: rangeText,
-                    priceSourceLabel: "\(kSymSnap.uppercased()) · \(sigTag)\(extra)",
-                    isRealPrice: true,
+                    priceSourceLabel: "\(kSymSnap.uppercased() == codeSnap.uppercased() ? "" : "跟踪标的 ")\(kSymSnap.uppercased()) · \(sigTag)\(extra)",
+                    isRealPrice: kSymSnap.uppercased() == codeSnap.uppercased(),
                     normalInvested: r.normalInvested, normalValue: r.normalValue,
                     normalRet: r.normalRet, normalXIRR: r.normalXIRR,
                     normalMaxDD: r.normalMaxDD, normalWinRate: r.normalWinRate,
@@ -1000,6 +1011,7 @@ struct DCASimulatorView: View {
                     loadedLegs.append((leg.code, leg.name, leg.weight, leg.div, monthly))
                 }
             }
+            guard loadedLegs.count == preset.legs.count else { return nil }
             return ValuationDCAEngine.computePortfolioDCARun(
                 legs: loadedLegs,
                 perPeriodAmount: budget,
@@ -1090,9 +1102,11 @@ struct DCASimulatorView: View {
                     onSelect: { code, name, klineSym in
                         selectedCode = code
                         selectedName = name
-                        if klineSym != selectedKlineSymbol {
+                        let resolved = availableIndices.contains { $0.code.uppercased() == code.uppercased() } ? resolveKlineSymbol(for: code) : klineSym
+                        if resolved != selectedKlineSymbol {
                             loadedBars = []
-                            selectedKlineSymbol = klineSym
+                            cachedSimResult = nil
+                            selectedKlineSymbol = resolved
                         }
                         activeSheet = nil
                     }
@@ -1157,7 +1171,7 @@ struct DCASimulatorView: View {
                             code: it.code,
                             name: it.name,
                             etfSymbol: ValuationDCAEngine.profile(for: it).primaryEtfSymbol ?? "",
-                            baseMonthlyAmount: perPeriodAmount * (frequency == .monthly ? 1.0 : (frequency == .biweekly ? 2.0 : 4.0)),
+                            baseMonthlyAmount: perPeriodAmount * frequency.periodsPerYear / 12.0,
                             frequencyRaw: frequency.title
                         )
                         store.showToast("已加入我的定投计划：\(it.name)")
@@ -1291,7 +1305,7 @@ struct DCASimulatorView: View {
             }
 
             HStack(spacing: 12) {
-                Toggle("股息再投资", isOn: $includeDividend).font(.system(size: 11.5, weight: .semibold)).tint(theme.rawGreen)
+                Toggle("按当前股息率估算再投", isOn: $includeDividend).font(.system(size: 11.5, weight: .semibold)).tint(theme.rawGreen)
                 Toggle("万1实盘费率", isOn: $useRealFee).font(.system(size: 11.5, weight: .semibold)).tint(theme.blue)
             }
         }.radarCard()
@@ -1340,7 +1354,7 @@ struct DCASimulatorView: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("任意月份起投 · 历史滚动定投胜率矩阵", systemImage: "chart.bar.fill")
                 .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-            Text("验证「长期定投微笑曲线」：统计该标的史上每个月开始普通定投并坚持持有 N 年的真实正收益概率。")
+            Text("每月等额投入，在最后一笔的次月末估值，不计股息和费用。区间互有重叠，胜率为历史正收益占比。")
                 .font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
             HStack(spacing: 6) {
                 Text("持有期").frame(width: 56, alignment: .leading)
@@ -1366,6 +1380,9 @@ struct DCASimulatorView: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     Text("\(st.sampleCount)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted).frame(width: 36, alignment: .trailing)
                 }.padding(.vertical, 2)
+                Text("中间 50% 的收益区间 \(Fmt.signed(st.p25ReturnPct, digits: 1, suffix: "%")) 至 \(Fmt.signed(st.p75ReturnPct, digits: 1, suffix: "%")) · XIRR 中位 \(Fmt.signed(st.medianXIRR, digits: 1, suffix: "%"))")
+                    .font(.caption2.monospacedDigit()).foregroundStyle(theme.inkSecondary)
+                Divider().overlay(theme.hairline)
             }
         }.radarCard(padding: 13)
     }
@@ -1375,7 +1392,9 @@ struct DCASimulatorView: View {
         return VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("三曲线收益率对比 (\(res.periods) 期 · \(frequency.title))").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("信号滞后一期 · 现金按零收益 · 估值不足时参考价格分位。各策略投入不同，请同时比较实际投入、资金加权年化与最大回撤。")
+                .font(.caption).foregroundStyle(theme.inkSecondary).fixedSize(horizontal: false, vertical: true)
+            Text("三曲线收益率对比 (\(res.periods) 期 · \(frequency.title))").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                     Text(res.dateRangeText).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     HStack(spacing: 5) {
                         Image(systemName: res.isRealPrice ? "checkmark.seal.fill" : "waveform.path")
@@ -1504,7 +1523,7 @@ struct DCASimulatorView: View {
 
             HStack(spacing: 12) {
                 Toggle("年度动态再平衡", isOn: $portRebalanceAnnual).font(.system(size: 11.5, weight: .semibold)).tint(theme.rawGreen)
-                Toggle("股息再投资", isOn: $includeDividend).font(.system(size: 11.5, weight: .semibold)).tint(theme.blue)
+                Toggle("按当前股息率估算再投", isOn: $includeDividend).font(.system(size: 11.5, weight: .semibold)).tint(theme.blue)
             }
         }.radarCard(padding: 13)
 
@@ -1672,7 +1691,7 @@ private struct DCATargetPickerSheet: View {
 
     private var popularEva: [EvaItem] {
         let items = store.data?.eva.items ?? []
-        let hotCodes = ["SH000300", "SZ399006", "SH000905", "SH000852", "SH000016", "SH000688", "BJ899050", "SH000922", "NDX", "SPX", "HSI", "HSTECH"]
+        let hotCodes = ["SH000300", "SZ399006", "SH000905", "SH000852", "SH000016", "SH000688", "BJ899050", "SH000922", "NDX", "SP500", "HKHSI", "HKHSTECH"]
         var out: [EvaItem] = []
         for c in hotCodes {
             if let it = items.first(where: { $0.code.uppercased() == c }) { out.append(it) }
@@ -1779,7 +1798,13 @@ private struct DCATargetPickerSheet: View {
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 lookingUp = !q.isEmpty
                 hits = []
-                let found = await PinyinSearchEngine.shared.lookup(q, historical: true)
+                let eva = store.data?.eva.items ?? []
+                let found = await Task.detached(priority: .userInitiated) {
+                    PinyinSearchEngine.shared.search(query: q, evaItems: eva, limit: 100).filter {
+                        if $0.kind == .catalog { return FullHistoryKlineLoader.tencentSymbol(forCatalogId: $0.symbol) != nil }
+                        return [.stock, .etf, .valuation, .flagship].contains($0.kind)
+                    }
+                }.value
                 guard !Task.isCancelled else { return }
                 hits = found
                 lookingUp = false

@@ -164,7 +164,7 @@ enum AlertBackgroundScheduler {
     }
 }
 
-// MARK: - v13.0 三层真通知：每日定时日历推送（杀进程必达）× 勿扰时段 × 可选 Webhook 7×24 真推送
+// MARK: - v13.0 日历提醒、勿扰时段与客户端 Webhook
 
 struct AlertPushPreferences: Codable, Equatable {
     var morningBriefEnabled: Bool = false   // 工作日 09:20 开盘前晨报提醒
@@ -194,7 +194,7 @@ enum AlertScheduleManager {
         return h >= prefs.quietStartHour || h < prefs.quietEndHour
     }
 
-    static func syncDailyCalendarNotifications(prefs: AlertPushPreferences, dcaSummary: String) {
+    static func syncDailyCalendarNotifications(prefs: AlertPushPreferences) {
         let center = UNUserNotificationCenter.current()
         var removeIds: [String] = []
         for wd in weekdays {
@@ -202,6 +202,7 @@ enum AlertScheduleManager {
             removeIds.append("\(dcaPrefix)\(wd)")
             removeIds.append("\(closePrefix)\(wd)")
         }
+        UserDefaults.standard.removeObject(forKey: "gc.schedule.error")
         center.removePendingNotificationRequests(withIdentifiers: removeIds)
 
         let shTz = TimeZone(identifier: "Asia/Shanghai") ?? .current
@@ -220,7 +221,11 @@ enum AlertScheduleManager {
                 content.userInfo = ["assetId": route, "symbol": route, "market": "MACRO"]
                 let trig = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
                 let req = UNNotificationRequest(identifier: "\(prefix)\(wd)", content: content, trigger: trig)
-                center.add(req) { _ in }
+                center.add(req) { error in
+                    if let error {
+                        UserDefaults.standard.set(error.localizedDescription, forKey: "gc.schedule.error")
+                    }
+                }
             }
         }
 
@@ -233,7 +238,7 @@ enum AlertScheduleManager {
             )
         }
         if prefs.dcaWindowEnabled {
-            let bodyText = dcaSummary.isEmpty ? "尾盘 14:40 是指数定投最佳观察窗口，点击查看实时估值温度倍率。" : dcaSummary
+            let bodyText = "打开观潮核对估值日期、计划预算及本期是否已打卡。"
             schedule(
                 prefix: dcaPrefix, hour: 14, minute: 40,
                 title: "观潮尾盘定投窗口 · 14:40",
@@ -262,8 +267,8 @@ enum AlertWebhookDispatcher {
 
     static func send(urlString: String, title: String, body: String) async -> (ok: Bool, detail: String) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = URL(string: trimmed), let host = url.host?.lowercased(), url.scheme == "https" || url.scheme == "http" else {
-            return (false, "Webhook 地址无效，请输入 http(s):// 开头的完整地址")
+        guard !trimmed.isEmpty, let url = URL(string: trimmed), let host = url.host?.lowercased(), url.scheme == "https" else {
+            return (false, "Webhook 地址无效，请输入 https:// 开头的完整地址")
         }
 
         var req = URLRequest(url: url)
@@ -289,14 +294,50 @@ enum AlertWebhookDispatcher {
         req.httpBody = jsonData
 
         do {
-            let (_, resp) = try await session.data(for: req)
+            let (data, resp) = try await session.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if (200...299).contains(code) {
-                return (true, "推送成功 (HTTP \(code))")
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let value = (obj["errcode"] ?? obj["code"] ?? obj["StatusCode"]) as? NSNumber
+                    if let value, value.intValue != 0 && value.intValue != 200 {
+                        return (false, "服务拒收 · 错误码 \(value.intValue)")
+                    }
+                }
+                return (true, "服务已受理 (HTTP \(code))")
             }
             return (false, "服务端返回异常 HTTP \(code)")
         } catch {
             return (false, "网络发送失败：\(error.localizedDescription)")
         }
+    }
+}
+
+enum QuoteClock {
+    // 腾讯 A 股、港股、美股的时间字段分别使用紧凑日期、斜杠和美东当地时间。
+    static func parse(_ raw: String, us: Bool = false) -> Date? {
+        let digits = raw.filter(\.isNumber)
+        guard digits.count == 14 || digits.count == 8 else { return nil }
+        let values = Array(digits)
+        func part(_ start: Int, _ end: Int) -> Int? {
+            Int(String(values[start..<end]))
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: us ? "America/New_York" : "Asia/Shanghai") ?? .current
+        var dc = DateComponents()
+        dc.year = part(0,4)
+        dc.month = part(4,6)
+        dc.day = part(6,8)
+        if digits.count == 14 {
+            dc.hour = part(8,10)
+            dc.minute = part(10,12)
+            dc.second = part(12,14)
+        }
+        guard dc.isValidDate(in: cal) else { return nil }
+        return cal.date(from: dc)
+    }
+
+    static func usable(_ date: String, days: Double) -> Bool {
+        guard let stamp = parse(String(date.prefix(10))) else { return false }
+        return (-300...days * 86400).contains(-stamp.timeIntervalSinceNow)
     }
 }

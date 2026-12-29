@@ -125,6 +125,8 @@ struct StrategyComparisonRow: Identifiable {
     let winRate: Double
     let closedCount: Int
     let nextDaySignal: String
+    let holdout: Double?
+    let stressed: Double
     let compositeRankScore: Double
     var id: String { strategy.rawValue }
 }
@@ -557,7 +559,10 @@ enum BacktestEngine {
             let calScore = min(3.0, max(-2.0, r.calmar ?? 0)) * 18.0
             let alphaScore = min(80.0, max(-50.0, alpha)) * 0.45
             let ddPenalty = min(50.0, abs(r.maxDd)) * 0.35
-            let composite = shScore + calScore + alphaScore - ddPenalty
+            let friction = min(30.0, max(0, r.totalRet - r.stressReturn))
+            let validation = min(2, max(-2, r.outOfSampleSharpe ?? 0)) * 10
+            let smallSample = Double(max(0, 6 - r.closedCount)) * 4
+            let composite = shScore + calScore + alphaScore + validation - ddPenalty - friction - smallSample
             rows.append(StrategyComparisonRow(
                 strategy: st,
                 totalRet: r.totalRet,
@@ -568,9 +573,13 @@ enum BacktestEngine {
                 winRate: r.winRate,
                 closedCount: r.closedCount,
                 nextDaySignal: r.nextDaySignal,
+                holdout: r.outOfSampleRet, stressed: r.stressReturn,
                 compositeRankScore: composite
             ))
         }
-        return rows.sorted { $0.compositeRankScore > $1.compositeRankScore }
+        return rows.sorted {
+            if ($0.closedCount == 0) != ($1.closedCount == 0) { return $0.closedCount > 0 }
+            return $0.compositeRankScore == $1.compositeRankScore ? $0.id < $1.id : $0.compositeRankScore > $1.compositeRankScore
+        }
     }
 }

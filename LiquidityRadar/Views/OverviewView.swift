@@ -60,7 +60,7 @@ struct OverviewView: View {
             guard !Task.isCancelled else { return }
             latestRegime = reg
         }
-        .task(id: store.universalWatchlist.count) {
+        .task(id: store.universalWatchlist.map(\.key)) {
             let nonCatalog = store.universalWatchlist.filter { $0.kind == .stock || $0.kind == .etf || $0.kind == .global }.prefix(12)
             guard !nonCatalog.isEmpty else {
                 watchOfflinePrices = [:]

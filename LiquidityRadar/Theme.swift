@@ -99,7 +99,7 @@ struct RadarThemeTokens: Equatable {
         case .midnight:  return Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.11)
         case .emerald:   return Color(red: 52/255, green: 211/255, blue: 153/255).opacity(0.10)
         case .ivory:     return Color(red: 218/255, green: 204/255, blue: 184/255).opacity(0.18)
-        case .alpine:    return Color(red: 0/255, green: 122/255, blue: 255/255).opacity(0.05)
+        case .alpine:    return Color(red: 0/255, green: 99/255, blue: 210/255).opacity(0.05)
         }
     }
 
@@ -233,7 +233,7 @@ struct RadarThemeTokens: Equatable {
         case .midnight:  return Color(red: 112/255, green: 138/255, blue: 174/255)
         case .emerald:   return Color(red: 112/255, green: 146/255, blue: 132/255)
         case .ivory:     return Color(red: 128/255, green: 115/255, blue: 102/255)
-        case .alpine:    return Color(red: 110/255, green: 110/255, blue: 115/255)
+        case .alpine:    return Color(red: 96/255, green: 96/255, blue: 102/255)
         }
     }
 
@@ -244,7 +244,7 @@ struct RadarThemeTokens: Equatable {
         case .midnight:  return Color(red: 56/255, green: 189/255, blue: 248/255)
         case .emerald:   return Color(red: 46/255, green: 229/255, blue: 157/255)
         case .ivory:     return Color(red: 184/255, green: 50/255, blue: 39/255)
-        case .alpine:    return Color(red: 0/255, green: 122/255, blue: 255/255) // Apple systemBlue light
+        case .alpine:    return Color(red: 0/255, green: 99/255, blue: 210/255) // Apple systemBlue light
         }
     }
 
@@ -255,7 +255,7 @@ struct RadarThemeTokens: Equatable {
     var rawRed: Color {
         switch mode {
         case .pureBlack: return Color(red: 255/255, green: 69/255, blue: 58/255)  // Apple systemRed dark #FF453A
-        case .alpine:    return Color(red: 255/255, green: 59/255, blue: 48/255)  // Apple systemRed light #FF3B30
+        case .alpine:    return Color(red: 198/255, green: 39/255, blue: 34/255)  // Apple systemRed light #FF3B30
         default:
             return isDark ? Color(red: 242/255, green: 92/255, blue: 84/255)
                           : Color(red: 196/255, green: 43/255, blue: 35/255)
@@ -265,7 +265,7 @@ struct RadarThemeTokens: Equatable {
     var rawGreen: Color {
         switch mode {
         case .pureBlack: return Color(red: 48/255, green: 209/255, blue: 88/255)  // Apple systemGreen dark #30D158
-        case .alpine:    return Color(red: 52/255, green: 199/255, blue: 89/255)  // Apple systemGreen light #34C759
+        case .alpine:    return Color(red: 0/255, green: 122/255, blue: 64/255)  // Apple systemGreen light #34C759
         default:
             return isDark ? Color(red: 40/255, green: 207/255, blue: 146/255)
                           : Color(red: 15/255, green: 130/255, blue: 84/255)
@@ -461,11 +461,12 @@ private enum AmbientBackdropImageCache {
 }
 
 struct AmbientCanvasBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.radarTheme) private var theme
 
     var body: some View {
-        if theme.mode == .pureBlack {
-            Color.black.ignoresSafeArea()
+        if theme.mode == .pureBlack || theme.mode == .alpine || reduceTransparency {
+            theme.bg.ignoresSafeArea()
         } else {
             Image(uiImage: AmbientBackdropImageCache.image(for: theme))
                 .resizable()
@@ -476,6 +477,8 @@ struct AmbientCanvasBackground: View {
 }
 
 struct RadarCardModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.radarTheme) private var theme
     var padding: CGFloat = 15
     var highlight: Bool = false
@@ -486,7 +489,13 @@ struct RadarCardModifier: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         let borderWidth: CGFloat = highlight ? 1.1 : (isAppleNative ? 0.5 : 0.85)
         let effectivePad: CGFloat = (theme.compactDensity && padding > 6) ? max(8, padding * 0.78) : padding
-        content
+        if isAppleNative || reduceTransparency || contrast == .increased {
+            content.padding(effectivePad)
+                .background(shape.fill(theme.card))
+                .overlay(shape.strokeBorder(highlight ? theme.accent : theme.ink.opacity(contrast == .increased ? 0.42 : 0.09),
+                                            lineWidth: highlight || contrast == .increased ? 1 : 0.5))
+        } else {
+            content
             .padding(effectivePad)
             .background(
                 shape.fill(theme.glassTint)
@@ -505,6 +514,7 @@ struct RadarCardModifier: ViewModifier {
                         )
                     )
             )
+        }
     }
 }
 

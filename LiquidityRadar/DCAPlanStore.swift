@@ -20,7 +20,7 @@ final class DCAPlanStore: ObservableObject {
         if let rawR = UserDefaults.standard.data(forKey: recordsKey),
            let decodedR = try? JSONDecoder().decode([DCAExecutionRecord].self, from: rawR) {
             records = decodedR
-        }
+        } else { records = UserDataVault.shared.loadVault()?.executions ?? [] }
         if let rawP = UserDefaults.standard.data(forKey: plansKey),
            let decodedP = try? JSONDecoder().decode([DCAPlanItem].self, from: rawP) {
             plans = decodedP
@@ -36,10 +36,10 @@ final class DCAPlanStore: ObservableObject {
         if let encP = try? JSONEncoder().encode(plans) {
             UserDefaults.standard.set(encP, forKey: plansKey)
         }
-        if let encR = try? JSONEncoder().encode(Array(records.prefix(240))) {
+        if let encR = try? JSONEncoder().encode(records) {
             UserDefaults.standard.set(encR, forKey: recordsKey)
         }
-        UserDataVault.shared.updateVault(dcaPlans: plans)
+        UserDataVault.shared.updateVault(dcaPlans: plans, executions: records)
     }
 
     func addOrUpdatePlan(
@@ -51,11 +51,12 @@ final class DCAPlanStore: ObservableObject {
         riskProfileRaw: String = "均衡标准",
         paydayDay: Int = 15
     ) {
+        guard (0.01...1e10).contains(baseMonthlyAmount) else { return }
         let normCode = code.uppercased()
         if let idx = plans.firstIndex(where: { $0.code.uppercased() == normCode }) {
             plans[idx].name = name
             if !etfSymbol.isEmpty { plans[idx].etfSymbol = etfSymbol }
-            plans[idx].baseMonthlyAmount = max(100, baseMonthlyAmount)
+            plans[idx].baseMonthlyAmount = baseMonthlyAmount
             plans[idx].frequencyRaw = frequencyRaw
             plans[idx].riskProfileRaw = riskProfileRaw
             plans[idx].paydayDay = min(28, max(1, paydayDay))
@@ -65,7 +66,7 @@ final class DCAPlanStore: ObservableObject {
                 code: normCode,
                 name: name,
                 etfSymbol: etfSymbol,
-                baseMonthlyAmount: max(100, baseMonthlyAmount),
+                baseMonthlyAmount: baseMonthlyAmount,
                 frequencyRaw: frequencyRaw,
                 riskProfileRaw: riskProfileRaw,
                 paydayDay: min(28, max(1, paydayDay)),
@@ -82,7 +83,7 @@ final class DCAPlanStore: ObservableObject {
                 code: slot.report.item.code,
                 name: slot.report.item.name,
                 etfSymbol: etfSym,
-                baseMonthlyAmount: max(500, slot.monthlyAmount),
+                baseMonthlyAmount: slot.monthlyAmount,
                 frequencyRaw: "每月",
                 riskProfileRaw: "均衡标准",
                 paydayDay: 15
@@ -97,15 +98,19 @@ final class DCAPlanStore: ObservableObject {
         multiplier: Double,
         syncToLedger: Bool = false,
         latestPrice: Double = 0,
+        shares: Double = 0,
         note: String = ""
-    ) {
-        guard amount > 0 else { return }
-        let today = FastDateFmt.ymd()
-        if let idx = plans.firstIndex(where: { $0.id == plan.id }) {
-            plans[idx].totalExecutedCount += 1
-            plans[idx].totalExecutedAmount += amount
-            plans[idx].lastExecutedDate = today
+    ) -> Bool {
+        guard amount.isFinite, amount > 0, amount <= 1e10, let idx = plans.firstIndex(of: plan), plan.enabled else { return false }
+        let today = FastDateFmt.ymdShanghai()
+        guard !PlanCalendar.completed(plan, today: today) else { return false }
+        if syncToLedger {
+            guard !plan.etfSymbol.isEmpty, latestPrice > 0, shares > 0, shares.rounded() == shares,
+                  abs(latestPrice * shares - amount) < 0.01 else { return false }
         }
+        plans[idx].totalExecutedCount += 1
+        plans[idx].totalExecutedAmount += amount
+        plans[idx].lastExecutedDate = today
         records.insert(DCAExecutionRecord(
             planId: plan.id,
             code: plan.code,
@@ -116,19 +121,18 @@ final class DCAPlanStore: ObservableObject {
             multiplier: multiplier,
             note: note
         ), at: 0)
-        if records.count > 240 { records = Array(records.prefix(240)) }
         if syncToLedger && !plan.etfSymbol.isEmpty && latestPrice > 0 {
-            let estShares = max(100, (amount / latestPrice / 100.0).rounded() * 100.0)
             PortfolioLedgerStore.shared.quickAdd(
                 symbol: plan.etfSymbol,
                 name: plan.name,
                 market: "ETF",
                 cost: latestPrice,
-                shares: estShares,
+                shares: shares,
                 note: "定投打卡 \(today) (\(String(format: "%.1f", temperature))°)"
             )
         }
         save()
+        return true
     }
 
     func togglePlan(id: String) {
@@ -147,7 +151,8 @@ final class DCAPlanStore: ObservableObject {
         save()
     }
 
-    func replaceAllPlans(_ items: [DCAPlanItem]) {
+    func replaceAllPlans(_ items: [DCAPlanItem], executions: [DCAExecutionRecord] = []) {
+        if !executions.isEmpty { records = executions }
         plans = items
         save()
     }
@@ -157,18 +162,18 @@ final class DCAPlanStore: ObservableObject {
         guard let eva = eva else { return ([], 0) }
         var out: [(DCAPlanItem, Double, Double, Double, String)] = []
         var total = 0.0
+        let fresh = QuoteClock.usable(eva.date, days: 7)
+        let today = FastDateFmt.ymdShanghai()
         for p in plans where p.enabled {
             let freq = DCAFrequency(rawValue: p.frequencyRaw) ?? .monthly
             let risk = DCARiskProfile(rawValue: p.riskProfileRaw) ?? .balanced
-            if let evaIt = eva.items.first(where: { $0.code.caseInsensitiveCompare(p.code) == .orderedSame }) {
+            if fresh, let evaIt = eva.items.first(where: { $0.code.caseInsensitiveCompare(p.code) == .orderedSame }), evaIt.pe > 0 || evaIt.pb > 0 {
                 let rep = ValuationDCAEngine.analyze(item: evaIt, snapshot: snapshot)
                 let calc = ValuationDCAEngine.computePlan(report: rep, baseMonthlyBudget: p.baseMonthlyAmount, frequency: freq, riskProfile: risk)
                 out.append((p, rep.temperature, calc.recommendedMultiplier, calc.perPeriodAmount, rep.stage.title))
-                total += calc.perPeriodAmount
+                if !PlanCalendar.completed(p, today: today) { total += calc.perPeriodAmount }
             } else {
-                let basePer = (p.baseMonthlyAmount / freq.periodsPerMonth).rounded()
-                out.append((p, 50.0, 1.0, basePer, "待估值"))
-                total += basePer
+                out.append((p, 0, 0, 0, "待估值"))
             }
         }
         return (out, total)

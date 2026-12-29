@@ -24,6 +24,10 @@ struct StrategyBacktestView: View {
     @State private var barsRevision: Int = 0
     @State private var result: StrategyBacktestResult? = nil
     @State private var comparisonRows: [StrategyComparisonRow] = []
+    @State private var lastArenaKey = ""
+    private var arenaKey: String {
+        "\(selectedSymbol)|\(horizon.rawValue)|\(feeBps)|\(slipBps)|\(useATRStop)|\(barsRevision)|\(bars.count)"
+    }
     @State private var showArena: Bool = true
     @State private var btChartMode: Int = 0 // 0=净值曲线, 1=价格与买卖点
     @State private var showPicker: Bool = false
@@ -236,11 +240,11 @@ struct StrategyBacktestView: View {
                     if let isR = res.inSampleRet, let oosR = res.outOfSampleRet {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Label("Walk-Forward 样本内外稳健度校验", systemImage: "checkmark.seal.fill")
+                                Label("固定策略 · 前后段对照", systemImage: "checkmark.seal.fill")
                                     .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
                                 Spacer()
                                 let robust = (res.outOfSampleSharpe ?? -9) >= 0.3 && oosR > 0
-                                Text(robust ? "样本外稳健" : "留意参数衰减")
+                                Text(robust ? "后段为正" : "留意后段风险")
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(robust ? theme.rawGreen : theme.orange)
                                     .padding(.horizontal, 7).padding(.vertical, 2.5)
@@ -292,7 +296,7 @@ struct StrategyBacktestView: View {
                                 withAnimation(RadarMotion.snappy) { showArena.toggle() }
                             } label: {
                                 HStack {
-                                    Label("全 11 策略同台 PK 排行榜（点击秒切）", systemImage: "trophy.fill")
+                                    Label("11 策略 · 风险与成本对照", systemImage: "trophy.fill")
                                         .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
                                     Spacer()
                                     Image(systemName: showArena ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.accent)
@@ -300,6 +304,8 @@ struct StrategyBacktestView: View {
                             }.buttonStyle(.plain)
 
                             if showArena {
+                                Text("排序综合夏普、回撤、超额和后段表现，对高滑点损耗及少于 6 笔的样本扣分。后段参与排名，不构成独立验证。")
+                                    .font(.caption).foregroundStyle(theme.inkSecondary)
                                 ForEach(Array(comparisonRows.enumerated()), id: \.element.id) { idx, row in
                                     let active = row.strategy == strategy
                                     Button {
@@ -316,6 +322,8 @@ struct StrategyBacktestView: View {
                                                 Text(row.strategy.rawValue)
                                                     .font(.system(size: 12.5, weight: active ? .heavy : .bold))
                                                     .foregroundStyle(active ? theme.accent : theme.ink)
+                                                Text("后段 \(Fmt.signed(row.holdout, digits: 1, suffix: "%")) · 高滑点 \(Fmt.signed(row.stressed, digits: 1, suffix: "%"))")
+                                                    .font(.caption2.monospacedDigit()).foregroundStyle(theme.inkSecondary)
                                                 Text("夏普 \(Fmt.num(row.sharpe, digits: 2)) · 回撤 \(Fmt.num(row.maxDd, digits: 1))% · \(row.closedCount)笔")
                                                     .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                             }
@@ -426,6 +434,8 @@ struct StrategyBacktestView: View {
         .task(id: computeKey) {
             insufficientKey = nil
             let requestedKey = computeKey
+            let comparisonKey = arenaKey
+            let savedArena = comparisonKey == lastArenaKey ? comparisonRows : []
             let curBars = bars
             let curStrat = strategy
             let curHor = horizon
@@ -434,6 +444,8 @@ struct StrategyBacktestView: View {
             let curStop = useATRStop
             guard !curBars.isEmpty else { result = nil; return }
             result = nil
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            guard !Task.isCancelled else { return }
             let computed = await Task.detached(priority: .userInitiated) { () -> (StrategyBacktestResult?, [StrategyComparisonRow]) in
                 let single = BacktestEngine.runBacktest(
                     bars: curBars,
@@ -443,6 +455,7 @@ struct StrategyBacktestView: View {
                     useATRStop: curStop,
                     slippage: curSlip
                 )
+                if !savedArena.isEmpty { return (single, savedArena) }
                 let arena = BacktestEngine.compareAllStrategies(
                     bars: curBars,
                     horizon: curHor,
@@ -457,6 +470,7 @@ struct StrategyBacktestView: View {
                 if computed.0 == nil { insufficientKey = requestedKey }
                 self.result = computed.0
                 self.comparisonRows = computed.1
+                self.lastArenaKey = comparisonKey
             }
         }
         .sheet(isPresented: $showPicker) {

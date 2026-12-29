@@ -35,7 +35,10 @@ struct GlobalSearchSheet: View {
 
     private let semanticQuickChips: [(label: String, query: String)] = [
         ("低估指数", "低估"),
-        ("冰点抄底", "冰点"),
+        ("低波净流入", "低波 净流入"),
+        ("跑赢沪深300", "跑赢沪深300"),
+        ("低 PE 绩优", "低pe 绩优"),
+        ("冰点", "冰点"),
         ("双低转债", "双低"),
         ("高股息", "高股息"),
         ("北向重仓", "北向"),
@@ -199,7 +202,7 @@ struct GlobalSearchSheet: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(theme.accent)
-                        TextField("输入代码、名称或拼音缩写（如 zjky、gzmt、au）", text: $query)
+                        TextField("代码、拼音或组合词，如 银行 低波", text: $query)
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(theme.ink)
                             .autocorrectionDisabled()
@@ -434,7 +437,7 @@ struct GlobalSearchSheet: View {
 
         // 1.5 语义量化快搜标签（直连 40 表量化/估值/行业 RRG）
         VStack(alignment: .leading, spacing: 9) {
-            Label("量化语义快搜（直击低估/双低/北向/领涨）", systemImage: "sparkles")
+            Label("量化快搜 · 空格组合多个条件", systemImage: "sparkles")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(theme.blue)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -784,7 +787,7 @@ struct AlertCenterSheet: View {
                     // 顶部监控仪表盘（含真实通知权限诊断与前往系统设置入口）
                     alertDashboardCard
 
-                    // 三层真推送配置面板（工作日定时日历必达 · 夜间勿扰 · 7×24 Webhook）
+                    // 定时任务及触发转发
                     pushScheduleAndWebhookCard
 
                     // 一键快捷预警模板（含全A冰点 + 持仓止盈止损 + 定投计划温度）
@@ -901,13 +904,15 @@ struct AlertCenterSheet: View {
             }
             .task {
                 webhookDraft = store.alertPrefs.webhookURL
+                await store.checkNotificationChannels()
+                await store.hydrateAlertDBCache()
                 await store.refreshAlertQuotes()
             }
         }
     }
 
     private var alertDashboardCard: some View {
-        let hits = store.triggeredAlerts.count
+        let hits = store.triggeredAlertCount
         let activeCnt = store.alerts.filter(\.enabled).count
         let isDenied = (store.alertAuthStatus == .denied)
         return VStack(alignment: .leading, spacing: 10) {
@@ -924,7 +929,7 @@ struct AlertCenterSheet: View {
                         isRefreshing = true
                         await store.refreshAlertQuotes()
                         isRefreshing = false
-                        store.showToast("已实时拉取最新报价并完成预警检测")
+                        store.showToast("检测完成，过期或缺失数据不会触发")
                     }
                 } label: {
                     if isRefreshing {
@@ -955,7 +960,7 @@ struct AlertCenterSheet: View {
                     HStack(spacing: 5) {
                         Image(systemName: store.notificationsAuthorized ? "bell.badge.fill" : (isDenied ? "gearshape.fill" : "bell.slash"))
                             .foregroundStyle(store.notificationsAuthorized ? theme.rawGreen : (isDenied ? theme.rawRed : theme.orange))
-                        Text(store.notificationsAuthorized ? "系统推送已开启 · 点此实测横幅与声音" : (isDenied ? "系统已禁用通知 · 点此前往设置开启" : "点击开启系统手机推送通知"))
+                        Text(store.notificationsAuthorized ? "发送 5 秒测试通知 · 可锁屏验证" : (isDenied ? "系统已禁用通知 · 点此前往设置开启" : "点击开启系统手机推送通知"))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(theme.inkSecondary)
                     }
@@ -966,7 +971,17 @@ struct AlertCenterSheet: View {
                 .buttonStyle(.plain)
             }
 
-            Text("三层真通知：1) 工作日定时日历闹钟（杀进程必达） 2) 前台 60 秒+iOS 后台唤醒 3) Bark/飞书/钉钉/企微 Webhook 7×24 同步。")
+            HStack {
+                Text(store.notificationDiagnosis).font(.caption.monospacedDigit())
+                Spacer()
+                Button("系统设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }.font(.caption.bold())
+            }.foregroundStyle(theme.accent)
+            if !store.alertDeliveryStatus.isEmpty {
+                Text(store.alertDeliveryStatus).font(.caption).foregroundStyle(theme.inkSecondary)
+            }
+            Text("前台约每分钟核验行情，评分和 RSI 使用日线快照。后台由 iOS 决定唤醒时间，退出后不持续盯盘。定时通知独立运行，Webhook 仅在客户端执行时转发。")
                 .font(.system(size: 10))
                 .foregroundStyle(theme.inkMuted)
                 .lineSpacing(2)
@@ -988,7 +1003,7 @@ struct AlertCenterSheet: View {
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(theme.blue)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("定时提醒 · 勿扰 · 7×24 Webhook 推送")
+                        Text("定时提醒 · 勿扰 · 触发时转发")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(theme.ink)
                         Text("日历定时 \(activeSchedules)/3 · 夜间勿扰\(p.quietHoursEnabled ? "开" : "关") · Webhook \(hasWebhook ? "已配置" : "未配置")")
@@ -1007,7 +1022,7 @@ struct AlertCenterSheet: View {
                 Divider().overlay(theme.hairline)
 
                 VStack(spacing: 8) {
-                    Toggle("工作日 09:20 开盘晨报提醒（杀进程必达）", isOn: Binding(
+                    Toggle("周一至周五 09:20 开盘提醒（含节假日）", isOn: Binding(
                         get: { store.alertPrefs.morningBriefEnabled },
                         set: { val in
                             var n = store.alertPrefs; n.morningBriefEnabled = val
@@ -1046,10 +1061,15 @@ struct AlertCenterSheet: View {
                 Divider().overlay(theme.hairline)
 
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("第三方 Webhook 真推送（自动识别 Bark / 飞书 / 钉钉 / 企微）")
+                    ShareLink(item: store.exportMonitorRules()) {
+                        Label("导出独立盯盘规则", systemImage: "square.and.arrow.up")
+                    }.font(.subheadline)
+                    Text("仅含已启用的沪深北价格和涨跌幅条件。需在常开电脑配置观潮监控程序与 Bark，修改规则后重新导出。不包含持仓、备注或密钥。")
+                        .font(.caption).foregroundStyle(theme.inkSecondary)
+                    Text("App 内触发后转发到 Bark、飞书、钉钉或企微")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(theme.inkSecondary)
-                    TextField("https://api.day.app/你的Key/ 或 飞书/钉钉机器人URL", text: $webhookDraft)
+                    SecureField("https://api.day.app/你的Key/ 或 飞书/钉钉机器人URL", text: $webhookDraft)
                         .font(.system(size: 12, design: .monospaced))
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -1099,7 +1119,7 @@ struct AlertCenterSheet: View {
                     if !webhookFeedback.isEmpty {
                         Text(webhookFeedback)
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(webhookFeedback.contains("成功") || webhookFeedback.contains("保存") ? theme.rawGreen : theme.orange)
+                            .foregroundStyle(webhookFeedback.contains("受理") || webhookFeedback.contains("保存") ? theme.rawGreen : theme.orange)
                     }
                 }
             }
@@ -1127,7 +1147,7 @@ struct AlertCenterSheet: View {
             RadarEmptyStateView(
                 icon: "clock.badge.checkmark",
                 title: "暂无预警触发记录",
-                message: "当价格、日涨跌、估值温度或量化评分触及规则阈值时，系统会在此永久留痕并同步弹出手机通知。"
+                message: "当价格、日涨跌、估值温度或量化评分触及规则阈值时，保留最近 120 条记录，系统受理不代表用户已看到。"
             )
         } else {
             HStack {
@@ -1154,7 +1174,7 @@ struct AlertCenterSheet: View {
                             VStack(alignment: .leading, spacing: 2.5) {
                                 HStack(spacing: 6) {
                                     Text(rec.assetTitle).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                                    Text(rec.deliveredSystemNotification ? "已推送" : "仅内横幅")
+                                    Text(rec.deliveredSystemNotification ? "系统已受理" : "未提交系统")
                                         .font(.system(size: 9, weight: .bold))
                                         .foregroundStyle(rec.deliveredSystemNotification ? theme.rawGreen : theme.orange)
                                         .padding(.horizontal, 5).padding(.vertical, 1.5)
@@ -1395,7 +1415,7 @@ struct CreateAlertSheet: View {
         self.initialAssetId = initialAssetId
         self.editingAlert = editingAlert
         _selectedId = State(initialValue: editingAlert?.assetId ?? initialAssetId)
-        _selectedSymbol = State(initialValue: editingAlert?.symbol ?? initialAssetId)
+        _selectedSymbol = State(initialValue: editingAlert.flatMap { $0.symbol.isEmpty ? $0.assetId : $0.symbol } ?? initialAssetId)
         _selectedTitle = State(initialValue: editingAlert?.assetTitle ?? "")
         _selectedUnit = State(initialValue: editingAlert?.unit ?? "")
         _selectedMarket = State(initialValue: editingAlert?.market ?? "MACRO")
@@ -1410,22 +1430,23 @@ struct CreateAlertSheet: View {
 
     private func selectEntry(_ entry: OmniSearchEntry) {
         RadarHaptics.selection()
+        currentRsi14 = nil
+        currentQuantScore = nil
+        currentValue = nil
         if entry.kind == .valuation {
             selectedId = entry.code
             selectedSymbol = entry.code
             selectedTitle = entry.name
             selectedMarket = "EVA"
             selectedUnit = "°"
-            if !isEditing {
-                condition = .valTempBelow
-            }
+            if !condition.isValuationCondition { condition = .valTempBelow }
         } else {
             selectedId = entry.symbol
             selectedSymbol = entry.symbol
             selectedTitle = entry.name
             selectedMarket = entry.market
             selectedUnit = entry.kind == .catalog ? entry.currency : entry.currency
-            if !isEditing && condition.isValuationCondition {
+            if condition.isValuationCondition || condition.isRegimeCondition {
                 condition = .above
             }
         }
@@ -1515,6 +1536,7 @@ struct CreateAlertSheet: View {
             return ("", market, "¥", snap?.price, qScore, rsiVal, brVal)
         }.value
 
+        guard !Task.isCancelled, selectedSymbol == symbol else { return }
         if selectedTitle.isEmpty && !dbInfo.title.isEmpty { selectedTitle = dbInfo.title }
         if !dbInfo.market.isEmpty && (selectedMarket == "MACRO" || selectedMarket.isEmpty) { selectedMarket = dbInfo.market }
         if selectedUnit.isEmpty && !dbInfo.unit.isEmpty { selectedUnit = dbInfo.unit }
@@ -1524,6 +1546,7 @@ struct CreateAlertSheet: View {
 
         let targetMarket = selectedMarket.isEmpty ? market : selectedMarket
         await store.refreshLiveBatchQuotes(symbols: [(symbol, targetMarket)], force: true)
+        guard !Task.isCancelled, selectedSymbol == symbol else { return }
         if let live = store.liveQuote(for: symbol) {
             currentValue = live.price
         } else if let fp = fallbackPrice, fp > 0 {
@@ -1782,6 +1805,14 @@ struct CreateAlertSheet: View {
 
                     Button {
                         guard let val = Double(thresholdStr.trimmingCharacters(in: .whitespacesAndNewlines)), val.isFinite else { return }
+                        guard !selectedId.isEmpty, condition.isValuationCondition == (selectedMarket == "EVA"),
+                              condition.isRegimeCondition == (selectedMarket == "REGIME"),
+                              (!condition.isRsiCondition || currentRsi14 != nil),
+                              (!condition.isQuantCondition || currentQuantScore != nil),
+                              (!(condition.isValuationCondition || condition.isRegimeCondition || condition.isRsiCondition || condition.isQuantCondition) || (0...100).contains(val)) else {
+                            store.showToast("请检查标的是否支持该条件，温度和评分等阈值应在 0 到 100 之间")
+                            return
+                        }
                         let titleFinal = selectedTitle.isEmpty ? (store.asset(for: selectedId)?.title ?? selectedId) : selectedTitle
                         if let existing = editingAlert {
                             let updated = PriceAlert(
@@ -1825,6 +1856,8 @@ struct CreateAlertSheet: View {
             .task(id: searchQuery) {
                 let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !q.isEmpty else { searchHits = []; return }
+                try? await Task.sleep(nanoseconds: 110_000_000)
+                guard !Task.isCancelled else { return }
                 let evaSnap = store.data?.eva.items ?? []
                 let hits = await Task.detached(priority: .userInitiated) {
                     PinyinSearchEngine.shared.search(query: q, evaItems: evaSnap, tradableOnly: false, limit: 16)
@@ -2444,7 +2477,7 @@ struct ProSettingsSheet: View {
                                 PortfolioLedgerStore.shared.replaceAll(payload.positions)
                             }
                             if !payload.dcaPlans.isEmpty {
-                                DCAPlanStore.shared.replaceAllPlans(payload.dcaPlans)
+                                DCAPlanStore.shared.replaceAllPlans(payload.dcaPlans, executions: payload.executions)
                             }
                             if let go = payload.glassOpacity { glassOpacity = go }
                             if let th = payload.themeRaw { themeRaw = th }

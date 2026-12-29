@@ -22,6 +22,10 @@ struct AShareAlphaCenterView: View {
 
     // 自定义 5 因子权重实验台
     @State private var showCustomLab: Bool = false
+    @State private var observations: [String: RiskObservation] = [:]
+    @State private var minLiquidity = 0.0
+    @State private var requireInflow = false
+    @State private var diversify = true
     @State private var wValue: Double = 25
     @State private var wQuality: Double = 30
     @State private var wMomentum: Double = 15
@@ -44,7 +48,7 @@ struct AShareAlphaCenterView: View {
     }
 
     private var customWeightKey: String {
-        "\(showCustomLab)|\(Int(wValue))|\(Int(wQuality))|\(Int(wMomentum))|\(Int(wSmart))|\(Int(wSafety))|\(query)|\(allDeepPool.count)"
+        "\(showCustomLab)|\(Int(wValue))|\(Int(wQuality))|\(Int(wMomentum))|\(Int(wSmart))|\(Int(wSafety))|\(query)|\(allDeepPool.count)|\(requireInflow)|\(diversify)|\(minLiquidity)|\(tab)"
     }
 
     private let strategies = ["全部", "机构抱团", "绩优高增", "红利价值", "筹码集中", "盈利拐点", "多头突破", "超跌掘金", "现金奶牛", "高危排雷"]
@@ -95,6 +99,8 @@ struct AShareAlphaCenterView: View {
             if !didInit { didInit = true; tab = initialTab }
         }
         .task(id: reloadKey) {
+            if !query.isEmpty { try? await Task.sleep(nanoseconds: 140_000_000) }
+            guard !Task.isCancelled else { return }
             let curTab = tab, q = query, st = strategyTag, qs = quantSort, rq = rrgQuadrant, rs = rrgSort, cg = cfGrade
             if curTab == 0 {
                 let res = await Task.detached(priority: .userInitiated) {
@@ -135,18 +141,26 @@ struct AShareAlphaCenterView: View {
             }
         }
         .task(id: customWeightKey) {
-            guard showCustomLab else { return }
+            guard showCustomLab && tab == 0 else { return }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
             if allDeepPool.isEmpty {
                 let pool = await Task.detached(priority: .userInitiated) {
                     UniverseDB.shared.queryQuantDeepRadar(preset: "全部", query: "", minFScore: 0, maxIndustryPePct: 100, minSmartMoney: 0, onlySafe: false, sortBy: "alpha", limit: 6000)
                 }.value
                 guard !Task.isCancelled else { return }
+                let obs = await Task.detached(priority: .userInitiated) { UniverseDB.shared.riskObservations() }.value
+                guard !Task.isCancelled else { return }
+                observations = obs
                 allDeepPool = pool
+                return
             }
             let pool = allDeepPool
             let wV = wValue, wQ = wQuality, wM = wMomentum, wS = wSmart, wSafe = wSafety
             let qText = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let totalW = max(1.0, wV + wQ + wM + wS + wSafe)
+            let obs = observations, needFlow = requireInflow, capIndustry = diversify, minAmt = minLiquidity
+            let totalW = wV + wQ + wM + wS + wSafe
+            guard totalW > 0 else { customRanked = []; return }
             let ranked = await Task.detached(priority: .userInitiated) { () -> [(AShareQuantDeepItem, Double)] in
                 var out: [(AShareQuantDeepItem, Double)] = []
                 out.reserveCapacity(pool.count)
@@ -155,16 +169,29 @@ struct AShareAlphaCenterView: View {
                         let hay = "\(item.code) \(item.name) \(item.industry) \(item.catalystTags)".lowercased()
                         if !hay.contains(qText) { continue }
                     }
+                    let lens = obs[item.code]
+                    if minAmt > 0 && (lens?.amount ?? 0) < minAmt { continue }
+                    if needFlow && (lens?.net ?? 0) <= 0 { continue }
+                    if wSafe > 0 && lens == nil { continue }
                     let sVal = max(0.0, min(100.0, 100.0 - item.industryPePct))
                     let sQual = max(0.0, min(100.0, Double(item.piotroskiF) / 9.0 * 65.0 + item.industryRoePct * 0.35))
                     let sMom = max(0.0, min(100.0, 50.0 + item.mom12_1 * 0.55))
                     let sSmart = Double(item.smartMoneyScore)
-                    let sSafe = Double(item.eventCatalystScore)
+                    let sSafe = lens?.defense ?? 0
                     let score = (sVal * wV + sQual * wQ + sMom * wM + sSmart * wS + sSafe * wSafe) / totalW
                     out.append((item, (score * 10).rounded() / 10))
                 }
-                out.sort { $0.1 > $1.1 }
-                return Array(out.prefix(50))
+                out.sort { $0.1 == $1.1 ? $0.0.code < $1.0.code : $0.1 > $1.1 }
+                var sectors: [String: Int] = [:]
+                var selected: [(AShareQuantDeepItem, Double)] = []
+                for entry in out {
+                    let sector = entry.0.industry
+                    if capIndustry && sectors[sector, default: 0] >= 3 { continue }
+                    sectors[sector, default: 0] += 1
+                    selected.append(entry)
+                    if selected.count == 50 { break }
+                }
+                return selected
             }.value
             guard !Task.isCancelled else { return }
             customRanked = ranked
@@ -209,9 +236,12 @@ struct AShareAlphaCenterView: View {
                     weightSliderRow("盈利质量 (Piotroski F+ROE)", $wQuality, theme.accent)
                     weightSliderRow("价格动量 (12-1月趋势)", $wMomentum, theme.upRed)
                     weightSliderRow("聪明钱共振 (北向/机构/融资)", $wSmart, theme.purple)
-                    weightSliderRow("催化与排雷安全度", $wSafety, theme.blue)
+                    weightSliderRow("防御分位 (Beta / 尾损 / 下行波动)", $wSafety, theme.blue)
                 }
-                Text("后台实时加权横扫 5,504 股，Top 50 按自定义综合分实时排序：")
+                Toggle("每行业最多 3 只", isOn: $diversify).font(.subheadline)
+                Toggle("仅同日主力净流入", isOn: $requireInflow).font(.subheadline)
+                weightSliderRow("20 日成交额中位下限（约亿元）", $minLiquidity, theme.blue)
+                Text("风险样本 \(observations.count) 只 · 同步沪深300的近 120 日，至少 60 日。尾损为最差 5% 交易日的平均涨跌。资金为东财快照，缺失不视作流出。")
                     .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
             }
         }
@@ -219,7 +249,7 @@ struct AShareAlphaCenterView: View {
 
         if showCustomLab {
             if customRanked.isEmpty {
-                RadarLoadingSkeletonView(rows: 3, message: "正在实时计算 5,504 股自定义多因子评分…")
+                Text(allDeepPool.isEmpty ? "正在读取样本…" : "没有匹配结果，请放宽筛选或设置非零权重。").font(.callout).foregroundStyle(theme.inkMuted)
             } else {
                 LazyVStack(spacing: 8) {
                     ForEach(Array(customRanked.enumerated()), id: \.element.item.id) { idx, pair in
@@ -239,6 +269,9 @@ struct AShareAlphaCenterView: View {
                                         Text(r.code).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                                         Text(r.industry).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.blue)
                                             .padding(.horizontal, 5).padding(.vertical, 1.5).background(Capsule().fill(theme.blue.opacity(0.12)))
+                                    }
+                                    if let obs = observations[r.code] {
+                                        RiskReadout(obs: obs)
                                     }
                                     Text("F-\(r.piotroskiF) · 行业PE分位 \(Int(r.industryPePct))% · 聪明钱 \(r.smartMoneyScore) · 12-1动量 \(Fmt.signed(r.mom12_1, digits: 0, suffix: "%"))")
                                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
@@ -401,7 +434,7 @@ struct AShareAlphaCenterView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("多因子 Top-30 月度调仓回测 (Base 100)")
+                        Text("月度模拟 · 最多 30 只 · 起始 100")
                             .font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                         Text("2022–2026 全 A 股月度等权调仓 · 扣单边万5成本 · 对比沪深300")
                             .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
@@ -452,7 +485,7 @@ struct AShareAlphaCenterView: View {
                     miniStat("最大回撤", "\(Fmt.num(activeStrat.maxDD, digits: 1))%", theme.downGreen)
                     miniStat("月胜率", "\(Fmt.num(activeStrat.winRate, digits: 0))%", theme.rawGreen)
                 }
-                Text("注：纯价格/点时财报因子按 45 日披露滞后回测；Alpha 综合分与聪明钱含当期截面画像特征，供策略风格对照参考。")
+                Text("按月末收盘模拟，单边万五，空位持现金，缺报价按持平。财报按报告期滞后 36–125 天估算。限当前股票池，存在存续、复权与披露时点偏差。")
                     .font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
             }
             .radarCard(padding: 13, highlight: true)
@@ -462,7 +495,7 @@ struct AShareAlphaCenterView: View {
         VStack(alignment: .leading, spacing: 9) {
             Text("10 大机构因子横截面 IC 与 Q1→Q5 五分层年化收益")
                 .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-            Text("Rank IC > 0.03 且 ICIR > 0.30 代表具备显著统计选股能力；Q1(低分)→Q5(高分) 单调递增验证因子稳健。")
+            Text("IC 描述因子排名和下一月收益排名的相关性。各因子剔除缺失值，样本不同，历史相关性不代表未来表现。")
                 .font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
 
             ForEach(factorICRows) { f in
@@ -799,5 +832,18 @@ struct AShareAlphaCenterView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 6).padding(.vertical, 5.5)
         .liquidGlassInset(cornerRadius: 8)
+    }
+}
+
+private struct RiskReadout: View {
+    @Environment(\.radarTheme) private var theme
+    let obs: RiskObservation
+    var body: some View {
+        let flow = obs.net.map { Fmt.signed($0, digits: 0, suffix: "万") } ?? "—"
+        VStack(alignment: .leading, spacing: 2) {
+            Text("β \(Fmt.num(obs.beta, digits: 2))  ·  尾损 \(Fmt.signed(obs.tail, digits: 1, suffix: "%"))  ·  下行波动 \(Fmt.num(obs.downside, digits: 1))%")
+            Text("60 日超额 \(Fmt.signed(obs.excess, digits: 1, suffix: "%"))  ·  净流入 \(flow)")
+            Text("\(obs.day)  ·  防御分位 \(Fmt.num(obs.defense, digits: 0))  ·  日额约 \(Fmt.num(obs.amount, digits: 1)) 亿")
+        }.font(.caption2.monospacedDigit()).foregroundStyle(theme.inkSecondary)
     }
 }

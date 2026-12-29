@@ -144,7 +144,7 @@ jobs:
       - name: Generate Xcode project
         run: |
           xcodegen --version
-          APP_VER="13.0.${{ github.run_number }}"
+          APP_VER="13.1.${{ github.run_number }}"
           BUILD_NUM="$(date +%Y%m%d)${{ github.run_number }}"
           sed -i '' "s/CFBundleShortVersionString: \".*\"/CFBundleShortVersionString: \"${APP_VER}\"/" project.yml
           sed -i '' "s/CFBundleVersion: \".*\"/CFBundleVersion: \"${BUILD_NUM}\"/" project.yml
@@ -172,13 +172,13 @@ jobs:
           test -d "$APP_PATH"
           file "$APP_PATH/LiquidityRadar"
           lipo "$APP_PATH/LiquidityRadar" -verify_arch arm64
-          test "$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Info.plist")" = "13.0.${{ github.run_number }}"
+          test "$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Info.plist")" = "13.1.${{ github.run_number }}"
           test "$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Info.plist")" = "com.liquidityradar.app"
           cmp "$APP_PATH/titan_universe.db" LiquidityRadar/Resources/titan_universe.db
           cmp "$APP_PATH/baseline.json" LiquidityRadar/Resources/baseline.json
           ls -lh "$APP_PATH/baseline.json"
           ls -lh "$APP_PATH/titan_universe.db"
-          IPA_NAME="GuanChao-v13.0.${{ github.run_number }}.ipa"
+          IPA_NAME="GuanChao-v13.1.${{ github.run_number }}.ipa"
           rm -rf Payload "$IPA_NAME" LiquidityRadar-v8.0.0.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
@@ -189,15 +189,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v13.0.${{ github.run_number }}
-          name: "观潮 v13.0.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
-          body: "观潮 v13.0.${{ github.run_number }} APEX PRO 全面深度升级：1) A股数据库扩容至 40 张表（543.9万根K线），新增全市场因子IC实证、6大Top30实盘净值曲线、129申万行业RRG轮动与52指数历史温度前瞻胜率表；2) 智能指数定投升级至7大策略、微笑曲线、熊市压力体检、四象限组合回测与实盘定投打卡账本；3) 量化工作台新增5因子自定义权重实验、Walk-Forward样本外验证、月度收益热力矩阵与风险平价/最小波动配权；4) 预警中心升级三层真推送（工作日定时日历必达+后台轮询+Bark/飞书/钉钉/企微Webhook+RSI/全A宽度条件）；5) 全能搜索升级语义快搜、命中计数、关键词高亮与最近浏览；6) 升级 Apple 2列主题画廊、跟随iOS深浅色自动切换、极夜纯黑/iOS原生白精调与120Hz极致流畅度。IPA 未签名，覆盖安装前请先导出备份。"
+          tag_name: v13.1.${{ github.run_number }}
+          name: "观潮 v13.1.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
+          body: "观潮 v13.1.${{ github.run_number }} · 新增资金流与风险筛选，修订因子回测、定投再平衡及打卡账本。通知中心增加系统诊断与锁屏测试，优化搜索与原生深浅色主题。后台刷新由 iOS 调度，退出后持续盯盘须另配电脑端与 Bark。未签名，覆盖安装前请导出备份。"
           files: |
-            GuanChao-v13.0.${{ github.run_number }}.ipa
+            GuanChao-v13.1.${{ github.run_number }}.ipa
 
       - name: Auto-update 全能签 / AltStore Software Source (appstore.json)
         run: |
-          export APP_VER="13.0.${{ github.run_number }}"
+          export APP_VER="13.1.${{ github.run_number }}"
           export IPA_NAME="GuanChao-v${APP_VER}.ipa"
           export IPA_SIZE=$(stat -f%z "$IPA_NAME")
           export ISO_DATE=$(TZ=Asia/Shanghai date +"%Y-%m-%dT%H:%M:%S+08:00")
@@ -213,11 +213,11 @@ jobs:
           iso = os.environ["ISO_DATE"]
           sz = int(os.environ["IPA_SIZE"])
           desc = (
-              f"观潮 v{ver} APEX PRO 旗舰大版本更新\n"
-              "1. A股全库扩容至 40 张表（543.9万根K线），新增因子IC实证、Top30策略实盘曲线、129行业RRG四象限与52指数历史温度前瞻胜率，零数据闲置。\n"
-              "2. 智能定投升级 7 大策略 + 微笑曲线 + 熊市体检 + 四象限组合回测 + 实盘定投打卡账本。\n"
-              "3. 预警中心升级三层真通知（工作日定时日历必达/夜间勿扰/Bark飞书钉钉企微Webhook/RSI与全A宽度/一键持仓止盈止损）。\n"
-              "4. 升级全能语义搜索、Apple 2列主题画廊、跟随iOS深浅色自动切换与 120Hz 极致流畅度。覆盖前请先导出备份。"
+              f"观潮 v{ver} · 量化与定投更新\n"
+              "1. 43 张表，新增沪深北日线、资金流、风险分位与指数样本详情。\n"
+              "2. 修订因子模拟、定投再平衡与成本计算，打卡需确认实际成交，可备份明细。\n"
+              "3. 预警增加系统诊断、已受理记录、5 秒锁屏测试。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n"
+              "4. 增加组合快搜与无障碍显示优化。安装前请先导出备份。"
           )
           source = {
               "name": "观潮 · 官方专属软件源",
