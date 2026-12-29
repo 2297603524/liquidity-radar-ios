@@ -154,11 +154,7 @@ enum NationalTeamEngine {
         } else if hr < 9 {
             d = cal.date(byAdding: .day, value: wd == 2 ? -3 : -1, to: d) ?? d
         }
-        let fmt = DateFormatter()
-        fmt.calendar = cal
-        fmt.timeZone = cal.timeZone
-        fmt.dateFormat = "yyyy-MM-dd"
-        return fmt.string(from: d)
+        return FastDateFmt.ymdShanghai(d)
     }
 
     // MARK: - 1. 单次批量 + 三通道容错拉取 12 只国家队核心 ETF 实时官方份额

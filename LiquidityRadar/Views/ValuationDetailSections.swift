@@ -813,10 +813,12 @@ struct ValuationRiskChecklistCard: View {
 // MARK: - 8. 全市场 63 指数估值温度计 + 今日四象限黄金定投组合生成器（用于 MacroView 顶栏）
 
 struct MarketValuationPulseAndComboCard: View {
+    @EnvironmentObject private var store: MarketStore
     @Environment(\.radarTheme) private var theme
     let eva: EvaPack
     let snapshot: V5Snapshot?
     let onOpenIndex: (String) -> Void
+    var onOpenPortfolioDCA: (() -> Void)? = nil
 
     @State private var showComboDetail: Bool = true
     @State private var monthlyTotalBudget: Double = 5000
@@ -996,6 +998,33 @@ struct MarketValuationPulseAndComboCard: View {
                         .font(.system(size: 11))
                         .foregroundStyle(theme.inkSecondary)
                         .lineSpacing(2.5)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            RadarHaptics.medium()
+                            DCAPlanStore.shared.adoptRecommendedPortfolio(c)
+                            store.showToast("已将四象限组合（\(c.slots.count)只指数）加入我的定投计划")
+                        } label: {
+                            Label("一键采纳至定投计划", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(theme.onAccent)
+                                .frame(maxWidth: .infinity).padding(.vertical, 8.5)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(theme.rawGreen))
+                        }.buttonStyle(ScalePressStyle())
+
+                        if let onPort = onOpenPortfolioDCA {
+                            Button {
+                                RadarHaptics.light()
+                                onPort()
+                            } label: {
+                                Label("四象限组合回测", systemImage: "chart.xyaxis.line")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(theme.blue)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8.5)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(theme.blue.opacity(0.14)))
+                            }.buttonStyle(ScalePressStyle())
+                        }
+                    }
                 }
             }
         }
@@ -1010,5 +1039,205 @@ struct MarketValuationPulseAndComboCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9).padding(.vertical, 6)
         .liquidGlassInset(cornerRadius: 9)
+    }
+}
+
+// MARK: - 9. 历史同估值温度区间未来 1Y/3Y 真实胜率矩阵卡（来自 index_valuation_stats）
+
+struct HistoricalTempForwardReturnCard: View {
+    @Environment(\.radarTheme) private var theme
+    let indexName: String
+    let currentTemp: Double
+    let rows: [IndexValuationStatRow]
+
+    private var currentBucket: Int {
+        min(4, max(0, Int(currentTemp / 20.0)))
+    }
+
+    var body: some View {
+        let curRow = rows.first { $0.bucketIdx == currentBucket }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("历史同温实证 · 未来 1年 / 3年胜率", systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                Spacer()
+                Text("当前 \(Fmt.num(currentTemp, digits: 0))°")
+                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(theme.accent)
+                    .padding(.horizontal, 7).padding(.vertical, 2.5)
+                    .background(Capsule().fill(theme.accent.opacity(0.14)))
+            }
+
+            if let cr = curRow {
+                let winCol = cr.fwd1yWinRate >= 65 ? theme.rawGreen : (cr.fwd1yWinRate <= 40 ? theme.rawRed : theme.accent)
+                Text("历史上「\(indexName)」处于当前 \(cr.bucketLabel) 区间共 \(cr.sampleDays) 个交易日：往后持有 1 年正收益概率 \(Fmt.num(cr.fwd1yWinRate, digits: 1))%（中位 \(Fmt.signed(cr.fwd1yMedian, digits: 1, suffix: "%"))）\(cr.fwd3yWinRate >= 0 ? "，持有 3 年正收益概率 \(Fmt.num(cr.fwd3yWinRate, digits: 1))%（中位 \(Fmt.signed(cr.fwd3yMedian, digits: 1, suffix: "%"))）" : "")。")
+                    .font(.system(size: 11.8, weight: .medium))
+                    .foregroundStyle(winCol)
+                    .lineSpacing(2.6)
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .liquidGlassInset(cornerRadius: 10)
+            }
+
+            HStack(spacing: 4) {
+                Text("温度档").frame(width: 74, alignment: .leading)
+                Text("1年胜率").frame(maxWidth: .infinity, alignment: .trailing)
+                Text("1年中位").frame(maxWidth: .infinity, alignment: .trailing)
+                Text("3年胜率").frame(maxWidth: .infinity, alignment: .trailing)
+                Text("3年中位").frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+            Divider().overlay(theme.hairline)
+
+            ForEach(rows) { r in
+                let isCur = r.bucketIdx == currentBucket
+                HStack(spacing: 4) {
+                    HStack(spacing: 3) {
+                        if isCur { Circle().fill(theme.accent).frame(width: 5, height: 5) }
+                        Text(r.bucketLabel).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .font(.system(size: 10.5, weight: isCur ? .heavy : .semibold))
+                    .foregroundStyle(isCur ? theme.accent : theme.ink)
+                    .frame(width: 74, alignment: .leading)
+
+                    Text("\(Fmt.num(r.fwd1yWinRate, digits: 0))%")
+                        .font(.system(size: 10.8, weight: .bold, design: .monospaced))
+                        .foregroundStyle(r.fwd1yWinRate >= 65 ? theme.rawGreen : (r.fwd1yWinRate <= 40 ? theme.rawRed : theme.ink))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+
+                    Text(Fmt.signed(r.fwd1yMedian, digits: 1, suffix: "%"))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(r.fwd1yMedian >= 0 ? theme.upRed : theme.downGreen)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+
+                    Text(r.fwd3yWinRate >= 0 ? "\(Fmt.num(r.fwd3yWinRate, digits: 0))%" : "—")
+                        .font(.system(size: 10.8, weight: .bold, design: .monospaced))
+                        .foregroundStyle(r.fwd3yWinRate >= 70 ? theme.rawGreen : (r.fwd3yWinRate >= 0 && r.fwd3yWinRate <= 40 ? theme.rawRed : theme.inkMuted))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+
+                    Text(r.fwd3yWinRate >= 0 ? Fmt.signed(r.fwd3yMedian, digits: 1, suffix: "%") : "—")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(r.fwd3yWinRate >= 0 ? (r.fwd3yMedian >= 0 ? theme.upRed : theme.downGreen) : theme.inkMuted)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, isCur ? 6 : 0)
+                .background(RoundedRectangle(cornerRadius: 7).fill(isCur ? theme.accent.opacity(0.11) : Color.clear))
+            }
+        }
+        .radarCard(padding: 13)
+    }
+}
+
+// MARK: - 10. 我的实盘定投作战计划与每期打卡账本（自动按实时温度算扣款 + 同步持仓账本 + 一键温度预警）
+
+struct MyDCAExecutionPlanCard: View {
+    @EnvironmentObject private var store: MarketStore
+    @Environment(\.radarTheme) private var theme
+    @ObservedObject private var planStore = DCAPlanStore.shared
+    let eva: EvaPack
+    let snapshot: V5Snapshot?
+    let onOpenIndex: (String) -> Void
+
+    @State private var expanded: Bool = true
+    @State private var syncToLedger: Bool = true
+
+    var body: some View {
+        let calc = planStore.computeThisPeriodOutflow(eva: eva, snapshot: snapshot)
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(RadarMotion.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checklist.checked").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.rawGreen)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("我的定投作战计划 (\(planStore.plans.count)只)")
+                            .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                        Text(planStore.plans.isEmpty ? "点上方「采纳组合」或单指数页添加持久化定投清单" : "按今日实时温度：本期合计建议扣款 ¥\(Fmt.num(calc.totalSuggested, digits: 0))")
+                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(planStore.plans.isEmpty ? theme.inkMuted : theme.rawGreen)
+                    }
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.inkMuted)
+                }
+            }.buttonStyle(.plain)
+
+            if expanded && !planStore.plans.isEmpty {
+                HStack(spacing: 8) {
+                    Toggle("打卡同步至持仓账本", isOn: $syncToLedger)
+                        .font(.system(size: 11, weight: .semibold)).tint(theme.rawGreen)
+                    Button {
+                        RadarHaptics.light()
+                        store.generateDCAPlanAlerts(plans: planStore.plans)
+                    } label: {
+                        Label("设温度预警", systemImage: "bell.badge.plus")
+                            .font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.rawRed)
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(Capsule().fill(theme.rawRed.opacity(0.13)))
+                    }.buttonStyle(.plain)
+                }
+
+                VStack(spacing: 7) {
+                    ForEach(calc.items, id: \.plan.id) { row in
+                        let col = row.mult >= 1.2 ? theme.rawGreen : (row.mult <= 0.4 ? theme.rawRed : theme.accent)
+                        let todayDone = row.plan.lastExecutedDate == FastDateFmt.ymd()
+                        HStack(spacing: 8) {
+                            Button { onOpenIndex(row.plan.code) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(row.plan.name).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                                        Text("\(Fmt.num(row.temp, digits: 0))° · \(Fmt.num(row.mult, digits: 1))×")
+                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                                            .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+                                            .background(Capsule().fill(col.opacity(0.14)))
+                                    }
+                                    Text("基准 ¥\(Fmt.num(row.plan.baseMonthlyAmount, digits: 0))/月 · 已投 \(row.plan.totalExecutedCount) 期 (¥\(Fmt.num(row.plan.totalExecutedAmount / 10000.0, digits: 2))万)")
+                                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                }
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+
+                            Spacer(minLength: 4)
+
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(row.suggested <= 0 ? "暂停止盈" : "¥\(Fmt.num(row.suggested, digits: 0))")
+                                    .font(.system(size: 13, weight: .heavy, design: .monospaced)).foregroundStyle(col)
+                                HStack(spacing: 5) {
+                                    if row.suggested > 0 {
+                                        Button {
+                                            RadarHaptics.medium()
+                                            let px = store.liveQuote(for: row.plan.etfSymbol)?.price ?? 0
+                                            planStore.recordExecution(
+                                                plan: row.plan,
+                                                amount: row.suggested,
+                                                temperature: row.temp,
+                                                multiplier: row.mult,
+                                                syncToLedger: syncToLedger,
+                                                latestPrice: px
+                                            )
+                                            store.showToast("已打卡：\(row.plan.name) ¥\(Fmt.num(row.suggested, digits: 0))")
+                                        } label: {
+                                            Text(todayDone ? "今日已投" : "打卡")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(todayDone ? theme.inkMuted : theme.onAccent)
+                                                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                                                .background(Capsule().fill(todayDone ? theme.cardSecondary : theme.rawGreen))
+                                        }.buttonStyle(.plain)
+                                    }
+                                    Button {
+                                        RadarHaptics.light()
+                                        planStore.removePlan(id: row.plan.id)
+                                    } label: {
+                                        Image(systemName: "trash").font(.system(size: 10.5)).foregroundStyle(theme.rawRed.opacity(0.8))
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(9.5)
+                        .liquidGlassInset(cornerRadius: 10)
+                    }
+                }
+            }
+        }
+        .radarCard(padding: 13)
     }
 }

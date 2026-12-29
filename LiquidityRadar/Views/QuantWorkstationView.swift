@@ -11,7 +11,7 @@ struct SignalScannerView: View {
     var initialTag: String = "全部"
     var hidesDock: Bool = true
 
-    @State private var useDaily = true
+    @State private var scannerMode: Int = 1 // 0=日线评分, 1=A股全库36表雷达, 2=跨资产快照
     @State private var filterTag: String = "全部"
     @State private var sortMode: Int = 0 // 0=趋势得分, 1=20日动量, 2=RSI最低(超卖), 3=夏普最高
     @State private var catFilter: String = "全部"
@@ -56,11 +56,13 @@ struct SignalScannerView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 13) {
-                Picker("信号来源", selection: $useDaily) {
-                    Text("日线评分").tag(true)
-                    Text("跨资产快照").tag(false)
-                }.pickerStyle(.segmented)
-                if useDaily {
+                FluidSegmentedBar(
+                    options: [(1, "A股全库雷达"), (0, "日线评分"), (2, "跨资产快照")],
+                    selection: $scannerMode
+                )
+                if scannerMode == 1 {
+                    AShareDeepQuantRadarSection()
+                } else if scannerMode == 0 {
                     DailySignalList()
                 } else {
                     snapshotContent
@@ -78,7 +80,7 @@ struct SignalScannerView: View {
             if !didInit {
                 didInit = true
                 filterTag = initialTag
-                useDaily = initialTag == "全部"
+                scannerMode = initialTag == "全部" ? 1 : 2
             }
         }
     }
@@ -313,14 +315,300 @@ private struct DailySignalList: View {
     }
 }
 
+private struct AShareDeepQuantRadarSection: View {
+    @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.radarTheme) private var theme
 
-// MARK: - 2. 指数估值智能定投实验室（4大策略 × 真实ETF复权行情 × XIRR年化 × 止盈再平衡）
+    @State private var preset: String = "全维Alpha Top"
+    @State private var sortBy: String = "alpha"
+    @State private var query: String = ""
+    @State private var onlySafe: Bool = true
+    @State private var minFScore: Double = 0
+    @State private var rows: [AShareQuantDeepItem] = []
+    @State private var regimeDays: [AShareMarketRegimeDay] = []
+    @State private var regimeHorizon: Int = 180 // 120 / 250 / 500 / 1009
+    @State private var isLoading: Bool = true
+
+    private var regimeSignalStats: (iceDays: Int, iceMed20: Double, iceWin20: Double, hotDays: Int, hotMed20: Double) {
+        guard regimeDays.count >= 40 else { return (0, 0, 0, 0, 0) }
+        // regimeDays 按日期倒序，反转后 idx+20 即未来 20 个交易日
+        let asc = Array(regimeDays.reversed())
+        var iceF: [Double] = []
+        var hotF: [Double] = []
+        for i in 0..<(asc.count - 20) {
+            let p = asc[i].pctAboveMa20
+            let fwd = asc[i + 20].medianRet20d
+            if p <= 20.0 { iceF.append(fwd) }
+            else if p >= 80.0 { hotF.append(fwd) }
+        }
+        func med(_ a: [Double]) -> Double {
+            guard !a.isEmpty else { return 0 }
+            let s = a.sorted()
+            return s[s.count / 2]
+        }
+        let iceWin = iceF.isEmpty ? 0 : Double(iceF.filter { $0 > 0 }.count) / Double(iceF.count) * 100.0
+        return (iceF.count, med(iceF), iceWin, hotF.count, med(hotF))
+    }
+
+    private let presets = ["全维Alpha Top", "F-Score≥7质优", "聪明钱共振", "连季高增奶牛", "行业低估高息", "筹码连缩突破", "近期催化异动", "含转债正股"]
+
+    private var reloadKey: String {
+        "\(preset)|\(sortBy)|\(query)|\(onlySafe)|\(Int(minFScore))"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // 1. A股全市场宽度与体制卡（来自 5,414,487 根日K实时聚合表 a_share_market_regime）
+            if let latest = regimeDays.first {
+                let tagCol: Color = latest.regimeTag.contains("冰点") || latest.regimeTag.contains("底部") ? theme.rawGreen : (latest.regimeTag.contains("过热") ? theme.rawRed : (latest.regimeTag.contains("多头") || latest.regimeTag.contains("强势") ? theme.upRed : theme.accent))
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("A 股全市场宽度体制 (\(latest.dt))").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("活跃 \(latest.activeCount) 股 · 涨 \(latest.advCount) / 跌 \(latest.decCount) · 中位 \(Fmt.signed(latest.medianRet1d, digits: 2, suffix: "%"))")
+                                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer()
+                        Text(latest.regimeTag)
+                            .font(.system(size: 11, weight: .heavy))
+                            .foregroundStyle(tagCol)
+                            .padding(.horizontal, 9).padding(.vertical, 3.5)
+                            .background(Capsule().fill(tagCol.opacity(0.15)))
+                    }
+                    HStack(spacing: 7) {
+                        regimeMini("%站上MA20", "\(Fmt.num(latest.pctAboveMa20, digits: 1))%", latest.pctAboveMa20 <= 25 ? theme.rawGreen : (latest.pctAboveMa20 >= 75 ? theme.rawRed : theme.accent))
+                        regimeMini("%站上MA60", "\(Fmt.num(latest.pctAboveMa60, digits: 1))%", latest.pctAboveMa60 <= 25 ? theme.rawGreen : (latest.pctAboveMa60 >= 72 ? theme.rawRed : theme.blue))
+                        regimeMini("%站上MA250", "\(Fmt.num(latest.pctAboveMa250, digits: 1))%", latest.pctAboveMa250 <= 25 ? theme.rawGreen : theme.purple)
+                        regimeMini("涨跌停估", "\(latest.limitUpEst)/\(latest.limitDownEst)", theme.ink)
+                    }
+                    if regimeDays.count >= 20 {
+                        HStack(spacing: 5) {
+                            Text("全A宽度择时曲线").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.inkSecondary)
+                            Spacer()
+                            ForEach([(120, "半年"), (250, "1年"), (500, "2年"), (1010, "全量")], id: \.0) { cnt, lbl in
+                                let act = regimeHorizon == cnt
+                                Button {
+                                    RadarHaptics.selection()
+                                    regimeHorizon = cnt
+                                } label: {
+                                    Text(lbl).font(.system(size: 9.5, weight: act ? .bold : .medium))
+                                        .foregroundStyle(act ? theme.onAccent : theme.inkMuted)
+                                        .padding(.horizontal, 7).padding(.vertical, 3)
+                                        .background(Capsule().fill(act ? theme.accent : theme.cardSecondary))
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        let sliced = Array(regimeDays.prefix(regimeHorizon).reversed())
+                        let ma20Pts = sliced.map { TimePoint(dateStr: $0.dt, value: $0.pctAboveMa20) }.renderSampled(maxPoints: 140)
+                        let ma60Pts = sliced.map { TimePoint(dateStr: $0.dt, value: $0.pctAboveMa60) }.renderSampled(maxPoints: 140)
+                        Chart {
+                            RuleMark(y: .value("Ice", 20)).lineStyle(StrokeStyle(lineWidth: 0.7, dash: [3, 3])).foregroundStyle(theme.rawGreen.opacity(0.65))
+                            RuleMark(y: .value("Hot", 80)).lineStyle(StrokeStyle(lineWidth: 0.7, dash: [3, 3])).foregroundStyle(theme.rawRed.opacity(0.65))
+                            ForEach(ma20Pts) { pt in
+                                LineMark(x: .value("D", pt.date), y: .value("MA20", pt.value), series: .value("S", "MA20"))
+                                    .lineStyle(StrokeStyle(lineWidth: 1.9)).foregroundStyle(tagCol)
+                            }
+                            ForEach(ma60Pts) { pt in
+                                LineMark(x: .value("D", pt.date), y: .value("MA60", pt.value), series: .value("S", "MA60"))
+                                    .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [3, 2])).foregroundStyle(theme.blue.opacity(0.75))
+                            }
+                        }
+                        .chartYScale(domain: 0...100)
+                        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 8.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                        .chartYAxis { AxisMarks(position: .trailing, values: [20, 50, 80]) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 8.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                        .frame(height: 120)
+
+                        let st = regimeSignalStats
+                        if st.iceDays > 0 || st.hotDays > 0 {
+                            HStack(spacing: 6) {
+                                Text("历史冰点(≤20% · \(st.iceDays)日)：后20日胜率 \(Fmt.num(st.iceWin20, digits: 0))% / 中位 \(Fmt.signed(st.iceMed20, digits: 1, suffix: "%"))")
+                                    .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(theme.rawGreen)
+                                    .lineLimit(1).minimumScaleFactor(0.78)
+                            }
+                        }
+                    }
+                }.radarCard(padding: 13, highlight: true)
+            }
+
+            // 2. 筛选与 8 大深度策略预设
+            HStack(spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
+                    TextField("搜代码/名称/行业/标签/转债…", text: $query)
+                        .font(.system(size: 13)).foregroundStyle(theme.ink).autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.inkMuted) }
+                    }
+                }
+                .padding(.horizontal, 11).padding(.vertical, 8.5)
+                .liquidGlassInset(cornerRadius: 11)
+
+                Button {
+                    RadarHaptics.selection()
+                    onlySafe.toggle()
+                } label: {
+                    Text(onlySafe ? "已排雷" : "含风险")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(onlySafe ? theme.onAccent : theme.rawRed)
+                        .padding(.horizontal, 10).padding(.vertical, 8.5)
+                        .background(RoundedRectangle(cornerRadius: 11).fill(onlySafe ? theme.rawGreen : theme.rawRed.opacity(0.14)))
+                }.buttonStyle(.plain)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(presets, id: \.self) { p in
+                        let active = preset == p
+                        Button {
+                            RadarHaptics.selection()
+                            preset = p
+                        } label: {
+                            Text(p)
+                                .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                                .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                .padding(.horizontal, 10.5).padding(.vertical, 6)
+                                .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+
+            HStack {
+                Text("命中 \(rows.count) 只 · 36 表全维 Alpha 引擎")
+                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Spacer()
+                Menu {
+                    Button("全维 Alpha 总分↓") { sortBy = "alpha" }
+                    Button("Piotroski F-Score↓") { sortBy = "fscore" }
+                    Button("聪明钱共振分↓") { sortBy = "smart" }
+                    Button("事件催化分↓") { sortBy = "catalyst" }
+                    Button("12-1 月动量↓") { sortBy = "mom" }
+                    Button("年化 Sortino↓") { sortBy = "sortino" }
+                    Button("行业内 PE 分位↑") { sortBy = "indPe" }
+                    Button("关联转债双低↑") { sortBy = "cbond" }
+                } label: {
+                    Label("排序", systemImage: "arrow.up.arrow.down")
+                        .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
+                }
+            }
+
+            if isLoading {
+                RadarLoadingSkeletonView(rows: 4, message: "正在筛选 5,504 只 A 股 36 表量化因子…")
+            } else if rows.isEmpty {
+                RadarEmptyStateView(icon: "sparkles.rectangle.stack", title: "无匹配标的", message: "可放宽搜索词、关闭排雷开关或切换策略预设。", primaryTitle: "重置条件") {
+                    preset = "全维Alpha Top"; query = ""; onlySafe = false; minFScore = 0
+                }
+            } else {
+                LazyVStack(spacing: 9) {
+                    ForEach(rows) { r in
+                        deepRadarCard(r)
+                    }
+                }
+            }
+        }
+        .task {
+            if regimeDays.isEmpty {
+                regimeDays = await Task.detached(priority: .utility) {
+                    UniverseDB.shared.fetchMarketRegimeHistory(limit: 1050)
+                }.value
+            }
+        }
+        .task(id: reloadKey) {
+            isLoading = true
+            let p = preset, q = query, sb = sortBy, safe = onlySafe, mf = Int(minFScore)
+            let res = await Task.detached(priority: .userInitiated) {
+                UniverseDB.shared.queryQuantDeepRadar(
+                    preset: p, query: q, minFScore: mf, maxIndustryPePct: 100,
+                    minSmartMoney: 0, onlySafe: safe, sortBy: sb, limit: 80
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            rows = res
+            isLoading = false
+        }
+    }
+
+    private func regimeMini(_ t: String, _ v: String, _ c: Color) -> some View {
+        VStack(alignment: .leading, spacing: 1.5) {
+            Text(t).font(.system(size: 9)).foregroundStyle(theme.inkMuted).lineLimit(1)
+            Text(v).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(c).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 7).padding(.vertical, 6)
+        .liquidGlassInset(cornerRadius: 8)
+    }
+
+    private func deepRadarCard(_ r: AShareQuantDeepItem) -> some View {
+        let scCol: Color = r.alphaScore >= 72 ? theme.upRed : (r.alphaScore < 45 ? theme.downGreen : theme.accent)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Button {
+                    router.push(.universeStockDetail(
+                        symbol: r.symbol, title: r.name,
+                        subtitle: "A股 \(r.code) · \(r.industry) · Alpha #\(r.alphaRank)",
+                        market: "CN", currency: "¥", price: 0, pct: 0
+                    ))
+                } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            HStack(spacing: 5) {
+                                Text("#\(r.alphaRank)").font(.system(size: 10.5, weight: .heavy, design: .monospaced)).foregroundStyle(theme.accent)
+                                Text(r.name).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                                Text(r.code).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                Text(r.industry).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.blue)
+                                    .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.blue.opacity(0.12)))
+                            }
+                            if !r.catalystTags.isEmpty {
+                                Text(r.catalystTags.replacingOccurrences(of: ",", with: " · "))
+                                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        Text("\(Fmt.num(r.alphaScore, digits: 1))")
+                            .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(theme.onAccent)
+                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                            .background(Capsule().fill(scCol))
+                    }
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+
+                UniversalWatchStarButton(item: UniversalWatchItem(
+                    kind: .stock, key: r.symbol, title: r.name,
+                    subtitle: "A股 \(r.code) · \(r.industry) · Alpha \(Fmt.num(r.alphaScore, digits: 1))",
+                    market: "CN", currency: "¥", extraCode: r.code
+                ))
+            }
+            HStack(spacing: 6) {
+                regimeMini("F-Score", "F-\(r.piotroskiF)/9", r.piotroskiF >= 7 ? theme.rawGreen : theme.inkSecondary)
+                regimeMini("聪明钱", "\(r.smartMoneyScore)", r.smartMoneyScore >= 65 ? theme.upRed : theme.blue)
+                regimeMini("催化分", "\(r.eventCatalystScore)", r.eventCatalystScore >= 60 ? theme.orange : theme.inkMuted)
+                regimeMini("行业PE分位", "\(Int(r.industryPePct))%", r.industryPePct <= 35 ? theme.rawGreen : theme.inkSecondary)
+                regimeMini("12-1动量", Fmt.signed(r.mom12_1, digits: 0, suffix: "%"), r.mom12_1 >= 0 ? theme.upRed : theme.downGreen)
+            }
+            if !r.cbondName.isEmpty {
+                Text("关联可转债：\(r.cbondName)(\(r.cbondCode)) · 双低 \(Fmt.num(r.cbondDoubleLow, digits: 1))")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(theme.orange)
+            }
+        }
+        .radarCard(padding: 12)
+    }
+}
+
+
+// MARK: - 2. 指数估值智能定投实验室（6大机构策略 × 后台异步演算 × PK榜单 × 滚动胜率矩阵 × 股息/费率模拟）
 
 enum DCAStrategyMode: Int, CaseIterable, Identifiable {
     case valuationTemp = 0
     case takeProfitRebalance = 1
     case grahamEarningsYield = 2
     case maDeviationDual = 3
+    case valueAveraging = 4
+    case drawdownLadder = 5
+    case targetProfitCycle = 6
 
     var id: Int { rawValue }
 
@@ -330,6 +618,9 @@ enum DCAStrategyMode: Int, CaseIterable, Identifiable {
         case .takeProfitRebalance: return "倍投+止盈轮动"
         case .grahamEarningsYield: return "盈利收益率法"
         case .maDeviationDual:     return "估值×年线双核"
+        case .valueAveraging:      return "价值平均法 VA"
+        case .drawdownLadder:      return "回撤阶梯补仓"
+        case .targetProfitCycle:   return "目标止盈循环"
         }
     }
 
@@ -343,6 +634,12 @@ enum DCAStrategyMode: Int, CaseIterable, Identifiable {
             return "经典格雷厄姆法则：盈利收益率(1/PE) ≥10% 重仓倍投，8%-10% 稳步加仓，6.4%-8% 减量持有，<6.4% 停止加仓并分批止盈 15%。"
         case .maDeviationDual:
             return "估值 + 趋势双核增强：低估区叠加跌破 12 月均线超 8% 时额外 +0.5× 抄底；高于 12 月均线超 25% 且高估时坚决停投。"
+        case .valueAveraging:
+            return "经典目标市值路径策略（年化 8% 路径）：低于目标自动补足差额（封顶低估倍数），超涨则自动削峰转入货基现金池。"
+        case .drawdownLadder:
+            return "无 PE 依赖，适配全部 ETF/个股/海外指数！相对近 2 年高点回撤 ≤-28% 触发全倍投，-18% 加速加仓，高位缩量防守。"
+        case .targetProfitCycle:
+            return "散户最易落地的目标收益止盈法：低估倍投收集筹码，累计收益达到目标线（如 +25%）时一键落袋 80% 转入货基现金池，再启新一轮微笑曲线！"
         }
     }
 }
@@ -423,6 +720,8 @@ struct DCASimulatorView: View {
     var initialCode: String = "SH000300"
     var hidesDock: Bool = true
 
+    @State private var dcaLabTab: Int = 0 // 0=单指数精测, 1=四象限组合定投
+    @State private var chartMode: Int = 0 // 0=收益率曲线, 1=微笑曲线(市价vs成本)
     @State private var selectedCode: String = "SH000300"
     @State private var selectedName: String = "沪深300"
     @State private var selectedKlineSymbol: String = "sh000300"
@@ -432,10 +731,32 @@ struct DCASimulatorView: View {
     @State private var perPeriodAmount: Double = 3000
     @State private var lowMultiplier: Double = 2.0
     @State private var takeProfitPct: Double = 78.0
+    @State private var targetProfitPct: Double = 25.0
     @State private var loadedBars: [OHLCVBar] = []
     @State private var isLoadingBars: Bool = false
+    @State private var includeDividend: Bool = true
+    @State private var useRealFee: Bool = true
+    @State private var cachedSimResult: DCAResult? = nil
+    @State private var dcaArena: [ValuationDCAEngine.DCAStrategyPKRow] = []
+    @State private var rollingStats: [ValuationDCAEngine.DCARollingHorizonStat] = []
+    @State private var isComputingSim: Bool = false
     @State private var activeSheet: DCASheetTarget? = nil
     @State private var didInit: Bool = false
+
+    // 四象限组合定投回测状态
+    @State private var portPresetIdx: Int = 0
+    @State private var portRebalanceAnnual: Bool = true
+    @State private var portMonthlyBudget: Double = 5000
+    @State private var portResult: ValuationDCAEngine.PortfolioDCAResult? = nil
+    @State private var isComputingPort: Bool = false
+
+    private var simComputeKey: String {
+        "\(selectedCode)|\(selectedKlineSymbol)|\(strategyMode.rawValue)|\(frequency.rawValue)|\(horizon.rawValue)|\(Int(perPeriodAmount))|\(Int(lowMultiplier * 10))|\(Int(takeProfitPct))|\(Int(targetProfitPct))|\(includeDividend)|\(useRealFee)|\(loadedBars.count)"
+    }
+
+    private var portComputeKey: String {
+        "\(dcaLabTab)|\(portPresetIdx)|\(portRebalanceAnnual)|\(Int(portMonthlyBudget))|\(includeDividend)|\(useRealFee)"
+    }
 
     private var availableIndices: [EvaItem] {
         store.data?.eva.items ?? []
@@ -474,6 +795,13 @@ struct DCASimulatorView: View {
         let curveSmart: [TimePoint]
         let curveLumpSum: [TimePoint]
         let yearlyRows: [DCAYearRow]
+        let priceCurve: [TimePoint]
+        let normCostCurve: [TimePoint]
+        let smartCostCurve: [TimePoint]
+        let maxFloatingLossYuan: Double
+        let maxUnderwaterPeriods: Int
+        let peakPeriodAmount: Double
+        let smartSharpe: Double?
     }
 
     private func resolveKlineSymbol(for code: String) -> String {
@@ -505,281 +833,219 @@ struct DCASimulatorView: View {
         }
     }
 
-    private var simResult: DCAResult? {
-        let eva = store.data?.eva
-        let pePts = eva?.peHist[selectedCode] ?? []
-        let pbPts = eva?.pbHist[selectedCode] ?? []
-        let weeks = frequency == .monthly ? 0 : (frequency == .weekly ? 1 : 2)
-        let fullPoints = HistoricalSampling.samples(loadedBars, weeks: weeks).map {
-            (dateStr: $0.dateStr, date: $0.date, price: $0.close)
+    private func recomputeDCASimAsync() async {
+        let barsSnap = loadedBars
+        let codeSnap = selectedCode
+        let kSymSnap = selectedKlineSymbol
+        let modeSnap = strategyMode
+        let freqSnap = frequency
+        let horSnap = horizon
+        let amtSnap = perPeriodAmount
+        let multSnap = lowMultiplier
+        let tpSnap = takeProfitPct
+        let tgtSnap = targetProfitPct
+        let incDiv = includeDividend
+        let feeRate = useRealFee ? 0.0001 : 0.0
+        let evaSnap = store.data?.eva
+        let pePts = evaSnap?.peHist[codeSnap] ?? []
+        let pbPts = evaSnap?.pbHist[codeSnap] ?? []
+        let divYield = ValuationDCAEngine.estimateAnnualDivYield(forCode: codeSnap, eva: evaSnap)
+
+        guard barsSnap.count >= 8 else {
+            cachedSimResult = nil
+            dcaArena = []
+            rollingStats = []
+            return
         }
-        guard fullPoints.count >= 8 else { return nil }
+        isComputingSim = true
 
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
-        guard let endDate = fullPoints.last?.date else { return nil }
-        let cutoff = calendar.date(byAdding: .month, value: -horizon.rawValue, to: endDate) ?? .distantPast
-        let startIndex = horizon == .all ? 0 : (fullPoints.firstIndex { $0.date > cutoff } ?? fullPoints.count)
-        let activeCount = fullPoints.count - startIndex
-        guard activeCount >= 6 else { return nil }
-
-        // 预计算历史价格序列（用于无PE时的动态估值分位回退，严格无未来函数）
-        let allPrices = fullPoints.map(\.price)
-        let dates = fullPoints.map(\.dateStr)
-        let allPEHistory = HistoricalSampling.values(pePts, on: dates)
-        let allPBHistory = HistoricalSampling.values(pbPts, on: dates)
-
-        var normShares = 0.0, normInv = 0.0
-        var smartShares = 0.0, smartInv = 0.0, smartCash = 0.0
-        // 时间加权单位净值（消除后续追加本金对最大回撤的稀释/扭曲）
-        var normUnits = 0.0, normUnitNav = 1.0
-        var smartUnits = 0.0, smartUnitNav = 1.0
-        var peSignalPeriods = 0, priceFallbackPeriods = 0
-        var lowInv = 0.0, midInv = 0.0, highInv = 0.0
-        var tpEvents = 0
-        var normWins = 0, smartWins = 0
-        var normPeakNav = 1.0, normMaxDD = 0.0
-        var smartPeakNav = 1.0, smartMaxDD = 0.0
-        var lumpPeakNav = 1.0, lumpMaxDD = 0.0
-        var normCF: [(days: Double, amount: Double)] = []
-        var smartCF: [(days: Double, amount: Double)] = []
-        var cNorm: [TimePoint] = [], cSmart: [TimePoint] = [], cLump: [TimePoint] = []
-        var byYear: [String: (normInv: Double, normVal: Double, smartInv: Double, smartVal: Double, tempSum: Double, tempCnt: Int, cash: Double)] = [:]
-
-        let startDate = fullPoints[startIndex].date
-        let startPrice = max(0.0001, fullPoints[startIndex].price)
-        var previousDays = 0.0
-        let maWindow = max(12, Int(round(frequency.periodsPerYear))) // ~1年均线周期
-
-        for globalIdx in startIndex..<fullPoints.count {
-            let pt = fullPoints[globalIdx]
-            let px = pt.price
-            let daysSinceStart = max(0.0, pt.date.timeIntervalSince(startDate) / 86400.0)
-
-            // 1) 无未来函数估值温度（优先 PE+PB 扩展窗口分位，无估值历史时采用价格相对年线偏离+扩展窗口分位，并计数透明披露）
-            let tempPct: Double
-            let peVal = allPEHistory[globalIdx] ?? 0
-            if peVal > 0 {
-                peSignalPeriods += 1
-                let peHistSlice = allPEHistory[0...globalIdx].compactMap { $0 }
-                let pePct = Double(peHistSlice.filter { $0 <= peVal }.count) / Double(max(1, peHistSlice.count)) * 100.0
-                if let curPb = allPBHistory[globalIdx], curPb > 0 {
-                    let pbSlice = allPBHistory[0...globalIdx].compactMap { $0 }
-                    if pbSlice.count >= 6 {
-                        let pbPct = Double(pbSlice.filter { $0 <= curPb }.count) / Double(pbSlice.count) * 100.0
-                        tempPct = 0.65 * pePct + 0.35 * pbPct
-                    } else {
-                        tempPct = pePct
-                    }
-                } else {
-                    tempPct = pePct
-                }
-            } else {
-                priceFallbackPeriods += 1
-                // 使用过去3年窗口价格分位（无PE数据标的也可用，但在结果页明确标示为价格分位近似）
-                let winStart = max(0, globalIdx - maWindow * 3)
-                let slicePx = allPrices[winStart...globalIdx]
-                tempPct = Double(slicePx.filter { $0 <= px }.count) / Double(max(1, slicePx.count)) * 100.0
+        let output = await Task.detached(priority: .userInitiated) { () -> (DCAResult?, [ValuationDCAEngine.DCAStrategyPKRow], [ValuationDCAEngine.DCARollingHorizonStat]) in
+            let weeks = freqSnap == .monthly ? 0 : (freqSnap == .weekly ? 1 : 2)
+            let fullPoints = HistoricalSampling.samples(barsSnap, weeks: weeks).map {
+                (dateStr: $0.dateStr, date: $0.date, price: $0.close)
             }
-
-            // 2) 现金池计提 2.2% 年化货基收益，并在追加资金前结算当前单位净值
-            if smartCash > 0 { smartCash *= pow(1.022, (daysSinceStart - previousDays) / 365.0) }
-            previousDays = daysSinceStart
-            if normUnits > 0 { normUnitNav = (normShares * px) / normUnits }
-            if smartUnits > 0 { smartUnitNav = (smartShares * px + smartCash) / smartUnits }
-
-            // 3) 普通等额定投（按当期单位净值折算新增份额）
-            normInv += perPeriodAmount
-            normShares += perPeriodAmount / px
-            normUnits += perPeriodAmount / max(normUnitNav, 1e-6)
-            normCF.append((daysSinceStart, -perPeriodAmount))
-
-            // 4) 四大智能定投策略决策
-            var mult = 1.0
-            switch strategyMode {
-            case .valuationTemp:
-                if tempPct < 15 { mult = lowMultiplier }
-                else if tempPct < 30 { mult = (1.0 + lowMultiplier) * 0.5 }
-                else if tempPct < 70 { mult = 1.0 }
-                else if tempPct < 80 { mult = 0.4 }
-                else { mult = 0.0 }
-
-            case .takeProfitRebalance:
-                if tempPct < 15 { mult = lowMultiplier }
-                else if tempPct < 30 { mult = (1.0 + lowMultiplier) * 0.5 }
-                else if tempPct < 65 { mult = 1.0 }
-                else if tempPct < takeProfitPct { mult = 0.35 }
-                else {
-                    mult = 0.0
-                    let redeemRatio = frequency == .monthly ? 0.20 : (frequency == .biweekly ? 0.12 : 0.06)
-                    if smartShares > 0 {
-                        let redeemShares = smartShares * redeemRatio
-                        smartShares -= redeemShares
-                        smartCash += redeemShares * px
-                        tpEvents += 1
-                    }
-                }
-                if tempPct < 35 && smartCash > 100 {
-                    let redeploy = smartCash * (frequency == .monthly ? 0.35 : 0.18)
-                    smartCash -= redeploy
-                    smartShares += redeploy / px
-                }
-
-            case .grahamEarningsYield:
-                if peVal > 0 {
-                    let ey = 100.0 / peVal
-                    if ey >= 10.0 { mult = lowMultiplier }
-                    else if ey >= 8.0 { mult = 1.25 }
-                    else if ey >= 6.4 { mult = 0.75 }
-                    else {
-                        mult = 0.0
-                        if smartShares > 0 {
-                            let redeemShares = smartShares * (frequency == .monthly ? 0.15 : 0.05)
-                            smartShares -= redeemShares
-                            smartCash += redeemShares * px
-                            tpEvents += 1
-                        }
-                    }
-                } else {
-                    if tempPct < 25 { mult = lowMultiplier }
-                    else if tempPct < 60 { mult = 1.0 }
-                    else if tempPct < 80 { mult = 0.5 }
-                    else { mult = 0.0 }
-                }
-
-            case .maDeviationDual:
-                let maStart = max(0, globalIdx - maWindow + 1)
-                let maSlice = allPrices[maStart...globalIdx]
-                let maVal = maSlice.reduce(0, +) / Double(max(1, maSlice.count))
-                let devPct = maVal > 0 ? ((px / maVal - 1.0) * 100.0) : 0
-                if tempPct < 30 {
-                    mult = lowMultiplier + (devPct <= -8.0 ? 0.5 : 0.0)
-                } else if tempPct < 70 {
-                    mult = devPct <= -10.0 ? 1.3 : 1.0
-                } else {
-                    mult = devPct >= 20.0 ? 0.0 : 0.35
-                }
+            guard fullPoints.count >= 8, let endDate = fullPoints.last?.date else {
+                return (nil, [], [])
             }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+            let cutoff = calendar.date(byAdding: .month, value: -horSnap.rawValue, to: endDate) ?? .distantPast
+            let startIndex = horSnap == .all ? 0 : (fullPoints.firstIndex { $0.date > cutoff } ?? fullPoints.count)
+            let activeCount = fullPoints.count - startIndex
+            guard activeCount >= 6, let lastPt = fullPoints.last else { return (nil, [], []) }
 
-            let amt = perPeriodAmount * mult
-            if amt > 0 {
-                smartInv += amt
-                smartShares += amt / px
-                smartUnits += amt / max(smartUnitNav, 1e-6)
-                smartCF.append((daysSinceStart, -amt))
-                if tempPct < 30 { lowInv += amt }
-                else if tempPct < 70 { midInv += amt }
-                else { highInv += amt }
-            }
+            let dates = fullPoints.map(\.dateStr)
+            let allPE = HistoricalSampling.values(pePts, on: dates)
+            let allPB = HistoricalSampling.values(pbPts, on: dates)
 
-            // 5) 收益曲线与时间加权单位净值最大回撤（剥离现金流入干扰）
-            let nVal = normShares * px
-            let sVal = smartShares * px + smartCash
-            let nRet = normInv > 0 ? (nVal / normInv - 1.0) * 100.0 : 0
-            let sRet = smartInv > 0 ? (sVal / smartInv - 1.0) * 100.0 : 0
-            let lRet = (px / startPrice - 1.0) * 100.0
-            if nRet > 0 { normWins += 1 }
-            if sRet > 0 { smartWins += 1 }
-
-            let nNav = normUnits > 0 ? (nVal / normUnits) : 1.0
-            let sNav = smartUnits > 0 ? (sVal / smartUnits) : 1.0
-            let lNav = px / startPrice
-            if nNav > normPeakNav { normPeakNav = nNav }
-            if sNav > smartPeakNav { smartPeakNav = sNav }
-            if lNav > lumpPeakNav { lumpPeakNav = lNav }
-            if normPeakNav > 0 { normMaxDD = min(normMaxDD, (nNav / normPeakNav - 1.0) * 100.0) }
-            if smartPeakNav > 0 { smartMaxDD = min(smartMaxDD, (sNav / smartPeakNav - 1.0) * 100.0) }
-            if lumpPeakNav > 0 { lumpMaxDD = min(lumpMaxDD, (lNav / lumpPeakNav - 1.0) * 100.0) }
-
-            cNorm.append(TimePoint(dateStr: pt.dateStr, value: (nRet * 10).rounded() / 10))
-            cSmart.append(TimePoint(dateStr: pt.dateStr, value: (sRet * 10).rounded() / 10))
-            cLump.append(TimePoint(dateStr: pt.dateStr, value: (lRet * 10).rounded() / 10))
-
-            let yr = String(pt.dateStr.prefix(4))
-            let prev = byYear[yr]
-            byYear[yr] = (normInv, nVal, smartInv, sVal, (prev?.tempSum ?? 0) + tempPct, (prev?.tempCnt ?? 0) + 1, smartCash)
-        }
-
-        guard normInv > 0, smartInv > 0, let lastPt = fullPoints.last else { return nil }
-        let finalDays = max(30.0, lastPt.date.timeIntervalSince(startDate) / 86400.0)
-        let nValFinal = normShares * lastPt.price
-        let sValFinal = smartShares * lastPt.price + smartCash
-        normCF.append((finalDays, nValFinal))
-        smartCF.append((finalDays, sValFinal))
-
-        let normAvgCost = normShares > 0 ? (normInv / normShares) : lastPt.price
-        let smartAvgCost = smartShares > 0 ? (max(0, smartInv - smartCash) / smartShares) : lastPt.price
-        let costAdv = normAvgCost > 0 ? ((1.0 - smartAvgCost / normAvgCost) * 100.0) : 0
-
-        let yearlyList = byYear.keys.sorted().compactMap { yr -> DCAYearRow? in
-            guard let v = byYear[yr] else { return nil }
-            return DCAYearRow(
-                id: yr, year: yr,
-                normInv: v.normInv, normVal: v.normVal,
-                smartInv: v.smartInv, smartVal: v.smartVal,
-                avgTempPct: v.tempCnt > 0 ? (v.tempSum / Double(v.tempCnt)) : 50.0,
-                realizedCash: v.cash
+            let mainRun = ValuationDCAEngine.computeDCARun(
+                fullPoints: fullPoints, allPEHistory: allPE, allPBHistory: allPB,
+                startIndex: startIndex, modeId: modeSnap.rawValue,
+                periodsPerYear: freqSnap.periodsPerYear, perPeriodAmount: amtSnap,
+                lowMultiplier: multSnap, takeProfitPct: tpSnap, targetProfitPct: tgtSnap,
+                includeDividend: incDiv, annualDivYieldPct: divYield, feeRate: feeRate,
+                isMonthlyFreq: freqSnap == .monthly, isBiweeklyFreq: freqSnap == .biweekly
             )
-        }
+            var dcaRes: DCAResult? = nil
+            if let r = mainRun {
+                let rangeText = "\(fullPoints[startIndex].dateStr) → \(lastPt.dateStr)"
+                let sigTag: String
+                if r.peSignalPeriods == activeCount {
+                    sigTag = "真实历史PE分位(\(r.peSignalPeriods)期)"
+                } else if r.peSignalPeriods > 0 {
+                    sigTag = "PE分位\(r.peSignalPeriods)期 + 价格近似\(r.priceFallbackPeriods)期"
+                } else {
+                    sigTag = "缺历史PE·用价格分位近似(\(r.priceFallbackPeriods)期)"
+                }
+                let extra = (incDiv ? " · 含股息\(String(format: "%.1f", divYield))%" : "") + (feeRate > 0 ? " · 万1费率" : "")
+                dcaRes = DCAResult(
+                    periods: activeCount,
+                    dateRangeText: rangeText,
+                    priceSourceLabel: "\(kSymSnap.uppercased()) · \(sigTag)\(extra)",
+                    isRealPrice: true,
+                    normalInvested: r.normalInvested, normalValue: r.normalValue,
+                    normalRet: r.normalRet, normalXIRR: r.normalXIRR,
+                    normalMaxDD: r.normalMaxDD, normalWinRate: r.normalWinRate,
+                    smartInvested: r.smartInvested, smartValue: r.smartValue, smartCashPool: r.smartCashPool,
+                    smartRet: r.smartRet, smartXIRR: r.smartXIRR,
+                    smartMaxDD: r.smartMaxDD, smartWinRate: r.smartWinRate,
+                    lumpSumRet: r.lumpSumRet, lumpSumMaxDD: r.lumpSumMaxDD,
+                    costAdvantagePct: r.costAdvPct,
+                    lowZoneInvested: r.lowInv, midZoneInvested: r.midInv, highZoneInvested: r.highInv,
+                    takeProfitEvents: r.tpEvents,
+                    curveNormal: r.cNorm, curveSmart: r.cSmart, curveLumpSum: r.cLump,
+                    yearlyRows: r.yearlyRows,
+                    priceCurve: r.priceCurve, normCostCurve: r.normCostCurve, smartCostCurve: r.smartCostCurve,
+                    maxFloatingLossYuan: r.maxFloatingLossYuan, maxUnderwaterPeriods: r.maxUnderwaterPeriods,
+                    peakPeriodAmount: r.peakPeriodAmount, smartSharpe: r.smartSharpe
+                )
+            }
 
-        let rangeText = "\(fullPoints[startIndex].dateStr) → \(lastPt.dateStr)"
-        let sigTag: String
-        if peSignalPeriods == activeCount {
-            sigTag = "真实历史PE分位(\(peSignalPeriods)期)"
-        } else if peSignalPeriods > 0 {
-            sigTag = "PE分位\(peSignalPeriods)期 + 价格分位近似\(priceFallbackPeriods)期"
-        } else {
-            sigTag = "缺历史PE·用价格分位近似(\(priceFallbackPeriods)期)"
-        }
-        let priceLabel = "\(selectedKlineSymbol.uppercased()) · \(sigTag) · 单位净值回撤"
+            // 全 7 大策略同台 PK 榜
+            var pkRows: [ValuationDCAEngine.DCAStrategyPKRow] = []
+            for m in DCAStrategyMode.allCases {
+                if let r = ValuationDCAEngine.computeDCARun(
+                    fullPoints: fullPoints, allPEHistory: allPE, allPBHistory: allPB,
+                    startIndex: startIndex, modeId: m.rawValue,
+                    periodsPerYear: freqSnap.periodsPerYear, perPeriodAmount: amtSnap,
+                    lowMultiplier: multSnap, takeProfitPct: tpSnap, targetProfitPct: tgtSnap,
+                    includeDividend: incDiv, annualDivYieldPct: divYield, feeRate: feeRate,
+                    isMonthlyFreq: freqSnap == .monthly, isBiweeklyFreq: freqSnap == .biweekly
+                ) {
+                    pkRows.append(ValuationDCAEngine.DCAStrategyPKRow(
+                        modeId: m.rawValue, title: m.shortTitle,
+                        totalRet: r.smartRet, xirr: r.smartXIRR, maxDD: r.smartMaxDD,
+                        finalValue: r.smartValue, invested: r.smartInvested,
+                        cashPool: r.smartCashPool, costAdvPct: r.costAdvPct
+                    ))
+                }
+            }
+            pkRows.sort { ($0.xirr ?? $0.totalRet) > ($1.xirr ?? $1.totalRet) }
 
-        return DCAResult(
-            periods: activeCount,
-            dateRangeText: rangeText,
-            priceSourceLabel: priceLabel,
-            isRealPrice: true,
-            normalInvested: normInv, normalValue: nValFinal,
-            normalRet: (nValFinal / normInv - 1.0) * 100.0,
-            normalXIRR: ValuationDCAEngine.solveXIRR(cashFlows: normCF),
-            normalMaxDD: normMaxDD,
-            normalWinRate: Double(normWins) / Double(activeCount) * 100.0,
-            smartInvested: smartInv, smartValue: sValFinal, smartCashPool: smartCash,
-            smartRet: (sValFinal / smartInv - 1.0) * 100.0,
-            smartXIRR: ValuationDCAEngine.solveXIRR(cashFlows: smartCF),
-            smartMaxDD: smartMaxDD,
-            smartWinRate: Double(smartWins) / Double(activeCount) * 100.0,
-            lumpSumRet: (lastPt.price / startPrice - 1.0) * 100.0,
-            lumpSumMaxDD: lumpMaxDD,
-            costAdvantagePct: costAdv,
-            lowZoneInvested: lowInv, midZoneInvested: midInv, highZoneInvested: highInv,
-            takeProfitEvents: tpEvents,
-            curveNormal: cNorm.renderSampled(maxPoints: 180),
-            curveSmart: cSmart.renderSampled(maxPoints: 180),
-            curveLumpSum: cLump.renderSampled(maxPoints: 180),
-            yearlyRows: yearlyList
-        )
+            // 滚动起投胜率矩阵（始终按月度样本计算 1Y/2Y/3Y/5Y）
+            let monthlySamples = HistoricalSampling.samples(barsSnap, weeks: 0).map {
+                (dateStr: $0.dateStr, date: $0.date, price: $0.close)
+            }
+            let rolling = ValuationDCAEngine.computeRollingWinRates(points: monthlySamples)
+            return (dcaRes, pkRows, rolling)
+        }.value
+
+        guard !Task.isCancelled else { return }
+        cachedSimResult = output.0
+        dcaArena = output.1
+        rollingStats = output.2
+        isComputingSim = false
+    }
+
+    private var portfolioPresets: [(title: String, desc: String, legs: [(code: String, sym: String, name: String, weight: Double, div: Double)])] {
+        [
+            ("经典四象限", "沪深300(35%) + 中证红利(25%) + 创业板(20%) + 纳指100(20%)", [
+                ("SH000300", "sh000300", "沪深300", 35, 2.8),
+                ("SH000922", "sh000922", "中证红利", 25, 5.1),
+                ("SZ399006", "sz399006", "创业板指", 20, 1.0),
+                ("NDX", "ndx", "纳指100", 20, 0.7)
+            ]),
+            ("中美红利黄金全天候", "沪深300(30%) + 中证红利(30%) + 标普500(25%) + 黄金ETF(15%)", [
+                ("SH000300", "sh000300", "沪深300", 30, 2.8),
+                ("SH000922", "sh000922", "中证红利", 30, 5.1),
+                ("SP500", "sp500", "标普500", 25, 1.3),
+                ("GOLD", "sh518880", "黄金ETF", 15, 0.0)
+            ]),
+            ("中国核心哑铃", "沪深300(35%) + 中证红利(35%) + 恒生科技(30%)", [
+                ("SH000300", "sh000300", "沪深300", 35, 2.8),
+                ("SH000922", "sh000922", "中证红利", 35, 5.1),
+                ("HKHSTECH", "hkhstech", "恒生科技", 30, 1.2)
+            ])
+        ]
+    }
+
+    private func recomputePortfolioDCAAsync() async {
+        guard dcaLabTab == 1 else { return }
+        let preset = portfolioPresets[min(portPresetIdx, portfolioPresets.count - 1)]
+        let budget = portMonthlyBudget
+        let rebal = portRebalanceAnnual
+        let incDiv = includeDividend
+        let feeRate = useRealFee ? 0.0001 : 0.0
+        isComputingPort = true
+
+        let res = await Task.detached(priority: .userInitiated) { () -> ValuationDCAEngine.PortfolioDCAResult? in
+            var loadedLegs: [(code: String, name: String, weight: Double, divYieldPct: Double, points: [(dateStr: String, date: Date, price: Double)])] = []
+            for leg in preset.legs {
+                var bars = UniverseDB.shared.fetchKlineBars(symbol: leg.sym, limit: 25000)
+                if bars.isEmpty {
+                    bars = UniverseDB.shared.fetchKlineBars(symbol: leg.code.lowercased(), limit: 25000)
+                }
+                let monthly = HistoricalSampling.samples(bars, weeks: 0).map { (dateStr: $0.dateStr, date: $0.date, price: $0.close) }
+                if monthly.count >= 12 {
+                    loadedLegs.append((leg.code, leg.name, leg.weight, leg.div, monthly))
+                }
+            }
+            return ValuationDCAEngine.computePortfolioDCARun(
+                legs: loadedLegs,
+                perPeriodAmount: budget,
+                rebalanceAnnual: rebal,
+                includeDividend: incDiv,
+                feeRate: feeRate
+            )
+        }.value
+
+        guard !Task.isCancelled else { return }
+        portResult = res
+        isComputingPort = false
     }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 14) {
-                configPanel
-                if isLoadingBars && loadedBars.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView().tint(theme.accent)
-                        Text("正在拉取 \(selectedName) 历史行情…")
-                            .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary)
+                FluidSegmentedBar(
+                    options: [(0, "单指数精测 (7策略)"), (1, "四象限组合定投")],
+                    selection: $dcaLabTab
+                )
+
+                if dcaLabTab == 1 {
+                    portfolioDCASection
+                } else {
+                    configPanel
+                    if (isLoadingBars || isComputingSim) && cachedSimResult == nil {
+                        HStack(spacing: 10) {
+                            ProgressView().tint(theme.accent)
+                            Text("正在后台无未来函数回测 \(selectedName)（7 大策略 PK + 微笑曲线 + 滚动胜率）…")
+                                .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .radarCard()
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .radarCard()
-                }
-                if let res = simResult {
-                    resultChartCard(res)
-                    resultMetricsGrid(res)
-                    zoneAllocationCard(res)
-                } else if !isLoadingBars && didInit {
-                    Text("当前标的没有足够的历史成交价或有效投入期。请稍后重试，或调整周期、策略与标的。")
-                        .font(.footnote).foregroundStyle(theme.inkSecondary).radarCard()
+                    if let res = cachedSimResult {
+                        resultChartCard(res)
+                        resultMetricsGrid(res)
+                        bearStressCard(res)
+                        if !dcaArena.isEmpty { dcaPKArenaCard }
+                        if !rollingStats.isEmpty { rollingWinRateCard }
+                        zoneAllocationCard(res)
+                    } else if !isLoadingBars && !isComputingSim && didInit {
+                        Text("当前标的没有足够的历史成交价或有效投入期。请稍后重试，或调整周期、策略与标的。")
+                            .font(.footnote).foregroundStyle(theme.inkSecondary).radarCard()
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -793,15 +1059,28 @@ struct DCASimulatorView: View {
         .task(id: selectedKlineSymbol) {
             if !didInit {
                 didInit = true
-                selectedCode = initialCode
-                if let it = store.data?.eva.items.first(where: { $0.code.uppercased() == initialCode.uppercased() }) {
-                    selectedName = it.name
+                if initialCode.uppercased() == "PORTFOLIO" {
+                    dcaLabTab = 1
+                    selectedCode = "SH000300"
+                    selectedName = "沪深300"
+                    selectedKlineSymbol = resolveKlineSymbol(for: "SH000300")
                 } else {
-                    selectedName = initialCode
+                    selectedCode = initialCode
+                    if let it = store.data?.eva.items.first(where: { $0.code.uppercased() == initialCode.uppercased() }) {
+                        selectedName = it.name
+                    } else {
+                        selectedName = initialCode
+                    }
+                    selectedKlineSymbol = resolveKlineSymbol(for: initialCode)
                 }
-                selectedKlineSymbol = resolveKlineSymbol(for: initialCode)
             }
             await loadFullHistoryForCurrent()
+        }
+        .task(id: simComputeKey) {
+            await recomputeDCASimAsync()
+        }
+        .task(id: portComputeKey) {
+            await recomputePortfolioDCAAsync()
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -866,16 +1145,41 @@ struct DCASimulatorView: View {
             }
 
             if let it = selectedItem {
+                let rep = ValuationDCAEngine.analyze(item: it, snapshot: store.data)
                 HStack(spacing: 8) {
-                    Text("PE分位 \(Fmt.num(it.pePct, digits: 0))%")
+                    Text("当下 \(Fmt.num(rep.temperature, digits: 1))° · \(rep.stage.title) · 建议 \(Fmt.num(rep.baseMultiplier, digits: 1))×")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(theme.accent)
+                        .foregroundStyle(rep.stage.tone >= 1 ? theme.rawGreen : (rep.stage.tone == 0 ? theme.accent : theme.rawRed))
                     Spacer()
+                    Button {
+                        RadarHaptics.medium()
+                        DCAPlanStore.shared.addOrUpdatePlan(
+                            code: it.code,
+                            name: it.name,
+                            etfSymbol: ValuationDCAEngine.profile(for: it).primaryEtfSymbol ?? "",
+                            baseMonthlyAmount: perPeriodAmount * (frequency == .monthly ? 1.0 : (frequency == .biweekly ? 2.0 : 4.0)),
+                            frequencyRaw: frequency.title
+                        )
+                        store.showToast("已加入我的定投计划：\(it.name)")
+                    } label: {
+                        Label("加计划", systemImage: "plus.circle.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(theme.rawGreen)
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        router.presentSheet(.createAlert(assetId: it.code))
+                    } label: {
+                        Label("设预警", systemImage: "bell.badge.plus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(theme.rawRed)
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         router.push(.valuationDetail(code: it.code))
                     } label: {
                         HStack(spacing: 3) {
-                            Text("查看当下估值作战台")
+                            Text("估值台")
                             Image(systemName: "arrow.up.right")
                         }
                         .font(.system(size: 11, weight: .bold))
@@ -885,7 +1189,7 @@ struct DCASimulatorView: View {
                 }
             }
 
-            // 4 大定投策略切换
+            // 6 大定投策略切换
             VStack(alignment: .leading, spacing: 6) {
                 Text("智能定投策略模式").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.inkSecondary)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
@@ -975,8 +1279,95 @@ struct DCASimulatorView: View {
                     }
                     Slider(value: $takeProfitPct, in: 65...90, step: 1).tint(theme.rawRed)
                 }
+            } else if strategyMode == .targetProfitCycle {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("目标收益率一键止盈线").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                        Spacer()
+                        Text("盈利 ≥ +\(Int(targetProfitPct))%").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.rawGreen)
+                    }
+                    Slider(value: $targetProfitPct, in: 15...50, step: 5).tint(theme.rawGreen)
+                }
+            }
+
+            HStack(spacing: 12) {
+                Toggle("股息再投资", isOn: $includeDividend).font(.system(size: 11.5, weight: .semibold)).tint(theme.rawGreen)
+                Toggle("万1实盘费率", isOn: $useRealFee).font(.system(size: 11.5, weight: .semibold)).tint(theme.blue)
             }
         }.radarCard()
+    }
+
+    private var dcaPKArenaCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("全 7 大定投策略同台 PK 榜（按 XIRR 排序 · 点击秒切）", systemImage: "trophy.fill")
+                .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+            ForEach(Array(dcaArena.enumerated()), id: \.element.id) { idx, row in
+                let active = row.modeId == strategyMode.rawValue
+                Button {
+                    if let m = DCAStrategyMode(rawValue: row.modeId) {
+                        RadarHaptics.selection()
+                        strategyMode = m
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("\(idx + 1)")
+                            .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(idx < 2 ? theme.onAccent : theme.inkMuted)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(idx == 0 ? theme.accent : (idx == 1 ? theme.rawGreen : theme.cardSecondary)))
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(row.title).font(.system(size: 12.5, weight: active ? .heavy : .bold)).foregroundStyle(active ? theme.accent : theme.ink)
+                            Text("回撤 \(Fmt.num(row.maxDD, digits: 1))% · 期末 ¥\(Fmt.num(row.finalValue / 10000.0, digits: 1))万")
+                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 1.5) {
+                            Text("XIRR \(row.xirr.map { Fmt.signed($0, digits: 1, suffix: "%") } ?? "—")")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle((row.xirr ?? 0) >= 0 ? theme.rawGreen : theme.rawRed)
+                            Text("总收益 \(Fmt.signed(row.totalRet, digits: 1, suffix: "%"))")
+                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                        }
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(active ? theme.accent.opacity(0.14) : theme.cardSecondary.opacity(0.55)))
+                }.buttonStyle(.plain)
+            }
+        }.radarCard(padding: 13)
+    }
+
+    private var rollingWinRateCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("任意月份起投 · 历史滚动定投胜率矩阵", systemImage: "chart.bar.fill")
+                .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+            Text("验证「长期定投微笑曲线」：统计该标的史上每个月开始普通定投并坚持持有 N 年的真实正收益概率。")
+                .font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+            HStack(spacing: 6) {
+                Text("持有期").frame(width: 56, alignment: .leading)
+                Text("胜率").frame(maxWidth: .infinity, alignment: .trailing)
+                Text("中位收益").frame(maxWidth: .infinity, alignment: .trailing)
+                Text("最差区间").frame(maxWidth: .infinity, alignment: .trailing)
+                Text("样本").frame(width: 36, alignment: .trailing)
+            }
+            .font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.inkMuted)
+            Divider().overlay(theme.hairline)
+            ForEach(rollingStats) { st in
+                HStack(spacing: 6) {
+                    Text(st.label).font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.ink).frame(width: 56, alignment: .leading)
+                    Text("\(Fmt.num(st.winRatePct, digits: 1))%")
+                        .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(st.winRatePct >= 80 ? theme.rawGreen : (st.winRatePct >= 60 ? theme.accent : theme.rawRed))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Text(Fmt.signed(st.medianReturnPct, digits: 1, suffix: "%"))
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.ink)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Text(Fmt.signed(st.worstReturnPct, digits: 1, suffix: "%"))
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.downGreen)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Text("\(st.sampleCount)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted).frame(width: 36, alignment: .trailing)
+                }.padding(.vertical, 2)
+            }
+        }.radarCard(padding: 13)
     }
 
     private func resultChartCard(_ res: DCAResult) -> some View {
@@ -999,32 +1390,183 @@ struct DCASimulatorView: View {
                 DeltaPill(text: "超额 \(Fmt.signed(alpha, digits: 1, suffix: "%"))", direction: alpha >= 0 ? 1 : -1)
             }
 
-            Chart {
-                RuleMark(y: .value("0", 0)).lineStyle(StrokeStyle(lineWidth: 0.7, dash: [3, 3])).foregroundStyle(theme.inkMuted.opacity(0.5))
-                ForEach(res.curveSmart) { pt in
-                    LineMark(x: .value("D", pt.date), y: .value("智能定投", pt.value), series: .value("S", "SMART"))
-                        .lineStyle(StrokeStyle(lineWidth: 2.3)).foregroundStyle(theme.rawGreen)
-                }
-                ForEach(res.curveNormal) { pt in
-                    LineMark(x: .value("D", pt.date), y: .value("普通定投", pt.value), series: .value("S", "NORM"))
-                        .lineStyle(StrokeStyle(lineWidth: 1.6, dash: [4, 3])).foregroundStyle(theme.blue)
-                }
-                ForEach(res.curveLumpSum) { pt in
-                    LineMark(x: .value("D", pt.date), y: .value("一次性买入", pt.value), series: .value("S", "LUMP"))
-                        .lineStyle(StrokeStyle(lineWidth: 1.3, dash: [2, 3])).foregroundStyle(theme.orange.opacity(0.85))
-                }
-            }
-            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
-            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
-            .frame(height: 220)
+            FluidSegmentedBar(
+                options: [(0, "收益率三线对比"), (1, "微笑曲线(市价vs持仓成本)")],
+                selection: $chartMode
+            )
 
-            HStack(spacing: 10) {
-                HStack(spacing: 4) { Circle().fill(theme.rawGreen).frame(width: 7, height: 7); Text(strategyMode.shortTitle).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
-                HStack(spacing: 4) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("普通定投").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
-                HStack(spacing: 4) { Circle().fill(theme.orange).frame(width: 7, height: 7); Text("期初梭哈 (\(Fmt.signed(res.lumpSumRet, digits: 0, suffix: "%")))").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
-                Spacer()
+            if chartMode == 0 {
+                Chart {
+                    RuleMark(y: .value("0", 0)).lineStyle(StrokeStyle(lineWidth: 0.7, dash: [3, 3])).foregroundStyle(theme.inkMuted.opacity(0.5))
+                    ForEach(res.curveSmart) { pt in
+                        LineMark(x: .value("D", pt.date), y: .value("智能定投", pt.value), series: .value("S", "SMART"))
+                            .lineStyle(StrokeStyle(lineWidth: 2.3)).foregroundStyle(theme.rawGreen)
+                    }
+                    ForEach(res.curveNormal) { pt in
+                        LineMark(x: .value("D", pt.date), y: .value("普通定投", pt.value), series: .value("S", "NORM"))
+                            .lineStyle(StrokeStyle(lineWidth: 1.6, dash: [4, 3])).foregroundStyle(theme.blue)
+                    }
+                    ForEach(res.curveLumpSum) { pt in
+                        LineMark(x: .value("D", pt.date), y: .value("一次性买入", pt.value), series: .value("S", "LUMP"))
+                            .lineStyle(StrokeStyle(lineWidth: 1.3, dash: [2, 3])).foregroundStyle(theme.orange.opacity(0.85))
+                    }
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .frame(height: 220)
+
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) { Circle().fill(theme.rawGreen).frame(width: 7, height: 7); Text(strategyMode.shortTitle).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                    HStack(spacing: 4) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("普通定投").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                    HStack(spacing: 4) { Circle().fill(theme.orange).frame(width: 7, height: 7); Text("期初梭哈 (\(Fmt.signed(res.lumpSumRet, digits: 0, suffix: "%")))").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                    Spacer()
+                }
+            } else {
+                Chart {
+                    ForEach(res.priceCurve) { pt in
+                        LineMark(x: .value("D", pt.date), y: .value("市场净值", pt.value), series: .value("S", "PX"))
+                            .lineStyle(StrokeStyle(lineWidth: 2.0)).foregroundStyle(theme.accent)
+                    }
+                    ForEach(res.normCostCurve) { pt in
+                        LineMark(x: .value("D", pt.date), y: .value("普通均价", pt.value), series: .value("S", "NC"))
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(theme.blue)
+                    }
+                    ForEach(res.smartCostCurve) { pt in
+                        LineMark(x: .value("D", pt.date), y: .value("智能均价", pt.value), series: .value("S", "SC"))
+                            .lineStyle(StrokeStyle(lineWidth: 2.1)).foregroundStyle(theme.rawGreen)
+                    }
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .frame(height: 220)
+
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) { Circle().fill(theme.accent).frame(width: 7, height: 7); Text("市场价(Base100)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                    HStack(spacing: 4) { Circle().fill(theme.rawGreen).frame(width: 7, height: 7); Text("智能持仓均价").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                    HStack(spacing: 4) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("普通持仓均价").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                    Spacer()
+                }
+                Text("微笑曲线直观验证：低估区加倍收集把绿色成本线压在市场价下方，行情温和反弹即可率先回本盈利。")
+                    .font(.system(size: 10)).foregroundStyle(theme.inkMuted)
             }
         }.radarCard(highlight: true)
+    }
+
+    private func bearStressCard(_ res: DCAResult) -> some View {
+        let cashReserveNeeded = res.peakPeriodAmount * 12.0
+        return VStack(alignment: .leading, spacing: 9) {
+            Label("熊市压力测试与备用金规划", systemImage: "shield.lefthalf.filled")
+                .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+            HStack(spacing: 7) {
+                zoneMini("最深历史浮亏", "¥\(Fmt.num(res.maxFloatingLossYuan / 10000.0, digits: 2))万", theme.downGreen)
+                zoneMini("最长连续浮亏", "\(res.maxUnderwaterPeriods) 期", theme.orange)
+                zoneMini("智能夏普", res.smartSharpe.map { Fmt.num($0, digits: 2) } ?? "—", theme.accent)
+                zoneMini("低估备弹建议", "¥\(Fmt.num(cashReserveNeeded / 10000.0, digits: 1))万", theme.blue)
+            }
+            Text("实盘纪律提醒：定投成败不在牛市而在熬过最长 \(res.maxUnderwaterPeriods) 期水下磨底；请至少预留 12 期峰值扣款（约 ¥\(Fmt.num(cashReserveNeeded / 10000.0, digits: 1))万）作为货基安全垫，绝不在浮亏最深处断供。")
+                .font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).lineSpacing(2.2)
+        }.radarCard(padding: 13)
+    }
+
+    @ViewBuilder
+    private var portfolioDCASection: some View {
+        let preset = portfolioPresets[min(portPresetIdx, portfolioPresets.count - 1)]
+        VStack(alignment: .leading, spacing: 11) {
+            Text("选择四象限跨市场定投组合（真实 SQLite 多指数日K月度联合回测）")
+                .font(.system(size: 12, weight: .bold)).foregroundStyle(theme.inkSecondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(Array(portfolioPresets.enumerated()), id: \.offset) { idx, p in
+                        let act = portPresetIdx == idx
+                        Button {
+                            RadarHaptics.selection()
+                            portPresetIdx = idx
+                        } label: {
+                            Text(p.title)
+                                .font(.system(size: 12, weight: act ? .bold : .medium))
+                                .foregroundStyle(act ? theme.onAccent : theme.inkSecondary)
+                                .padding(.horizontal, 11).padding(.vertical, 6.5)
+                                .background(Capsule().fill(act ? theme.accent : theme.cardSecondary))
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            Text(preset.desc).font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("每月组合定投总预算").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                    Spacer()
+                    Text("¥\(Fmt.num(portMonthlyBudget, digits: 0)) / 月").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                }
+                Slider(value: $portMonthlyBudget, in: 1000...30000, step: 1000).tint(theme.accent)
+            }
+
+            HStack(spacing: 12) {
+                Toggle("年度动态再平衡", isOn: $portRebalanceAnnual).font(.system(size: 11.5, weight: .semibold)).tint(theme.rawGreen)
+                Toggle("股息再投资", isOn: $includeDividend).font(.system(size: 11.5, weight: .semibold)).tint(theme.blue)
+            }
+        }.radarCard(padding: 13)
+
+        if isComputingPort && portResult == nil {
+            RadarLoadingSkeletonView(rows: 3, message: "正在联合回测多指数四象限定投组合…")
+        } else if let pr = portResult {
+            let ddSaved = abs(pr.benchMaxDD) - abs(pr.maxDD)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(preset.title) vs 单一沪深300定投").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("\(pr.dateRangeText) · 共 \(pr.periods) 个月 · 再平衡 \(pr.rebalanceCount) 次")
+                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    DeltaPill(text: ddSaved >= 0 ? "回撤少\(Fmt.num(ddSaved, digits: 1))%" : "高弹性", direction: ddSaved >= 0 ? 1 : 0)
+                }
+
+                Chart {
+                    RuleMark(y: .value("0", 0)).lineStyle(StrokeStyle(lineWidth: 0.7, dash: [3, 3])).foregroundStyle(theme.inkMuted.opacity(0.5))
+                    ForEach(pr.curvePort) { pt in
+                        LineMark(x: .value("D", pt.date), y: .value("四象限组合", pt.value), series: .value("S", "PORT"))
+                            .lineStyle(StrokeStyle(lineWidth: 2.3)).foregroundStyle(theme.rawGreen)
+                    }
+                    ForEach(pr.curveBench) { pt in
+                        LineMark(x: .value("D", pt.date), y: .value("单一沪深300", pt.value), series: .value("S", "BENCH"))
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(theme.blue)
+                    }
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                .frame(height: 215)
+
+                HStack(spacing: 12) {
+                    HStack(spacing: 4) { Circle().fill(theme.rawGreen).frame(width: 7, height: 7); Text("组合定投 (\(Fmt.signed(pr.totalRet, digits: 1, suffix: "%")))").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                    HStack(spacing: 4) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("单投沪深300 (\(Fmt.signed(pr.benchRet, digits: 1, suffix: "%")))").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                }
+            }.radarCard(highlight: true)
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
+                StatTile(title: "组合年化 XIRR", value: pr.xirr.map { Fmt.signed($0, digits: 1) } ?? "—", suffix: pr.xirr != nil ? "%" : "")
+                StatTile(title: "沪深300 XIRR", value: pr.benchXIRR.map { Fmt.signed($0, digits: 1) } ?? "—", suffix: pr.benchXIRR != nil ? "%" : "")
+                StatTile(title: "组合最大回撤", value: Fmt.num(pr.maxDD, digits: 1), suffix: "%")
+                StatTile(title: "沪深300最大回撤", value: Fmt.num(pr.benchMaxDD, digits: 1), suffix: "%")
+                StatTile(title: "组合夏普比率", value: pr.sharpe.map { Fmt.num($0, digits: 2) } ?? "—", suffix: "")
+                StatTile(title: "期末总资产", value: "¥\(Fmt.num(pr.finalValue / 10000.0, digits: 1))", suffix: "万")
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("各资产腿期末贡献与权重漂移").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                ForEach(pr.legSummaries) { leg in
+                    HStack {
+                        Text(leg.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("目标 \(Int(leg.targetWeightPct))% → 期末 \(Int(leg.endWeightPct))%")
+                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                        Spacer()
+                        Text("¥\(Fmt.num(leg.finalValue / 10000.0, digits: 1))万")
+                            .font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
+                    }.padding(.vertical, 3)
+                }
+            }.radarCard(padding: 13)
+        }
     }
 
     private func resultMetricsGrid(_ res: DCAResult) -> some View {
@@ -1073,12 +1615,16 @@ struct DCASimulatorView: View {
                     .font(.system(size: 10)).foregroundStyle(theme.inkMuted)
             }
 
-            GeometryReader { geo in
-                let w = max(1, geo.size.width)
-                HStack(spacing: 2) {
-                    if lowP > 0 { Capsule().fill(theme.rawGreen).frame(width: w * CGFloat(lowP / 100.0)) }
-                    if midP > 0 { Capsule().fill(theme.accent).frame(width: w * CGFloat(midP / 100.0)) }
-                    if highP > 0 { Capsule().fill(theme.rawRed) }
+            Canvas { ctx, size in
+                let gap: CGFloat = 2
+                let segs: [(Double, Color)] = [(lowP, theme.rawGreen), (midP, theme.accent), (highP, theme.rawRed)].filter { $0.0 > 0 }
+                guard !segs.isEmpty else { return }
+                let usableW = max(1, size.width - gap * CGFloat(segs.count - 1))
+                var x: CGFloat = 0
+                for (pct, col) in segs {
+                    let w = max(2, usableW * CGFloat(pct / 100.0))
+                    ctx.fill(Path(roundedRect: CGRect(x: x, y: 0, width: w, height: size.height), cornerRadius: size.height / 2), with: .color(col))
+                    x += w + gap
                 }
             }.frame(height: 7)
 
@@ -1365,36 +1911,33 @@ struct MacroClockView: View {
     }
 
     private func quadrantCanvas(x: Double, y: Double) -> some View {
-        GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
-            let px = min(max(x / 100.0, 0.05), 0.95) * w
-            let py = (1.0 - min(max(y / 100.0, 0.05), 0.95)) * h
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.cardSecondary.opacity(0.6))
-                // 4 quadrant tint boxes
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        quadBox("外宽内紧", theme.blue.opacity(0.10))
-                        quadBox("全球共振宽松", theme.rawGreen.opacity(0.13))
-                    }
-                    HStack(spacing: 0) {
-                        quadBox("双重收紧", theme.rawRed.opacity(0.12))
-                        quadBox("外紧内宽", theme.accent.opacity(0.13))
-                    }
-                }.clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        let nx = min(max(x / 100.0, 0.05), 0.95)
+        let ny = 1.0 - min(max(y / 100.0, 0.05), 0.95)
+        return ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.cardSecondary.opacity(0.6))
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    quadBox("外宽内紧", theme.blue.opacity(0.10))
+                    quadBox("全球共振宽松", theme.rawGreen.opacity(0.13))
+                }
+                HStack(spacing: 0) {
+                    quadBox("双重收紧", theme.rawRed.opacity(0.12))
+                    quadBox("外紧内宽", theme.accent.opacity(0.13))
+                }
+            }.clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                // Crosshair axes at 50/50
-                Path { p in
-                    p.move(to: CGPoint(x: w / 2, y: 0)); p.addLine(to: CGPoint(x: w / 2, y: h))
-                    p.move(to: CGPoint(x: 0, y: h / 2)); p.addLine(to: CGPoint(x: w, y: h / 2))
-                }.stroke(theme.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            Canvas { ctx, size in
+                let w = size.width, h = size.height
+                var p = Path()
+                p.move(to: CGPoint(x: w / 2, y: 0)); p.addLine(to: CGPoint(x: w / 2, y: h))
+                p.move(to: CGPoint(x: 0, y: h / 2)); p.addLine(to: CGPoint(x: w, y: h / 2))
+                ctx.stroke(p, with: .color(theme.hairline), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
 
-                // Glowing current position dot
-                Circle().fill(theme.accent.opacity(0.28)).frame(width: 30, height: 30).position(x: px, y: py)
-                Circle().fill(theme.accent).frame(width: 12, height: 12)
-                    .overlay(Circle().strokeBorder(Color.white, lineWidth: 2))
-                    .shadow(color: theme.accent, radius: 6)
-                    .position(x: px, y: py)
+                let cx = w * CGFloat(nx), cy = h * CGFloat(ny)
+                ctx.fill(Path(ellipseIn: CGRect(x: cx - 15, y: cy - 15, width: 30, height: 30)), with: .color(theme.accent.opacity(0.28)))
+                let dot = Path(ellipseIn: CGRect(x: cx - 6, y: cy - 6, width: 12, height: 12))
+                ctx.fill(dot, with: .color(theme.accent))
+                ctx.stroke(dot, with: .color(.white), lineWidth: 2)
             }
         }
     }

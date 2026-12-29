@@ -9,18 +9,20 @@ struct UserDataBackupPayload: Codable {
     var watchlistIds: [String]
     var alerts: [PriceAlert]
     var positions: [PortfolioPosition]
+    var dcaPlans: [DCAPlanItem]
     var searchHistory: [String]
     var themeRaw: String?
     var intlColors: Bool?
     var glassOpacity: Double?
 
     init(
-        schemaVersion: Int = 12,
+        schemaVersion: Int = 13,
         exportedAt: String = UserDataVault.isoNow(),
         universalWatchlist: [UniversalWatchItem] = [],
         watchlistIds: [String] = [],
         alerts: [PriceAlert] = [],
         positions: [PortfolioPosition] = [],
+        dcaPlans: [DCAPlanItem] = [],
         searchHistory: [String] = [],
         themeRaw: String? = nil,
         intlColors: Bool? = nil,
@@ -32,6 +34,7 @@ struct UserDataBackupPayload: Codable {
         self.watchlistIds = watchlistIds
         self.alerts = alerts
         self.positions = positions
+        self.dcaPlans = dcaPlans
         self.searchHistory = searchHistory
         self.themeRaw = themeRaw
         self.intlColors = intlColors
@@ -39,17 +42,18 @@ struct UserDataBackupPayload: Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, exportedAt, universalWatchlist, watchlistIds, alerts, positions, searchHistory, themeRaw, intlColors, glassOpacity
+        case schemaVersion, exportedAt, universalWatchlist, watchlistIds, alerts, positions, dcaPlans, searchHistory, themeRaw, intlColors, glassOpacity
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 12
+        self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 13
         self.exportedAt = (try? c.decodeIfPresent(String.self, forKey: .exportedAt)) ?? ""
         self.universalWatchlist = (try? c.decodeIfPresent([UniversalWatchItem].self, forKey: .universalWatchlist)) ?? []
         self.watchlistIds = (try? c.decodeIfPresent([String].self, forKey: .watchlistIds)) ?? []
         self.alerts = (try? c.decodeIfPresent([PriceAlert].self, forKey: .alerts)) ?? []
         self.positions = (try? c.decodeIfPresent([PortfolioPosition].self, forKey: .positions)) ?? []
+        self.dcaPlans = (try? c.decodeIfPresent([DCAPlanItem].self, forKey: .dcaPlans)) ?? []
         self.searchHistory = (try? c.decodeIfPresent([String].self, forKey: .searchHistory)) ?? []
         self.themeRaw = try? c.decodeIfPresent(String.self, forKey: .themeRaw)
         self.intlColors = try? c.decodeIfPresent(Bool.self, forKey: .intlColors)
@@ -81,10 +85,7 @@ final class UserDataVault {
     }
 
     static func isoNow() -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f.string(from: Date())
+        FastDateFmt.ymdHms()
     }
 
     var hasSeededBefore: Bool {
@@ -114,6 +115,7 @@ final class UserDataVault {
         watchlistIds: [String]? = nil,
         alerts: [PriceAlert]? = nil,
         positions: [PortfolioPosition]? = nil,
+        dcaPlans: [DCAPlanItem]? = nil,
         searchHistory: [String]? = nil
     ) {
         lock.lock()
@@ -122,6 +124,7 @@ final class UserDataVault {
         if let wi = watchlistIds { current.watchlistIds = wi }
         if let al = alerts { current.alerts = al }
         if let po = positions { current.positions = po }
+        if let dp = dcaPlans { current.dcaPlans = dp }
         if let sh = searchHistory { current.searchHistory = sh }
         current.exportedAt = Self.isoNow()
         current.themeRaw = UserDefaults.standard.string(forKey: "lr.v5.theme")
@@ -154,15 +157,17 @@ final class UserDataVault {
         universalWatchlist: [UniversalWatchItem],
         watchlistIds: [String],
         alerts: [PriceAlert],
-        positions: [PortfolioPosition]
+        positions: [PortfolioPosition],
+        dcaPlans: [DCAPlanItem]? = nil
     ) -> String {
         let payload = UserDataBackupPayload(
-            schemaVersion: 12,
+            schemaVersion: 13,
             exportedAt: Self.isoNow(),
             universalWatchlist: universalWatchlist,
             watchlistIds: watchlistIds,
             alerts: alerts,
             positions: positions,
+            dcaPlans: dcaPlans ?? (loadVault()?.dcaPlans ?? []),
             searchHistory: loadSearchHistory(),
             themeRaw: UserDefaults.standard.string(forKey: "lr.v5.theme"),
             intlColors: UserDefaults.standard.bool(forKey: "lr.v5.intlColors"),
@@ -185,14 +190,15 @@ final class UserDataVault {
             let payload = try decoder.decode(UserDataBackupPayload.self, from: data)
             // 对外部导入严格验证，不能让兼容旧镜像的容错解码把坏备份当作恢复成功。
             guard let fields = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  (1...12).contains(payload.schemaVersion),
+                  (1...13).contains(payload.schemaVersion),
                   fields["schemaVersion"] == nil || fields["schemaVersion"] as? Int == payload.schemaVersion,
                   fields["universalWatchlist"] == nil || (fields["universalWatchlist"] as? [Any])?.count == payload.universalWatchlist.count,
                   fields["positions"] == nil || (fields["positions"] as? [Any])?.count == payload.positions.count,
                   fields["alerts"] == nil || (fields["alerts"] as? [Any])?.count == payload.alerts.count,
+                  fields["dcaPlans"] == nil || (fields["dcaPlans"] as? [Any])?.count == payload.dcaPlans.count,
                   fields["watchlistIds"] == nil || (fields["watchlistIds"] as? [String]) == payload.watchlistIds,
                   fields["searchHistory"] == nil || (fields["searchHistory"] as? [String]) == payload.searchHistory,
-                  !payload.universalWatchlist.isEmpty || !payload.positions.isEmpty || !payload.alerts.isEmpty ||
+                  !payload.universalWatchlist.isEmpty || !payload.positions.isEmpty || !payload.alerts.isEmpty || !payload.dcaPlans.isEmpty ||
                     !payload.searchHistory.isEmpty || !payload.watchlistIds.isEmpty || payload.themeRaw != nil ||
                     payload.intlColors != nil || payload.glassOpacity != nil,
                   payload.positions.allSatisfy({ !$0.symbol.isEmpty && $0.shares > 0 && $0.costPrice >= 0 }),

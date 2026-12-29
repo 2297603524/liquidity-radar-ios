@@ -646,16 +646,10 @@ struct InteractiveSeriesChart: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private static let fmtShort: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "MM/dd"; return f
-    }()
-    private static let fmtMonth: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "yy/MM"; return f
-    }()
     fileprivate static func formatAxisDate(_ date: Date, range: TimeRange) -> String {
         switch range {
-        case .m1, .m3: return fmtShort.string(from: date)
-        default:       return fmtMonth.string(from: date)
+        case .m1, .m3: return FastDateFmt.mmdd(date)
+        default:       return FastDateFmt.yymm(date)
         }
     }
 

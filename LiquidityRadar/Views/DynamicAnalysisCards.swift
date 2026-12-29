@@ -40,6 +40,44 @@ struct StockDynamicAnalysisCard: View {
                     .font(.caption).foregroundStyle(theme.inkSecondary)
             }
 
+            // v12.0 全 36 表深度 Alpha / F-Score / 聪明钱 / 可转债摘要条
+            if report.alphaRank != nil || report.piotroskiF != nil || report.smartMoneyScore != nil {
+                HStack(spacing: 6) {
+                    if let rk = report.alphaRank, let sc = report.alphaScore {
+                        alphaMiniBox("Alpha排名", "#\(rk)", "\(Fmt.num(sc, digits: 1))分", sc >= 70 ? theme.upRed : theme.accent)
+                    }
+                    if let f = report.piotroskiF {
+                        alphaMiniBox("Piotroski", "F-\(f)/9", f >= 7 ? "质优" : (f >= 4 ? "中性" : "偏弱"), f >= 7 ? theme.rawGreen : (f <= 3 ? theme.rawRed : theme.inkSecondary))
+                    }
+                    if let sm = report.smartMoneyScore {
+                        alphaMiniBox("聪明钱", "\(sm)分", sm >= 65 ? "共振" : "常态", sm >= 65 ? theme.upRed : theme.blue)
+                    }
+                    if let ev = report.eventCatalystScore {
+                        alphaMiniBox("事件催化", "\(ev)分", ev >= 60 ? "偏多" : (ev <= 40 ? "警惕" : "中性"), ev >= 60 ? theme.orange : theme.inkMuted)
+                    }
+                }
+            }
+
+            if report.financialStreakText != nil || report.linkedCBondText != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let streak = report.financialStreakText {
+                        HStack(spacing: 5) {
+                            Image(systemName: "flame.fill").font(.system(size: 10.5)).foregroundStyle(theme.upRed)
+                            Text(streak).font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.ink)
+                        }
+                    }
+                    if let cb = report.linkedCBondText {
+                        HStack(spacing: 5) {
+                            Image(systemName: "link.circle.fill").font(.system(size: 10.5)).foregroundStyle(theme.orange)
+                            Text("关联转债：\(cb)").font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                        }
+                    }
+                }
+                .padding(.horizontal, 9).padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .liquidGlassInset(cornerRadius: 10)
+            }
+
             // 行业相对估值 + 杜邦现金流含金量 + 实战操作剧本
             if report.industryRelativeText != nil || report.dupontCashflowText != nil || !report.actionPlaybook.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
@@ -128,6 +166,16 @@ struct StockDynamicAnalysisCard: View {
         }.radarCard(padding: 13, highlight: true)
     }
 
+    private func alphaMiniBox(_ label: String, _ value: String, _ sub: String, _ col: Color) -> some View {
+        VStack(alignment: .leading, spacing: 1.5) {
+            Text(label).font(.system(size: 9)).foregroundStyle(theme.inkMuted).lineLimit(1)
+            Text(value).font(.system(size: 12, weight: .heavy, design: .monospaced)).foregroundStyle(col).lineLimit(1).minimumScaleFactor(0.75)
+            Text(sub).font(.system(size: 9, weight: .semibold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 7).padding(.vertical, 6)
+        .liquidGlassInset(cornerRadius: 9)
+    }
 
 }
 

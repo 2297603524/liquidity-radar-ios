@@ -309,11 +309,13 @@ struct DrillDownSheetView: View {
                     Spacer()
                     Text("下跌 \(br.down) 家").font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.downGreen)
                 }
-                GeometryReader { geo in
-                    HStack(spacing: 2) {
-                        Capsule().fill(theme.upRed).frame(width: max(8, geo.size.width * min(max(br.upRatio / 100.0, 0.05), 0.95)))
-                        Capsule().fill(theme.downGreen)
-                    }
+                Canvas { ctx, size in
+                    let upRatio = min(max(br.upRatio / 100.0, 0.05), 0.95)
+                    let gap: CGFloat = 2
+                    let upW = max(8, (size.width - gap) * CGFloat(upRatio))
+                    let downW = max(8, size.width - gap - upW)
+                    ctx.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: upW, height: size.height), cornerRadius: size.height / 2), with: .color(theme.upRed))
+                    ctx.fill(Path(roundedRect: CGRect(x: upW + gap, y: 0, width: downW, height: size.height), cornerRadius: size.height / 2), with: .color(theme.downGreen))
                 }.frame(height: 9)
 
                 if !br.indices.isEmpty {

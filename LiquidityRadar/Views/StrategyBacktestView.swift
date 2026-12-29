@@ -23,6 +23,9 @@ struct StrategyBacktestView: View {
     @State private var insufficientKey: String?
     @State private var barsRevision: Int = 0
     @State private var result: StrategyBacktestResult? = nil
+    @State private var comparisonRows: [StrategyComparisonRow] = []
+    @State private var showArena: Bool = true
+    @State private var btChartMode: Int = 0 // 0=净值曲线, 1=价格与买卖点
     @State private var showPicker: Bool = false
     @State private var didInit: Bool = false
 
@@ -184,28 +187,159 @@ struct StrategyBacktestView: View {
                             DeltaPill(text: "超额 \(Fmt.signed(alpha, digits: 1, suffix: "pp"))", direction: alpha >= 0 ? 1 : -1)
                         }
 
-                        Chart {
-                            RuleMark(y: .value("100", 100)).lineStyle(StrokeStyle(lineWidth: 0.7, dash: [3, 3])).foregroundStyle(theme.inkMuted.opacity(0.5))
-                            ForEach(res.equityCurve) { pt in
-                                LineMark(x: .value("D", pt.date), y: .value("策略", pt.value), series: .value("S", "STRAT"))
-                                    .lineStyle(StrokeStyle(lineWidth: 2.3)).foregroundStyle(theme.accent)
-                            }
-                            ForEach(res.benchCurve) { pt in
-                                LineMark(x: .value("D", pt.date), y: .value("持有", pt.value), series: .value("S", "BENCH"))
-                                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(theme.blue.opacity(0.85))
-                            }
-                        }
-                        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
-                        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
-                        .frame(height: 215)
+                        FluidSegmentedBar(options: [(0, "策略净值曲线"), (1, "价格与买卖信号打点")], selection: $btChartMode)
 
-                        HStack(spacing: 14) {
-                            HStack(spacing: 5) { Circle().fill(theme.accent).frame(width: 7, height: 7); Text("\(strategy.rawValue) (\(Fmt.signed(res.totalRet, digits: 1, suffix: "%")))").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
-                            HStack(spacing: 5) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("买入持有 (\(Fmt.signed(res.benchRet, digits: 1, suffix: "%")))").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                        if btChartMode == 0 {
+                            Chart {
+                                RuleMark(y: .value("100", 100)).lineStyle(StrokeStyle(lineWidth: 0.7, dash: [3, 3])).foregroundStyle(theme.inkMuted.opacity(0.5))
+                                ForEach(res.equityCurve) { pt in
+                                    LineMark(x: .value("D", pt.date), y: .value("策略", pt.value), series: .value("S", "STRAT"))
+                                        .lineStyle(StrokeStyle(lineWidth: 2.3)).foregroundStyle(theme.accent)
+                                }
+                                ForEach(res.benchCurve) { pt in
+                                    LineMark(x: .value("D", pt.date), y: .value("持有", pt.value), series: .value("S", "BENCH"))
+                                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(theme.blue.opacity(0.85))
+                                }
+                            }
+                            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                            .frame(height: 215)
+
+                            HStack(spacing: 14) {
+                                HStack(spacing: 5) { Circle().fill(theme.accent).frame(width: 7, height: 7); Text("\(strategy.rawValue) (\(Fmt.signed(res.totalRet, digits: 1, suffix: "%")))").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                                HStack(spacing: 5) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("买入持有 (\(Fmt.signed(res.benchRet, digits: 1, suffix: "%")))").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                            }
+                        } else {
+                            Chart {
+                                ForEach(res.priceCurve) { pt in
+                                    LineMark(x: .value("D", pt.date), y: .value("收盘", pt.value))
+                                        .lineStyle(StrokeStyle(lineWidth: 1.7)).foregroundStyle(theme.inkSecondary)
+                                }
+                                ForEach(res.signalMarkers) { mk in
+                                    PointMark(x: .value("D", mk.date), y: .value("价", mk.price))
+                                        .symbolSize(34)
+                                        .foregroundStyle(mk.isBuy ? theme.upRed : theme.downGreen)
+                                }
+                            }
+                            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(theme.hairline); AxisValueLabel().font(.system(size: 9.5, design: .monospaced)).foregroundStyle(theme.inkMuted) } }
+                            .frame(height: 215)
+
+                            HStack(spacing: 14) {
+                                HStack(spacing: 5) { Circle().fill(theme.upRed).frame(width: 7, height: 7); Text("触发买入 (\(res.signalMarkers.filter(\.isBuy).count)次)").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                                HStack(spacing: 5) { Circle().fill(theme.downGreen).frame(width: 7, height: 7); Text("触发卖出 (\(res.signalMarkers.filter { !$0.isBuy }.count)次)").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                            }
                         }
                     }.radarCard(highlight: true)
 
+                    // Walk-Forward 样本内 (70%) vs 样本外 (30%) 过拟合检验条
+                    if let isR = res.inSampleRet, let oosR = res.outOfSampleRet {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Label("Walk-Forward 样本内外稳健度校验", systemImage: "checkmark.seal.fill")
+                                    .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                                Spacer()
+                                let robust = (res.outOfSampleSharpe ?? -9) >= 0.3 && oosR > 0
+                                Text(robust ? "样本外稳健" : "留意参数衰减")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(robust ? theme.rawGreen : theme.orange)
+                                    .padding(.horizontal, 7).padding(.vertical, 2.5)
+                                    .background(Capsule().fill((robust ? theme.rawGreen : theme.orange).opacity(0.14)))
+                            }
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("前 70% 样本内").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                                    Text("\(Fmt.signed(isR, digits: 1, suffix: "%")) · 夏普 \(Fmt.num(res.inSampleSharpe, digits: 2))")
+                                        .font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding(9).liquidGlassInset(cornerRadius: 10)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("后 30% 样本外").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                                    Text("\(Fmt.signed(oosR, digits: 1, suffix: "%")) · 夏普 \(Fmt.num(res.outOfSampleSharpe, digits: 2))")
+                                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(oosR >= 0 ? theme.upRed : theme.downGreen)
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding(9).liquidGlassInset(cornerRadius: 10)
+                            }
+                        }.radarCard(padding: 13)
+                    }
+
                     BacktestRobustness(result: res)
+
+                    // 明日信号状态与机构风控指标条
+                    HStack(spacing: 8) {
+                        let sigCol: Color = res.nextDaySignal == "触发买入" ? theme.upRed : (res.nextDaySignal == "触发卖出" ? theme.downGreen : (res.nextDaySignal == "多头持有" ? theme.accent : theme.inkMuted))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("最新信号").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+                            Text(res.nextDaySignal).font(.system(size: 12.5, weight: .heavy)).foregroundStyle(sigCol)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(9).liquidGlassInset(cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("盈亏比 Payoff").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+                            Text(Fmt.num(res.payoffRatio, digits: 2)).font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(9).liquidGlassInset(cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("最长水下").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+                            Text("\(res.maxDrawdownDays) 日").font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.orange)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(9).liquidGlassInset(cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("半凯利仓位").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
+                            Text(res.kellyPct.map { "\(Int($0.rounded()))%" } ?? "—").font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.blue)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(9).liquidGlassInset(cornerRadius: 10)
+                    }
+
+                    // 全 11 大机构策略一键 PK 排行榜
+                    if !comparisonRows.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button {
+                                withAnimation(RadarMotion.snappy) { showArena.toggle() }
+                            } label: {
+                                HStack {
+                                    Label("全 11 策略同台 PK 排行榜（点击秒切）", systemImage: "trophy.fill")
+                                        .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                                    Spacer()
+                                    Image(systemName: showArena ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.accent)
+                                }
+                            }.buttonStyle(.plain)
+
+                            if showArena {
+                                ForEach(Array(comparisonRows.enumerated()), id: \.element.id) { idx, row in
+                                    let active = row.strategy == strategy
+                                    Button {
+                                        RadarHaptics.selection()
+                                        strategy = row.strategy
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Text("\(idx + 1)")
+                                                .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                                                .foregroundStyle(idx < 3 ? theme.onAccent : theme.inkMuted)
+                                                .frame(width: 20, height: 20)
+                                                .background(Circle().fill(idx == 0 ? theme.accent : (idx < 3 ? theme.blue : theme.cardSecondary)))
+                                            VStack(alignment: .leading, spacing: 1.5) {
+                                                Text(row.strategy.rawValue)
+                                                    .font(.system(size: 12.5, weight: active ? .heavy : .bold))
+                                                    .foregroundStyle(active ? theme.accent : theme.ink)
+                                                Text("夏普 \(Fmt.num(row.sharpe, digits: 2)) · 回撤 \(Fmt.num(row.maxDd, digits: 1))% · \(row.closedCount)笔")
+                                                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                            }
+                                            Spacer()
+                                            VStack(alignment: .trailing, spacing: 1.5) {
+                                                Text(Fmt.signed(row.totalRet, digits: 1, suffix: "%"))
+                                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                                    .foregroundStyle(row.totalRet >= 0 ? theme.upRed : theme.downGreen)
+                                                Text(row.nextDaySignal)
+                                                    .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                                            }
+                                        }
+                                        .padding(.horizontal, 9).padding(.vertical, 7)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(active ? theme.accent.opacity(0.14) : theme.cardSecondary.opacity(0.55)))
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }.radarCard(padding: 13)
+                    }
+
+                    // 月度收益热力矩阵（Tearsheet）
+                    if !res.monthlyReturns.isEmpty {
+                        monthlyHeatmapCard(res.monthlyReturns)
+                    }
 
                     // 水下动态回撤曲线
                     VStack(alignment: .leading, spacing: 8) {
@@ -300,8 +434,8 @@ struct StrategyBacktestView: View {
             let curStop = useATRStop
             guard !curBars.isEmpty else { result = nil; return }
             result = nil
-            let computed = await Task.detached(priority: .userInitiated) {
-                BacktestEngine.runBacktest(
+            let computed = await Task.detached(priority: .userInitiated) { () -> (StrategyBacktestResult?, [StrategyComparisonRow]) in
+                let single = BacktestEngine.runBacktest(
                     bars: curBars,
                     strategy: curStrat,
                     horizon: curHor,
@@ -309,11 +443,20 @@ struct StrategyBacktestView: View {
                     useATRStop: curStop,
                     slippage: curSlip
                 )
+                let arena = BacktestEngine.compareAllStrategies(
+                    bars: curBars,
+                    horizon: curHor,
+                    feeRate: curFee,
+                    useATRStop: curStop,
+                    slippage: curSlip
+                )
+                return (single, arena)
             }.value
             await MainActor.run {
                 guard !Task.isCancelled, computeKey == requestedKey else { return }
-                if computed == nil { insufficientKey = requestedKey }
-                self.result = computed
+                if computed.0 == nil { insufficientKey = requestedKey }
+                self.result = computed.0
+                self.comparisonRows = computed.1
             }
         }
         .sheet(isPresented: $showPicker) {
@@ -333,6 +476,84 @@ struct StrategyBacktestView: View {
             .presentationDragIndicator(.visible)
             .liquidGlassSheetBackdrop()
         }
+    }
+
+    @ViewBuilder
+    private func monthlyHeatmapCard(_ cells: [BacktestMonthlyReturn]) -> some View {
+        let byYear = Dictionary(grouping: cells, by: \.year)
+        let years = byYear.keys.sorted(by: >).prefix(6)
+        let monthLabels = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
+        let posMonths = cells.filter { $0.retPct > 0 }.count
+        let winPct = cells.isEmpty ? 0.0 : Double(posMonths) / Double(cells.count) * 100.0
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("月度收益热力矩阵 (Tearsheet)", systemImage: "calendar")
+                    .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                Spacer()
+                Text("月胜率 \(Fmt.num(winPct, digits: 0))% (\(posMonths)/\(cells.count))")
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(winPct >= 50 ? theme.upRed : theme.downGreen)
+            }
+
+            HStack(spacing: 2) {
+                Text("年份")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(theme.inkMuted)
+                    .frame(width: 34, alignment: .leading)
+                ForEach(monthLabels, id: \.self) { m in
+                    Text(m)
+                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.inkMuted)
+                        .frame(maxWidth: .infinity)
+                }
+                Text("年化")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(theme.inkMuted)
+                    .frame(width: 36, alignment: .trailing)
+            }
+
+            ForEach(Array(years), id: \.self) { yr in
+                let rowItems = byYear[yr] ?? []
+                let map = Dictionary(rowItems.map { ($0.month, $0.retPct) }, uniquingKeysWith: { _, new in new })
+                let annualMult = rowItems.reduce(1.0) { $0 * (1.0 + $1.retPct / 100.0) }
+                let annualRet = (annualMult - 1.0) * 100.0
+
+                HStack(spacing: 2) {
+                    Text(String(yr))
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(theme.inkSecondary)
+                        .frame(width: 34, alignment: .leading)
+                    ForEach(1...12, id: \.self) { m in
+                        if let r = map[m] {
+                            let mag = min(1.0, abs(r) / 12.0)
+                            let baseCol: Color = r > 0.05 ? theme.upRed : (r < -0.05 ? theme.downGreen : theme.inkMuted)
+                            let bgCol: Color = abs(r) <= 0.05 ? theme.cardSecondary.opacity(0.6) : baseCol.opacity(theme.isDark ? (0.14 + mag * 0.42) : (0.10 + mag * 0.30))
+                            Text(r == 0 ? "0" : String(format: "%+.0f", r))
+                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .foregroundStyle(abs(r) <= 0.05 ? theme.inkMuted : theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 20)
+                                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(bgCol))
+                        } else {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(theme.cardSecondary.opacity(0.28))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 20)
+                        }
+                    }
+                    Text(Fmt.signed(annualRet, digits: 0, suffix: "%"))
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(annualRet >= 0 ? theme.upRed : theme.downGreen)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: 36, alignment: .trailing)
+                }
+            }
+        }
+        .radarCard(padding: 13)
     }
 }
 

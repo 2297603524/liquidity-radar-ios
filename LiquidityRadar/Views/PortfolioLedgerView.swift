@@ -105,7 +105,7 @@ final class PortfolioLedgerStore: ObservableObject {
     }
 
     static func todayStr() -> String {
-        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; return df.string(from: Date())
+        FastDateFmt.ymd()
     }
 
     private init() {
@@ -392,8 +392,7 @@ struct PortfolioLedgerView: View {
         }
         _ = await dbTask
         if let hkd = await hkdTask { liveHkdCnyRate = hkd }
-        let df = DateFormatter(); df.dateFormat = "HH:mm:ss"
-        lastLiveTime = df.string(from: Date())
+        lastLiveTime = FastDateFmt.hms()
         isRefreshingLive = false
     }
 

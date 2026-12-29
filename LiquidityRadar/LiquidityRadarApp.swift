@@ -31,37 +31,120 @@ struct LiquidityRadarApp: App {
     @AppStorage("lr.v5.theme") private var themeRaw: String = AppTheme.obsidian.rawValue
     @AppStorage("lr.v5.intlColors") private var intlColors: Bool = false
     @AppStorage("lr.v12.glassOpacity") private var glassOpacity: Double = 0.70
+    @AppStorage("lr.v13.followSystem") private var followSystem: Bool = false
+    @AppStorage("lr.v13.lightTheme") private var preferredLightRaw: String = AppTheme.alpine.rawValue
+    @AppStorage("lr.v13.darkTheme") private var preferredDarkRaw: String = AppTheme.pureBlack.rawValue
+    @AppStorage("lr.v13.compactDensity") private var compactDensity: Bool = false
 
-    private var themeTokens: RadarThemeTokens {
-        RadarThemeTokens(
-            mode: AppTheme(rawValue: themeRaw) ?? .obsidian,
-            intlColors: intlColors,
-            glassOpacity: glassOpacity
-        )
+    init() {
+        AlertNotificationDelegate.shared.configure()
+        AlertBackgroundScheduler.registerTask()
     }
 
     var body: some Scene {
         WindowGroup {
-            RootTabView(themeRaw: $themeRaw, intlColors: $intlColors, glassOpacity: $glassOpacity)
-                .environmentObject(store)
-                .environmentObject(router)
-                .environmentObject(updater)
-                .environment(\.radarTheme, themeTokens)
-                .preferredColorScheme(themeTokens.colorScheme)
-                .tint(themeTokens.accent)
-                .onAppear {
-                    configureLiquidGlassNavigationChrome()
+            LiquidityRadarSceneHost(
+                themeRaw: $themeRaw,
+                intlColors: $intlColors,
+                glassOpacity: $glassOpacity,
+                followSystem: $followSystem,
+                preferredLightRaw: $preferredLightRaw,
+                preferredDarkRaw: $preferredDarkRaw,
+                compactDensity: $compactDensity
+            )
+            .environmentObject(store)
+            .environmentObject(router)
+            .environmentObject(updater)
+            .onAppear {
+                configureLiquidGlassNavigationChrome()
+                let s = store
+                AlertBackgroundScheduler.setHandler {
+                    await s.runBackgroundAlertCheck()
                 }
-                .onChange(of: scenePhase) { phase in
-                    if phase == .active {
-                        Task { await updater.checkForUpdatesOnForeground() }
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active {
+                    store.refreshNotificationAuthorizationStatus()
+                    store.startAlertWatchdog()
+                    Task {
+                        async let u: Void = updater.checkForUpdatesOnForeground()
+                        async let a: Void = store.refreshAlertQuotesIfNeeded()
+                        _ = await (u, a)
                     }
+                } else if phase == .background {
+                    store.stopAlertWatchdog()
+                    AlertBackgroundScheduler.scheduleNextRefresh(hasEnabledAlerts: store.hasEnabledAlerts)
                 }
-                .task {
-                    async let sTask: Void = store.maybeSilentRefreshOnLaunch()
-                    async let uTask: Void = updater.checkForUpdates(silent: true, allowAutoPrompt: true)
-                    _ = await (sTask, uTask)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .gcOpenAlertAsset)) { note in
+                let info = note.userInfo ?? [:]
+                let market = (info["market"] as? String) ?? ""
+                let assetId = (info["assetId"] as? String) ?? ""
+                let targetId = (info["targetId"] as? String) ?? assetId
+                guard !targetId.isEmpty else { return }
+                if market == "EVA" && !assetId.isEmpty {
+                    router.dismissOverlaysAndPush(.valuationDetail(code: assetId))
+                } else {
+                    router.activeSheet = nil
+                    router.activeModal = nil
+                    router.openSmartAsset(id: targetId)
                 }
+            }
+            .task {
+                store.startAlertWatchdog()
+                async let sTask: Void = store.maybeSilentRefreshOnLaunch()
+                async let uTask: Void = updater.checkForUpdates(silent: true, allowAutoPrompt: true)
+                _ = await (sTask, uTask)
+            }
         }
+    }
+}
+
+/// 独立读取系统 ColorScheme 的外观宿主，支持「跟随 iOS 深浅色自动切换」与 6 套原生皮肤热切换
+private struct LiquidityRadarSceneHost: View {
+    @Environment(\.colorScheme) private var systemColorScheme
+    @Binding var themeRaw: String
+    @Binding var intlColors: Bool
+    @Binding var glassOpacity: Double
+    @Binding var followSystem: Bool
+    @Binding var preferredLightRaw: String
+    @Binding var preferredDarkRaw: String
+    @Binding var compactDensity: Bool
+
+    private var resolvedTheme: AppTheme {
+        if followSystem {
+            if systemColorScheme == .light {
+                let candidate = AppTheme(rawValue: preferredLightRaw) ?? .alpine
+                return candidate.isDark ? .alpine : candidate
+            } else {
+                let candidate = AppTheme(rawValue: preferredDarkRaw) ?? .pureBlack
+                return candidate.isDark ? candidate : .pureBlack
+            }
+        }
+        return AppTheme(rawValue: themeRaw) ?? .obsidian
+    }
+
+    private var themeTokens: RadarThemeTokens {
+        RadarThemeTokens(
+            mode: resolvedTheme,
+            intlColors: intlColors,
+            glassOpacity: glassOpacity,
+            compactDensity: compactDensity
+        )
+    }
+
+    var body: some View {
+        RootTabView(
+            themeRaw: $themeRaw,
+            intlColors: $intlColors,
+            glassOpacity: $glassOpacity,
+            followSystem: $followSystem,
+            preferredLightRaw: $preferredLightRaw,
+            preferredDarkRaw: $preferredDarkRaw,
+            compactDensity: $compactDensity
+        )
+        .environment(\.radarTheme, themeTokens)
+        .preferredColorScheme(followSystem ? nil : themeTokens.colorScheme)
+        .tint(themeTokens.accent)
     }
 }

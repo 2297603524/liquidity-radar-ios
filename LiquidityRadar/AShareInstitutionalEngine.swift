@@ -898,9 +898,7 @@ extension UniverseDB {
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return "" }
             return colText(stmt, 0)
         }
-        let today = {
-            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date())
-        }()
+        let today = FastDateFmt.ymd()
         let totalCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds")
         let validCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds WHERE conv_price > 0.01 AND conv_value > 0.01 AND double_low < 900")
         let expiredCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds WHERE expire_date != '' AND expire_date < '\(today)'")
@@ -918,5 +916,459 @@ extension UniverseDB {
             riskCoveredStocks: max(0, totalQuant - riskUncov), riskUncoveredStocks: riskUncov,
             invalidCashflowRows: badCF, marginLatestDate: marginDt, remediatedAt: remAt
         )
+    }
+}
+
+// MARK: - v12.0 全 36 表深度量化特征与 A 股全市场宽度体制模型
+
+struct AShareQuantDeepItem: Identifiable, Hashable {
+    var id: String { code }
+    let code: String
+    let symbol: String
+    let name: String
+    let industry: String
+    let piotroskiF: Int
+    let revGrowthStreak: Int
+    let profitGrowthStreak: Int
+    let roeStd: Double
+    let gmTrend: Double
+    let debtTrend: Double
+    let divStreakYears: Int
+    let holderChg3qPct: Double
+    let holderShrinkStreak: Int
+    let mom12_1: Double
+    let ret120d: Double
+    let pos52w: Double
+    let maxDd1y: Double
+    let sortino1y: Double
+    let calmar1y: Double
+    let amihudIlliq: Double
+    let vol20d: Double
+    let smartMoneyScore: Int
+    let eventCatalystScore: Int
+    let industryPePct: Double
+    let industryRoePct: Double
+    let alphaScore: Double
+    let alphaRank: Int
+    let alphaPct: Double
+    let cbondCode: String
+    let cbondName: String
+    let cbondDoubleLow: Double
+    let catalystTags: String
+}
+
+struct AShareMarketRegimeDay: Identifiable, Hashable {
+    var id: String { dt }
+    let dt: String
+    let activeCount: Int
+    let advCount: Int
+    let decCount: Int
+    let limitUpEst: Int
+    let limitDownEst: Int
+    let pctAboveMa20: Double
+    let pctAboveMa60: Double
+    let pctAboveMa250: Double
+    let medianRet1d: Double
+    let medianRet20d: Double
+    let totalAmountYi: Double
+    let regimeTag: String
+}
+
+extension UniverseDB {
+
+    func fetchQuantDeep(code symbolOrCode: String) -> AShareQuantDeepItem? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return nil }
+        let code = symbolOrCode.lowercased()
+            .replacingOccurrences(of: "sh", with: "")
+            .replacingOccurrences(of: "sz", with: "")
+            .replacingOccurrences(of: "bj", with: "")
+        let sql = """
+        SELECT code,symbol,name,industry,piotroski_f,rev_growth_streak,profit_growth_streak,roe_std,gm_trend,debt_trend,
+               div_streak_years,holder_chg_3q_pct,holder_shrink_streak,mom_12_1,ret120d,pos_52w,max_dd_1y,sortino_1y,calmar_1y,
+               amihud_illiq,vol_20d,smart_money_score,event_catalyst_score,industry_pe_pct,industry_roe_pct,alpha_score,
+               alpha_rank,alpha_pct,cbond_code,cbond_name,cbond_double_low,catalyst_tags
+        FROM a_share_quant_deep WHERE code = ? LIMIT 1
+        """
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+        sqlite3_bind_text(stmt, 1, code, -1, transient)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return readQuantDeepRow(stmt)
+    }
+
+    private func readQuantDeepRow(_ stmt: OpaquePointer?) -> AShareQuantDeepItem {
+        AShareQuantDeepItem(
+            code: colText(stmt, 0),
+            symbol: colText(stmt, 1),
+            name: colText(stmt, 2),
+            industry: colText(stmt, 3),
+            piotroskiF: Int(sqlite3_column_int(stmt, 4)),
+            revGrowthStreak: Int(sqlite3_column_int(stmt, 5)),
+            profitGrowthStreak: Int(sqlite3_column_int(stmt, 6)),
+            roeStd: sqlite3_column_double(stmt, 7),
+            gmTrend: sqlite3_column_double(stmt, 8),
+            debtTrend: sqlite3_column_double(stmt, 9),
+            divStreakYears: Int(sqlite3_column_int(stmt, 10)),
+            holderChg3qPct: sqlite3_column_double(stmt, 11),
+            holderShrinkStreak: Int(sqlite3_column_int(stmt, 12)),
+            mom12_1: sqlite3_column_double(stmt, 13),
+            ret120d: sqlite3_column_double(stmt, 14),
+            pos52w: sqlite3_column_double(stmt, 15),
+            maxDd1y: sqlite3_column_double(stmt, 16),
+            sortino1y: sqlite3_column_double(stmt, 17),
+            calmar1y: sqlite3_column_double(stmt, 18),
+            amihudIlliq: sqlite3_column_double(stmt, 19),
+            vol20d: sqlite3_column_double(stmt, 20),
+            smartMoneyScore: Int(sqlite3_column_int(stmt, 21)),
+            eventCatalystScore: Int(sqlite3_column_int(stmt, 22)),
+            industryPePct: sqlite3_column_double(stmt, 23),
+            industryRoePct: sqlite3_column_double(stmt, 24),
+            alphaScore: sqlite3_column_double(stmt, 25),
+            alphaRank: Int(sqlite3_column_int(stmt, 26)),
+            alphaPct: sqlite3_column_double(stmt, 27),
+            cbondCode: colText(stmt, 28),
+            cbondName: colText(stmt, 29),
+            cbondDoubleLow: sqlite3_column_double(stmt, 30),
+            catalystTags: colText(stmt, 31)
+        )
+    }
+
+    func queryQuantDeepRadar(
+        preset: String = "全维Alpha Top",
+        query: String = "",
+        minFScore: Int = 0,
+        maxIndustryPePct: Double = 100.0,
+        minSmartMoney: Int = 0,
+        onlySafe: Bool = false,
+        sortBy: String = "alpha",
+        limit: Int = 80
+    ) -> [AShareQuantDeepItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        var clauses: [String] = ["1=1"]
+        var binds: [String] = []
+
+        switch preset {
+        case "F-Score≥7质优":
+            clauses.append("piotroski_f >= 7")
+        case "聪明钱共振":
+            clauses.append("smart_money_score >= 65")
+        case "连季高增奶牛":
+            clauses.append("profit_growth_streak >= 3 AND piotroski_f >= 6")
+        case "行业低估高息":
+            clauses.append("industry_pe_pct <= 35 AND div_streak_years >= 3")
+        case "筹码连缩突破":
+            clauses.append("holder_shrink_streak >= 2 AND mom_12_1 > 0")
+        case "近期催化异动":
+            clauses.append("event_catalyst_score >= 60")
+        case "含转债正股":
+            clauses.append("cbond_code != ''")
+        default:
+            break
+        }
+        if minFScore > 0 { clauses.append("piotroski_f >= \(minFScore)") }
+        if maxIndustryPePct < 99.5 { clauses.append("industry_pe_pct <= \(maxIndustryPePct)") }
+        if minSmartMoney > 0 { clauses.append("smart_money_score >= \(minSmartMoney)") }
+        if onlySafe { clauses.append("catalyst_tags NOT LIKE '%解禁警示%' AND event_catalyst_score >= 45") }
+
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            clauses.append("(code LIKE ? OR name LIKE ? OR industry LIKE ? OR catalyst_tags LIKE ? OR cbond_name LIKE ?)")
+            let p = "%\(q)%"
+            binds.append(contentsOf: [p, p, p, p, p])
+        }
+
+        let orderSql: String
+        switch sortBy {
+        case "fscore":   orderSql = "piotroski_f DESC, alpha_score DESC"
+        case "smart":    orderSql = "smart_money_score DESC, alpha_score DESC"
+        case "catalyst": orderSql = "event_catalyst_score DESC, alpha_score DESC"
+        case "mom":      orderSql = "mom_12_1 DESC, alpha_score DESC"
+        case "sortino":  orderSql = "sortino_1y DESC, alpha_score DESC"
+        case "indPe":    orderSql = "industry_pe_pct ASC, alpha_score DESC"
+        case "cbond":    orderSql = "CASE WHEN cbond_double_low > 0 THEN cbond_double_low ELSE 9999 END ASC"
+        default:         orderSql = "alpha_score DESC, piotroski_f DESC"
+        }
+
+        let sql = """
+        SELECT code,symbol,name,industry,piotroski_f,rev_growth_streak,profit_growth_streak,roe_std,gm_trend,debt_trend,
+               div_streak_years,holder_chg_3q_pct,holder_shrink_streak,mom_12_1,ret120d,pos_52w,max_dd_1y,sortino_1y,calmar_1y,
+               amihud_illiq,vol_20d,smart_money_score,event_catalyst_score,industry_pe_pct,industry_roe_pct,alpha_score,
+               alpha_rank,alpha_pct,cbond_code,cbond_name,cbond_double_low,catalyst_tags
+        FROM a_share_quant_deep WHERE \(clauses.joined(separator: " AND ")) ORDER BY \(orderSql) LIMIT \(max(1, min(6000, limit)))
+        """
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        for (i, b) in binds.enumerated() {
+            sqlite3_bind_text(stmt, Int32(i + 1), b, -1, transient)
+        }
+        var out: [AShareQuantDeepItem] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            out.append(readQuantDeepRow(stmt))
+        }
+        return out
+    }
+
+    func fetchMarketRegimeHistory(limit: Int = 500) -> [AShareMarketRegimeDay] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        let sql = "SELECT dt,active_count,adv_count,dec_count,limit_up_est,limit_down_est,pct_above_ma20,pct_above_ma60,pct_above_ma250,median_ret_1d,median_ret_20d,total_amount_yi,regime_tag FROM a_share_market_regime ORDER BY dt DESC LIMIT \(max(1, min(1500, limit)))"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        var out: [AShareMarketRegimeDay] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            out.append(AShareMarketRegimeDay(
+                dt: colText(stmt, 0),
+                activeCount: Int(sqlite3_column_int(stmt, 1)),
+                advCount: Int(sqlite3_column_int(stmt, 2)),
+                decCount: Int(sqlite3_column_int(stmt, 3)),
+                limitUpEst: Int(sqlite3_column_int(stmt, 4)),
+                limitDownEst: Int(sqlite3_column_int(stmt, 5)),
+                pctAboveMa20: sqlite3_column_double(stmt, 6),
+                pctAboveMa60: sqlite3_column_double(stmt, 7),
+                pctAboveMa250: sqlite3_column_double(stmt, 8),
+                medianRet1d: sqlite3_column_double(stmt, 9),
+                medianRet20d: sqlite3_column_double(stmt, 10),
+                totalAmountYi: sqlite3_column_double(stmt, 11),
+                regimeTag: colText(stmt, 12)
+            ))
+        }
+        return out
+    }
+}
+
+// MARK: - v13.0 全库实证挖掘表：因子 IC / Top-30 策略净值 / 129 行业 RRG 轮动 / 指数同温历史胜率
+
+struct AShareFactorICItem: Identifiable, Hashable {
+    var id: String { factorKey }
+    let factorKey: String
+    let factorName: String
+    let category: String
+    let sampleMonths: Int
+    let rankIC: Double
+    let icir: Double
+    let icWinRate: Double
+    let q1AnnRet: Double
+    let q2AnnRet: Double
+    let q3AnnRet: Double
+    let q4AnnRet: Double
+    let q5AnnRet: Double
+    let lsSpread: Double
+    let lsSharpe: Double
+    let verdict: String
+}
+
+struct AShareStrategyCurvePoint: Identifiable, Hashable {
+    var id: String { dt }
+    let dt: String
+    let nav: Double
+    let benchNav: Double
+}
+
+struct AShareStrategySummary: Identifiable, Hashable {
+    var id: String { strategyKey }
+    let strategyKey: String
+    let strategyName: String
+    let cagr: Double
+    let benchCagr: Double
+    let sharpe: Double
+    let maxDD: Double
+    let winRate: Double
+    let descText: String
+    let points: [AShareStrategyCurvePoint]
+}
+
+struct AShareSectorRotationItem: Identifiable, Hashable {
+    var id: String { industry }
+    let industry: String
+    let stockCount: Int
+    let pctAboveMa20: Double
+    let pctAboveMa60: Double
+    let ret5d: Double
+    let ret20d: Double
+    let ret60d: Double
+    let ret120d: Double
+    let rs20d: Double
+    let rs60d: Double
+    let rsMomentum: Double
+    let turnoverPctRank: Double
+    let medianPe: Double
+    let medianPb: Double
+    let avgRoe: Double
+    let avgAlpha: Double
+    let quadrant: String
+    let leadCode: String
+    let leadName: String
+}
+
+struct IndexValuationStatRow: Identifiable, Hashable {
+    var id: String { "\(code)_\(bucketIdx)" }
+    let code: String
+    let bucketIdx: Int
+    let bucketLabel: String
+    let sampleDays: Int
+    let fwd1yWinRate: Double
+    let fwd1yMedian: Double
+    let fwd1yMin: Double
+    let fwd3yWinRate: Double
+    let fwd3yMedian: Double
+}
+
+extension UniverseDB {
+
+    func fetchFactorICList() -> [AShareFactorICItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        let sql = "SELECT factor_key,factor_name,category,sample_months,rank_ic,icir,ic_win_rate,q1_ann_ret,q2_ann_ret,q3_ann_ret,q4_ann_ret,q5_ann_ret,ls_spread,ls_sharpe,verdict FROM a_share_factor_ic ORDER BY ABS(icir) DESC"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        var out: [AShareFactorICItem] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            out.append(AShareFactorICItem(
+                factorKey: colText(stmt, 0),
+                factorName: colText(stmt, 1),
+                category: colText(stmt, 2),
+                sampleMonths: Int(sqlite3_column_int(stmt, 3)),
+                rankIC: sqlite3_column_double(stmt, 4),
+                icir: sqlite3_column_double(stmt, 5),
+                icWinRate: sqlite3_column_double(stmt, 6),
+                q1AnnRet: sqlite3_column_double(stmt, 7),
+                q2AnnRet: sqlite3_column_double(stmt, 8),
+                q3AnnRet: sqlite3_column_double(stmt, 9),
+                q4AnnRet: sqlite3_column_double(stmt, 10),
+                q5AnnRet: sqlite3_column_double(stmt, 11),
+                lsSpread: sqlite3_column_double(stmt, 12),
+                lsSharpe: sqlite3_column_double(stmt, 13),
+                verdict: colText(stmt, 14)
+            ))
+        }
+        return out
+    }
+
+    func fetchStrategyCurves() -> [AShareStrategySummary] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        let sql = "SELECT strategy_key,strategy_name,dt,nav,bench_nav,cagr,bench_cagr,sharpe,max_dd,win_rate,desc_text FROM a_share_strategy_curves ORDER BY strategy_key, dt ASC"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        var metaMap: [String: (name: String, cagr: Double, benchCagr: Double, sharpe: Double, maxDD: Double, winRate: Double, desc: String)] = [:]
+        var ptsMap: [String: [AShareStrategyCurvePoint]] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let key = colText(stmt, 0)
+            if metaMap[key] == nil {
+                metaMap[key] = (
+                    colText(stmt, 1),
+                    sqlite3_column_double(stmt, 5),
+                    sqlite3_column_double(stmt, 6),
+                    sqlite3_column_double(stmt, 7),
+                    sqlite3_column_double(stmt, 8),
+                    sqlite3_column_double(stmt, 9),
+                    colText(stmt, 10)
+                )
+            }
+            ptsMap[key, default: []].append(AShareStrategyCurvePoint(
+                dt: colText(stmt, 2),
+                nav: sqlite3_column_double(stmt, 3),
+                benchNav: sqlite3_column_double(stmt, 4)
+            ))
+        }
+        return metaMap.compactMap { k, m in
+            guard let pts = ptsMap[k], !pts.isEmpty else { return nil }
+            return AShareStrategySummary(
+                strategyKey: k, strategyName: m.name,
+                cagr: m.cagr, benchCagr: m.benchCagr,
+                sharpe: m.sharpe, maxDD: m.maxDD, winRate: m.winRate,
+                descText: m.desc, points: pts
+            )
+        }.sorted { $0.cagr > $1.cagr }
+    }
+
+    func fetchSectorRotation(query: String = "", quadrant: String = "全部", sortBy: String = "rs60") -> [AShareSectorRotationItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        var clauses: [String] = ["1=1"]
+        var binds: [String] = []
+        if quadrant != "全部" && !quadrant.isEmpty {
+            clauses.append("quadrant = ?")
+            binds.append(quadrant)
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            clauses.append("(industry LIKE ? OR lead_name LIKE ?)")
+            let p = "%\(q)%"
+            binds.append(contentsOf: [p, p])
+        }
+        let orderSql: String
+        switch sortBy {
+        case "mom":     orderSql = "rs_momentum DESC"
+        case "breadth": orderSql = "pct_above_ma20 DESC"
+        case "alpha":   orderSql = "avg_alpha DESC"
+        case "peAsc":   orderSql = "CASE WHEN median_pe > 0 THEN median_pe ELSE 9999 END ASC"
+        case "crowd":   orderSql = "turnover_pct_rank ASC"
+        default:        orderSql = "rs_60d DESC"
+        }
+        let sql = "SELECT industry,stock_count,pct_above_ma20,pct_above_ma60,ret_5d,ret_20d,ret_60d,ret_120d,rs_20d,rs_60d,rs_momentum,turnover_pct_rank,median_pe,median_pb,avg_roe,avg_alpha,quadrant,lead_code,lead_name FROM a_share_sector_rotation WHERE \(clauses.joined(separator: " AND ")) ORDER BY \(orderSql)"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        for (i, b) in binds.enumerated() {
+            sqlite3_bind_text(stmt, Int32(i + 1), b, -1, transient)
+        }
+        var out: [AShareSectorRotationItem] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            out.append(AShareSectorRotationItem(
+                industry: colText(stmt, 0),
+                stockCount: Int(sqlite3_column_int(stmt, 1)),
+                pctAboveMa20: sqlite3_column_double(stmt, 2),
+                pctAboveMa60: sqlite3_column_double(stmt, 3),
+                ret5d: sqlite3_column_double(stmt, 4),
+                ret20d: sqlite3_column_double(stmt, 5),
+                ret60d: sqlite3_column_double(stmt, 6),
+                ret120d: sqlite3_column_double(stmt, 7),
+                rs20d: sqlite3_column_double(stmt, 8),
+                rs60d: sqlite3_column_double(stmt, 9),
+                rsMomentum: sqlite3_column_double(stmt, 10),
+                turnoverPctRank: sqlite3_column_double(stmt, 11),
+                medianPe: sqlite3_column_double(stmt, 12),
+                medianPb: sqlite3_column_double(stmt, 13),
+                avgRoe: sqlite3_column_double(stmt, 14),
+                avgAlpha: sqlite3_column_double(stmt, 15),
+                quadrant: colText(stmt, 16),
+                leadCode: colText(stmt, 17),
+                leadName: colText(stmt, 18)
+            ))
+        }
+        return out
+    }
+
+    func fetchIndexValuationStats(code: String) -> [IndexValuationStatRow] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        let sql = "SELECT code,bucket_idx,bucket_label,sample_days,fwd_1y_win_rate,fwd_1y_median,fwd_1y_min,fwd_3y_win_rate,fwd_3y_median FROM index_valuation_stats WHERE code = ? ORDER BY bucket_idx ASC"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        sqlite3_bind_text(stmt, 1, code.uppercased(), -1, transient)
+        var out: [IndexValuationStatRow] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            out.append(IndexValuationStatRow(
+                code: colText(stmt, 0),
+                bucketIdx: Int(sqlite3_column_int(stmt, 1)),
+                bucketLabel: colText(stmt, 2),
+                sampleDays: Int(sqlite3_column_int(stmt, 3)),
+                fwd1yWinRate: sqlite3_column_double(stmt, 4),
+                fwd1yMedian: sqlite3_column_double(stmt, 5),
+                fwd1yMin: sqlite3_column_double(stmt, 6),
+                fwd3yWinRate: sqlite3_column_double(stmt, 7),
+                fwd3yMedian: sqlite3_column_double(stmt, 8)
+            ))
+        }
+        return out
     }
 }

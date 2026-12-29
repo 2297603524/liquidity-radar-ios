@@ -342,10 +342,7 @@ final class FullHistoryKlineLoader {
     }
 
     private func todayStamp() -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date())
+        FastDateFmt.ymd()
     }
 
     private func cacheFileURL(key: String) -> URL? {

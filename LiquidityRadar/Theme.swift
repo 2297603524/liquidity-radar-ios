@@ -3,6 +3,7 @@ import UIKit
 
 enum AppTheme: String, CaseIterable, Identifiable {
     case obsidian
+    case pureBlack
     case midnight
     case emerald
     case ivory
@@ -12,41 +13,56 @@ enum AppTheme: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .obsidian: return "曜石流金"
-        case .midnight: return "深海蓝鲸"
-        case .emerald:  return "华尔街翡翠"
-        case .ivory:    return "金融时报"
-        case .alpine:   return "瑞银极昼"
+        case .obsidian:  return "曜石流金"
+        case .pureBlack: return "极夜纯黑"
+        case .midnight:  return "深海蓝鲸"
+        case .emerald:   return "华尔街翡翠"
+        case .ivory:     return "金融时报"
+        case .alpine:    return "iOS 原生白"
+        }
+    }
+
+    var styleTag: String {
+        switch self {
+        case .obsidian:  return "Pro 暗色"
+        case .pureBlack: return "OLED 纯黑"
+        case .midnight:  return "深蓝夜航"
+        case .emerald:   return "森绿暗夜"
+        case .ivory:     return "暖白刊物"
+        case .alpine:    return "原生浅色"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .obsidian: return "深曜石机构暗色 · 香槟金"
-        case .midnight: return "彭博午夜深蓝 · 冰川电青"
-        case .emerald:  return "翡翠暗夜 · 薄荷流光"
-        case .ivory:    return "暖白宣纸 · 编辑部猩红"
-        case .alpine:   return "瑞士冰川白 · 专业钴蓝"
+        case .obsidian:  return "Apple Pro 深曜石 · 香槟金高对比"
+        case .pureBlack: return "仿 Apple Stocks 真黑 #000 · 极致省电锐利"
+        case .midnight:  return "彭博午夜深蓝 · 冰川电青"
+        case .emerald:   return "翡翠暗夜 · 薄荷流光"
+        case .ivory:     return "暖白宣纸 · 编辑部猩红"
+        case .alpine:    return "仿 iOS 系统分组白 #F2F2F7 · 经典系统蓝"
         }
     }
 
     var colorScheme: ColorScheme {
-        (self == .obsidian || self == .midnight || self == .emerald) ? .dark : .light
+        (self == .ivory || self == .alpine) ? .light : .dark
     }
 
     var isDark: Bool { colorScheme == .dark }
 }
 
-/// 5 套奢华金融视觉系统 × 红涨绿跌/绿涨红跌自由热切换 × Apple iOS 26 可调透明度液态玻璃
+/// 6 套奢华金融视觉系统 × 红涨绿跌/绿涨红跌自由热切换 × Apple iOS 26 可调透明度液态玻璃 × 排版密度
 struct RadarThemeTokens: Equatable {
     let mode: AppTheme
     let intlColors: Bool
     let glassOpacity: Double
+    let compactDensity: Bool
 
-    init(mode: AppTheme, intlColors: Bool, glassOpacity: Double = 0.70) {
+    init(mode: AppTheme, intlColors: Bool, glassOpacity: Double = 0.70, compactDensity: Bool = false) {
         self.mode = mode
         self.intlColors = intlColors
         self.glassOpacity = min(max(glassOpacity, 0.22), 0.96)
+        self.compactDensity = compactDensity
     }
 
     var colorScheme: ColorScheme { mode.colorScheme }
@@ -54,53 +70,71 @@ struct RadarThemeTokens: Equatable {
 
     var bg: Color {
         switch mode {
-        case .obsidian: return Color(red: 6/255, green: 9/255, blue: 17/255)
-        case .midnight: return Color(red: 5/255, green: 12/255, blue: 26/255)
-        case .emerald:  return Color(red: 4/255, green: 14/255, blue: 11/255)
-        case .ivory:    return Color(red: 246/255, green: 244/255, blue: 239/255)
-        case .alpine:   return Color(red: 241/255, green: 245/255, blue: 250/255)
+        case .obsidian:  return Color(red: 7/255, green: 10/255, blue: 17/255)
+        case .pureBlack: return Color.black
+        case .midnight:  return Color(red: 5/255, green: 12/255, blue: 26/255)
+        case .emerald:   return Color(red: 4/255, green: 14/255, blue: 11/255)
+        case .ivory:     return Color(red: 247/255, green: 244/255, blue: 238/255)
+        case .alpine:    return Color(red: 242/255, green: 242/255, blue: 247/255) // Apple iOS systemGroupedBackground
+        }
+    }
+
+    var surfaceGrouped: Color { bg }
+
+    var surfaceElevated: Color {
+        switch mode {
+        case .obsidian:  return Color(red: 24/255, green: 30/255, blue: 46/255)
+        case .pureBlack: return Color(red: 28/255, green: 28/255, blue: 30/255) // Apple secondarySystemGroupedBackground dark
+        case .midnight:  return Color(red: 18/255, green: 32/255, blue: 58/255)
+        case .emerald:   return Color(red: 15/255, green: 34/255, blue: 29/255)
+        case .ivory:     return Color(red: 255/255, green: 253/255, blue: 249/255)
+        case .alpine:    return Color.white
         }
     }
 
     var ambientPrimary: Color {
         switch mode {
-        case .obsidian: return Color(red: 232/255, green: 184/255, blue: 75/255).opacity(0.11)
-        case .midnight: return Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.12)
-        case .emerald:  return Color(red: 52/255, green: 211/255, blue: 153/255).opacity(0.11)
-        case .ivory:    return Color(red: 218/255, green: 204/255, blue: 184/255).opacity(0.24)
-        case .alpine:   return Color(red: 191/255, green: 219/255, blue: 254/255).opacity(0.30)
+        case .obsidian:  return Color(red: 232/255, green: 184/255, blue: 75/255).opacity(0.09)
+        case .pureBlack: return Color.clear
+        case .midnight:  return Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.11)
+        case .emerald:   return Color(red: 52/255, green: 211/255, blue: 153/255).opacity(0.10)
+        case .ivory:     return Color(red: 218/255, green: 204/255, blue: 184/255).opacity(0.18)
+        case .alpine:    return Color(red: 0/255, green: 122/255, blue: 255/255).opacity(0.05)
         }
     }
 
     var ambientSecondary: Color {
         switch mode {
-        case .obsidian: return Color(red: 72/255, green: 132/255, blue: 245/255).opacity(0.10)
-        case .midnight: return Color(red: 129/255, green: 140/255, blue: 248/255).opacity(0.10)
-        case .emerald:  return Color(red: 245/255, green: 183/255, blue: 76/255).opacity(0.08)
-        case .ivory:    return Color(red: 232/255, green: 224/255, blue: 210/255).opacity(0.22)
-        case .alpine:   return Color(red: 219/255, green: 234/255, blue: 254/255).opacity(0.26)
+        case .obsidian:  return Color(red: 72/255, green: 132/255, blue: 245/255).opacity(0.08)
+        case .pureBlack: return Color.clear
+        case .midnight:  return Color(red: 129/255, green: 140/255, blue: 248/255).opacity(0.09)
+        case .emerald:   return Color(red: 245/255, green: 183/255, blue: 76/255).opacity(0.07)
+        case .ivory:     return Color(red: 232/255, green: 224/255, blue: 210/255).opacity(0.16)
+        case .alpine:    return Color(red: 88/255, green: 86/255, blue: 214/255).opacity(0.04)
         }
     }
 
     var ambientTertiary: Color {
         switch mode {
-        case .obsidian: return Color(red: 139/255, green: 92/255, blue: 246/255).opacity(0.08)
-        case .midnight: return Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.09)
-        case .emerald:  return Color(red: 45/255, green: 212/255, blue: 191/255).opacity(0.09)
-        case .ivory:    return Color(red: 236/255, green: 230/255, blue: 220/255).opacity(0.20)
-        case .alpine:   return Color(red: 224/255, green: 236/255, blue: 252/255).opacity(0.24)
+        case .obsidian:  return Color(red: 139/255, green: 92/255, blue: 246/255).opacity(0.06)
+        case .pureBlack: return Color.clear
+        case .midnight:  return Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.07)
+        case .emerald:   return Color(red: 45/255, green: 212/255, blue: 191/255).opacity(0.07)
+        case .ivory:     return Color(red: 236/255, green: 230/255, blue: 220/255).opacity(0.14)
+        case .alpine:    return Color.clear
         }
     }
 
     var glassTint: Color {
-        let darkAlpha = 0.20 + glassOpacity * 0.68
-        let lightAlpha = 0.30 + glassOpacity * 0.64
+        let darkAlpha = 0.24 + glassOpacity * 0.68
+        let lightAlpha = 0.44 + glassOpacity * 0.52
         switch mode {
-        case .obsidian: return Color(red: 18/255, green: 24/255, blue: 39/255).opacity(darkAlpha)
-        case .midnight: return Color(red: 14/255, green: 26/255, blue: 49/255).opacity(darkAlpha)
-        case .emerald:  return Color(red: 12/255, green: 30/255, blue: 25/255).opacity(darkAlpha)
-        case .ivory:    return Color.white.opacity(lightAlpha)
-        case .alpine:   return Color.white.opacity(lightAlpha)
+        case .obsidian:  return Color(red: 18/255, green: 23/255, blue: 36/255).opacity(darkAlpha)
+        case .pureBlack: return Color(red: 28/255, green: 28/255, blue: 30/255).opacity(max(0.92, darkAlpha)) // Apple Stocks #1C1C1E
+        case .midnight:  return Color(red: 14/255, green: 26/255, blue: 49/255).opacity(darkAlpha)
+        case .emerald:   return Color(red: 12/255, green: 30/255, blue: 25/255).opacity(darkAlpha)
+        case .ivory:     return Color(red: 255/255, green: 254/255, blue: 251/255).opacity(lightAlpha)
+        case .alpine:    return Color.white.opacity(max(0.94, lightAlpha)) // Apple Health #FFFFFF
         }
     }
 
@@ -137,27 +171,33 @@ struct RadarThemeTokens: Equatable {
 
     var card: Color {
         switch mode {
-        case .obsidian: return Color(red: 14/255, green: 19/255, blue: 31/255)
-        case .midnight: return Color(red: 11/255, green: 21/255, blue: 40/255)
-        case .emerald:  return Color(red: 11/255, green: 24/255, blue: 20/255)
-        case .ivory:    return Color(red: 255/255, green: 253/255, blue: 248/255)
-        case .alpine:   return Color.white
+        case .obsidian:  return Color(red: 15/255, green: 20/255, blue: 32/255)
+        case .pureBlack: return Color(red: 28/255, green: 28/255, blue: 30/255) // #1C1C1E
+        case .midnight:  return Color(red: 11/255, green: 21/255, blue: 40/255)
+        case .emerald:   return Color(red: 11/255, green: 24/255, blue: 20/255)
+        case .ivory:     return Color(red: 255/255, green: 253/255, blue: 249/255)
+        case .alpine:    return Color.white
         }
     }
 
     /// 全局二级玻璃内嵌底色（清爽低对比度，彻底消灭灰块与脏晕）
     var cardSecondary: Color {
         switch mode {
-        case .obsidian: return Color.white.opacity(0.065)
-        case .midnight: return Color(red: 135/255, green: 195/255, blue: 255/255).opacity(0.08)
-        case .emerald:  return Color(red: 140/255, green: 255/255, blue: 210/255).opacity(0.075)
-        case .ivory:    return Color(red: 237/255, green: 234/255, blue: 227/255).opacity(0.75)
-        case .alpine:   return Color(red: 232/255, green: 238/255, blue: 247/255).opacity(0.80)
+        case .obsidian:  return Color.white.opacity(0.068)
+        case .pureBlack: return Color(red: 44/255, green: 44/255, blue: 46/255) // Apple #2C2C2E
+        case .midnight:  return Color(red: 135/255, green: 195/255, blue: 255/255).opacity(0.08)
+        case .emerald:   return Color(red: 140/255, green: 255/255, blue: 210/255).opacity(0.075)
+        case .ivory:     return Color(red: 237/255, green: 233/255, blue: 225/255).opacity(0.82)
+        case .alpine:    return Color(red: 236/255, green: 236/255, blue: 241/255).opacity(0.90) // iOS tertiarySystemFill
         }
     }
 
     var hairline: Color {
-        isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.075)
+        switch mode {
+        case .pureBlack: return Color.white.opacity(0.12)
+        case .alpine:    return Color.black.opacity(0.055)
+        default:         return isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.075)
+        }
     }
 
     var specularTop: Color {
@@ -166,56 +206,70 @@ struct RadarThemeTokens: Equatable {
 
     var ink: Color {
         switch mode {
-        case .obsidian: return Color(red: 243/255, green: 246/255, blue: 252/255)
-        case .midnight: return Color(red: 240/255, green: 246/255, blue: 255/255)
-        case .emerald:  return Color(red: 237/255, green: 247/255, blue: 242/255)
-        case .ivory:    return Color(red: 23/255, green: 20/255, blue: 17/255)
-        case .alpine:   return Color(red: 11/255, green: 19/255, blue: 36/255)
+        case .obsidian:  return Color(red: 245/255, green: 247/255, blue: 252/255)
+        case .pureBlack: return Color.white
+        case .midnight:  return Color(red: 240/255, green: 246/255, blue: 255/255)
+        case .emerald:   return Color(red: 237/255, green: 247/255, blue: 242/255)
+        case .ivory:     return Color(red: 22/255, green: 19/255, blue: 16/255)
+        case .alpine:    return Color.black
         }
     }
 
     var inkSecondary: Color {
         switch mode {
-        case .obsidian: return Color(red: 176/255, green: 188/255, blue: 212/255)
-        case .midnight: return Color(red: 168/255, green: 192/255, blue: 224/255)
-        case .emerald:  return Color(red: 166/255, green: 197/255, blue: 184/255)
-        case .ivory:    return Color(red: 79/255, green: 70/255, blue: 61/255)
-        case .alpine:   return Color(red: 66/255, green: 82/255, blue: 110/255)
+        case .obsidian:  return Color(red: 180/255, green: 191/255, blue: 214/255)
+        case .pureBlack: return Color(red: 174/255, green: 174/255, blue: 178/255) // iOS secondaryLabel dark
+        case .midnight:  return Color(red: 168/255, green: 192/255, blue: 224/255)
+        case .emerald:   return Color(red: 166/255, green: 197/255, blue: 184/255)
+        case .ivory:     return Color(red: 76/255, green: 67/255, blue: 58/255)
+        case .alpine:    return Color(red: 60/255, green: 60/255, blue: 67/255).opacity(0.78)
         }
     }
 
     var inkMuted: Color {
         switch mode {
-        case .obsidian: return Color(red: 118/255, green: 133/255, blue: 163/255)
-        case .midnight: return Color(red: 108/255, green: 135/255, blue: 171/255)
-        case .emerald:  return Color(red: 108/255, green: 143/255, blue: 129/255)
-        case .ivory:    return Color(red: 132/255, green: 119/255, blue: 106/255)
-        case .alpine:   return Color(red: 118/255, green: 134/255, blue: 160/255)
+        case .obsidian:  return Color(red: 124/255, green: 138/255, blue: 168/255)
+        case .pureBlack: return Color(red: 142/255, green: 142/255, blue: 147/255) // iOS systemGray
+        case .midnight:  return Color(red: 112/255, green: 138/255, blue: 174/255)
+        case .emerald:   return Color(red: 112/255, green: 146/255, blue: 132/255)
+        case .ivory:     return Color(red: 128/255, green: 115/255, blue: 102/255)
+        case .alpine:    return Color(red: 110/255, green: 110/255, blue: 115/255)
         }
     }
 
     var accent: Color {
         switch mode {
-        case .obsidian: return Color(red: 232/255, green: 184/255, blue: 75/255)
-        case .midnight: return Color(red: 56/255, green: 189/255, blue: 248/255)
-        case .emerald:  return Color(red: 46/255, green: 229/255, blue: 157/255)
-        case .ivory:    return Color(red: 184/255, green: 50/255, blue: 39/255)
-        case .alpine:   return Color(red: 29/255, green: 78/255, blue: 216/255)
+        case .obsidian:  return Color(red: 234/255, green: 186/255, blue: 76/255)
+        case .pureBlack: return Color(red: 10/255, green: 132/255, blue: 255/255) // Apple systemBlue dark
+        case .midnight:  return Color(red: 56/255, green: 189/255, blue: 248/255)
+        case .emerald:   return Color(red: 46/255, green: 229/255, blue: 157/255)
+        case .ivory:     return Color(red: 184/255, green: 50/255, blue: 39/255)
+        case .alpine:    return Color(red: 0/255, green: 122/255, blue: 255/255) // Apple systemBlue light
         }
     }
 
     var onAccent: Color {
-        isDark ? Color(red: 8/255, green: 12/255, blue: 20/255) : Color.white
+        (mode == .pureBlack || !isDark) ? Color.white : Color(red: 8/255, green: 12/255, blue: 20/255)
     }
 
     var rawRed: Color {
-        isDark ? Color(red: 242/255, green: 92/255, blue: 84/255)
-               : Color(red: 196/255, green: 43/255, blue: 35/255)
+        switch mode {
+        case .pureBlack: return Color(red: 255/255, green: 69/255, blue: 58/255)  // Apple systemRed dark #FF453A
+        case .alpine:    return Color(red: 255/255, green: 59/255, blue: 48/255)  // Apple systemRed light #FF3B30
+        default:
+            return isDark ? Color(red: 242/255, green: 92/255, blue: 84/255)
+                          : Color(red: 196/255, green: 43/255, blue: 35/255)
+        }
     }
 
     var rawGreen: Color {
-        isDark ? Color(red: 40/255, green: 207/255, blue: 146/255)
-               : Color(red: 15/255, green: 130/255, blue: 84/255)
+        switch mode {
+        case .pureBlack: return Color(red: 48/255, green: 209/255, blue: 88/255)  // Apple systemGreen dark #30D158
+        case .alpine:    return Color(red: 52/255, green: 199/255, blue: 89/255)  // Apple systemGreen light #34C759
+        default:
+            return isDark ? Color(red: 40/255, green: 207/255, blue: 146/255)
+                          : Color(red: 15/255, green: 130/255, blue: 84/255)
+        }
     }
 
     var upRed: Color { intlColors ? rawGreen : rawRed }
@@ -410,10 +464,14 @@ struct AmbientCanvasBackground: View {
     @Environment(\.radarTheme) private var theme
 
     var body: some View {
-        Image(uiImage: AmbientBackdropImageCache.image(for: theme))
-            .resizable()
-            .interpolation(.medium)
-            .ignoresSafeArea()
+        if theme.mode == .pureBlack {
+            Color.black.ignoresSafeArea()
+        } else {
+            Image(uiImage: AmbientBackdropImageCache.image(for: theme))
+                .resizable()
+                .interpolation(.medium)
+                .ignoresSafeArea()
+        }
     }
 }
 
@@ -423,23 +481,27 @@ struct RadarCardModifier: ViewModifier {
     var highlight: Bool = false
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let isAppleNative = (theme.mode == .pureBlack || theme.mode == .alpine)
+        let corner: CGFloat = isAppleNative ? (theme.compactDensity ? 14 : 16) : (theme.compactDensity ? 17 : 20)
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        let borderWidth: CGFloat = highlight ? 1.1 : (isAppleNative ? 0.5 : 0.85)
+        let effectivePad: CGFloat = (theme.compactDensity && padding > 6) ? max(8, padding * 0.78) : padding
         content
-            .padding(padding)
+            .padding(effectivePad)
             .background(
                 shape.fill(theme.glassTint)
                     .overlay(
                         shape.strokeBorder(
                             LinearGradient(
                                 colors: [
-                                    highlight ? theme.accent.opacity(theme.isDark ? 0.62 : 0.45) : theme.glassRimHighlight,
-                                    theme.glassRimMid,
-                                    highlight ? theme.accent.opacity(0.22) : theme.glassRimBottom
+                                    highlight ? theme.accent.opacity(theme.isDark ? 0.68 : 0.48) : (theme.mode == .pureBlack ? Color.white.opacity(0.14) : theme.glassRimHighlight),
+                                    theme.mode == .pureBlack ? Color.white.opacity(0.06) : theme.glassRimMid,
+                                    highlight ? theme.accent.opacity(0.24) : (theme.mode == .alpine ? Color.black.opacity(0.06) : theme.glassRimBottom)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            lineWidth: highlight ? 1.1 : 0.85
+                            lineWidth: borderWidth
                         )
                     )
             )

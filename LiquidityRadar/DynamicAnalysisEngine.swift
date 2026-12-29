@@ -33,6 +33,22 @@ struct StockRiskSnapshot {
     let northboundFreePct: Double?
     let lhbNetBuyWan: Double?
     let insiderNetWanShares: Double?
+    var instOrgCount: Int? = nil
+    var instFundCount: Int? = nil
+    var instHoldMvYi: Double? = nil
+    var marginBalYi: Double? = nil
+    var marginNetWan: Double? = nil
+    var blockDealAmtWan: Double? = nil
+    var blockPremiumPct: Double? = nil
+    var blockDate: String? = nil
+    var ztPoolType: String? = nil
+    var ztLbc: Int? = nil
+    var ztDate: String? = nil
+    var cbondCode: String? = nil
+    var cbondName: String? = nil
+    var cbondDoubleLow: Double? = nil
+    var cbondPremiumPct: Double? = nil
+    var holderChgLatestPct: Double? = nil
 }
 
 struct StockDynamicReport {
@@ -51,6 +67,14 @@ struct StockDynamicReport {
     var dupontCashflowText: String? = nil
     var profitAccelText: String? = nil
     var actionPlaybook: String = ""
+    var alphaScore: Double? = nil
+    var alphaRank: Int? = nil
+    var piotroskiF: Int? = nil
+    var smartMoneyScore: Int? = nil
+    var eventCatalystScore: Int? = nil
+    var catalystTags: String? = nil
+    var linkedCBondText: String? = nil
+    var financialStreakText: String? = nil
 }
 
 struct IndexDynamicReport {
@@ -225,6 +249,63 @@ extension UniverseDB {
             sqlite3_finalize(stmt)
         }
 
+        var instOrg: Int? = nil; var instFund: Int? = nil; var instMv: Double? = nil
+        if sqlite3_prepare_v2(db, "SELECT org_count, fund_count, hold_mv_yi FROM a_share_inst_holdings WHERE code = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, code, -1, transient)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                instOrg = Int(sqlite3_column_int(stmt, 0))
+                instFund = Int(sqlite3_column_int(stmt, 1))
+                instMv = sqlite3_column_double(stmt, 2)
+            }
+            sqlite3_finalize(stmt)
+        }
+
+        var mgBal: Double? = nil; var mgNet: Double? = nil
+        if sqlite3_prepare_v2(db, "SELECT rz_bal_yi, rz_net_wan FROM a_share_margin_top WHERE code = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, code, -1, transient)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                mgBal = sqlite3_column_double(stmt, 0)
+                mgNet = sqlite3_column_double(stmt, 1)
+            }
+            sqlite3_finalize(stmt)
+        }
+
+        var blkAmt: Double? = nil; var blkPrem: Double? = nil; var blkDt: String? = nil
+        if sqlite3_prepare_v2(db, "SELECT deal_amt_wan, premium_pct, trade_date FROM a_share_block WHERE code = ? ORDER BY trade_date DESC LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, code, -1, transient)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                blkAmt = sqlite3_column_double(stmt, 0)
+                blkPrem = sqlite3_column_double(stmt, 1)
+                blkDt = colText(stmt, 2)
+            }
+            sqlite3_finalize(stmt)
+        }
+
+        var ztType: String? = nil; var ztLbc: Int? = nil; var ztDt: String? = nil
+        if sqlite3_prepare_v2(db, "SELECT pool_type, lbc, trade_date FROM a_share_zt_pool WHERE code = ? ORDER BY trade_date DESC LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, code, -1, transient)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                ztType = colText(stmt, 0)
+                ztLbc = Int(sqlite3_column_int(stmt, 1))
+                ztDt = colText(stmt, 2)
+            }
+            sqlite3_finalize(stmt)
+        }
+
+        var cbCode: String? = nil; var cbName: String? = nil; var cbDL: Double? = nil; var cbPrem: Double? = nil
+        if sqlite3_prepare_v2(db, "SELECT code, name, double_low, premium_pct FROM a_share_cbonds WHERE stock_code = ? ORDER BY double_low ASC LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, code, -1, transient)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                cbCode = colText(stmt, 0)
+                cbName = colText(stmt, 1)
+                cbDL = sqlite3_column_double(stmt, 2)
+                cbPrem = sqlite3_column_double(stmt, 3)
+            }
+            sqlite3_finalize(stmt)
+        }
+
+        let holdChgLatest = queryDouble("SELECT chg_pct FROM a_share_holder_chg WHERE code = ? ORDER BY end_date DESC LIMIT 1")
+
         return StockRiskSnapshot(
             pledgeRatio: pledge, goodwillRatio: goodwill,
             unlockRatio: ulRatio, unlockDate: ulDate, unlockMvYi: ulMv,
@@ -232,7 +313,13 @@ extension UniverseDB {
             surveyOrgCount: svCnt, surveyDate: svDt,
             buybackMaxYi: bbMax, buybackProgress: bbProg,
             northboundMvYi: nbMv, northboundFreePct: nbPct,
-            lhbNetBuyWan: lhb, insiderNetWanShares: insider
+            lhbNetBuyWan: lhb, insiderNetWanShares: insider,
+            instOrgCount: instOrg, instFundCount: instFund, instHoldMvYi: instMv,
+            marginBalYi: mgBal, marginNetWan: mgNet,
+            blockDealAmtWan: blkAmt, blockPremiumPct: blkPrem, blockDate: blkDt,
+            ztPoolType: ztType, ztLbc: ztLbc, ztDate: ztDt,
+            cbondCode: cbCode, cbondName: cbName, cbondDoubleLow: cbDL, cbondPremiumPct: cbPrem,
+            holderChgLatestPct: holdChgLatest
         )
     }
 }
@@ -344,12 +431,41 @@ enum DynamicAnalysisEngine {
             flowScore += lhb > 0 ? 10 : -8
             highlights.append("龙虎榜异动：近期上榜席位净\(lhb >= 0 ? "买入" : "卖出") \(Fmt.num(abs(lhb) / 10000.0, digits: 2)) 亿元。")
         }
+        if let blkAmt = risk?.blockDealAmtWan, blkAmt > 500 {
+            let prem = risk?.blockPremiumPct ?? 0
+            flowScore += prem >= 0 ? 4 : -4
+            highlights.append("大宗交易：\(risk?.blockDate ?? "") 成交 \(Fmt.num(blkAmt / 10000.0, digits: 2)) 亿元（折溢价 \(Fmt.signed(prem, digits: 1, suffix: "%"))）。")
+        }
+        if let zt = risk?.ztPoolType, !zt.isEmpty {
+            let tag = zt == "ZT" ? "涨停池\(max(1, risk?.ztLbc ?? 1))板" : (zt == "DT" ? "跌停池" : "炸板池")
+            highlights.append("盘面异动：近期曾入 \(tag)（\(risk?.ztDate ?? "")）。")
+        }
+        if let oc = risk?.instOrgCount, oc > 0 {
+            highlights.append("机构重仓：\(oc) 家机构持有（含 \(risk?.instFundCount ?? 0) 只公募），合计 \(Fmt.num(risk?.instHoldMvYi, digits: 1)) 亿元。")
+        }
+        var linkedCBText: String? = nil
+        if let cn = risk?.cbondName, let cc = risk?.cbondCode, !cc.isEmpty {
+            let dl = risk?.cbondDoubleLow ?? 0
+            let pm = risk?.cbondPremiumPct ?? 0
+            linkedCBText = "\(cn)(\(cc)) · 双低 \(Fmt.num(dl, digits: 1)) · 溢价 \(Fmt.signed(pm, digits: 1, suffix: "%"))"
+            highlights.append("关联可转债：\(linkedCBText ?? "")。")
+        }
+        let qf = isCNStock ? UniverseDB.shared.fetchQuantFactor(code: symbol) : nil
+        let qd = isCNStock ? UniverseDB.shared.fetchQuantDeep(code: symbol) : nil
+        var finStreakText: String? = nil
+        if let d = qd {
+            var bits: [String] = []
+            if d.revGrowthStreak > 0 { bits.append("营收连增\(d.revGrowthStreak)季") }
+            if d.profitGrowthStreak > 0 { bits.append("净利连增\(d.profitGrowthStreak)季") }
+            if d.divStreakYears > 0 { bits.append("分红\(d.divStreakYears)年") }
+            if d.holderShrinkStreak >= 2 { bits.append("筹码连缩\(d.holderShrinkStreak)期") }
+            if !bits.isEmpty { finStreakText = bits.joined(separator: " · ") }
+        }
         flowScore = min(max(flowScore, 12), 96)
 
-        // 3) 基本面与行业相对估值 + 杜邦现金流 + 成长加速度动态演算
-        let qf = isCNStock ? UniverseDB.shared.fetchQuantFactor(code: symbol) : nil
+        // 3) 基本面与行业相对估值 + 杜邦现金流 + 成长加速度 + 36表深度 Alpha 动态演算
         let cfq = isCNStock ? UniverseDB.shared.fetchCashflowQuality(code: symbol) : nil
-        let indName = profile?.industry ?? qf?.industry ?? ""
+        let indName = profile?.industry ?? qf?.industry ?? qd?.industry ?? ""
         let indStat = (!indName.isEmpty && isCNStock) ? UniverseDB.shared.fetchIndustryStat(industry: indName) : nil
 
         var fundScore = 55
@@ -538,7 +654,10 @@ enum DynamicAnalysisEngine {
             highlights: highlights, riskBadges: riskBadges, executiveVerdict: verdict,
             updatedTag: bars.last?.dateStr ?? "日线缺失",
             industryRelativeText: industryRelativeText, dupontCashflowText: dupontCashflowText,
-            profitAccelText: profitAccelText, actionPlaybook: playbook
+            profitAccelText: profitAccelText, actionPlaybook: playbook,
+            alphaScore: qd?.alphaScore, alphaRank: qd?.alphaRank, piotroskiF: qd?.piotroskiF,
+            smartMoneyScore: qd?.smartMoneyScore, eventCatalystScore: qd?.eventCatalystScore,
+            catalystTags: qd?.catalystTags, linkedCBondText: linkedCBText, financialStreakText: finStreakText
         )
     }
 

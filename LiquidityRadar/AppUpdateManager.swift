@@ -49,7 +49,7 @@ final class AppUpdateManager: ObservableObject {
     }
 
     var currentVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "11.0.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "13.0.0"
     }
 
     var currentBuild: String {
@@ -250,7 +250,7 @@ final class AppUpdateManager: ObservableObject {
         }
     }
 
-    /// 免重签、免重装 IPA：App 内直接热更新全市场 345MB 离线 SQLite 数据库（支持后台静默模式）
+    /// 免重签、免重装 IPA：App 内直接热更新全市场离线 SQLite 数据库（支持后台静默模式）
     func hotUpdateOfflineDatabase(silent: Bool = false) async -> Bool {
         if isHotUpdatingDB { return false }
         isHotUpdatingDB = true
@@ -272,7 +272,7 @@ final class AppUpdateManager: ObservableObject {
         for (idx, uStr) in urls.enumerated() where seenURLs.insert(uStr).inserted {
             guard let url = URL(string: "\(uStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
             if !silent {
-                hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新 345MB 全市场离线库…" : "正在切换备用源下载全市场库…"
+                hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新全市场离线库…" : "正在切换备用源下载全市场库…"
             }
             do {
                 let (localTmp, resp) = try await session.download(from: url)

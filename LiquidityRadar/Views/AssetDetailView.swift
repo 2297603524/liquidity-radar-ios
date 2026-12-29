@@ -19,6 +19,19 @@ struct AssetDetailView: View {
     @State private var cachedDriverReport: IndexDriverReport? = nil
     @State private var cachedQuantDiag: QuantTechDiagnosis? = nil
 
+    private var linkedEvaItem: EvaItem? {
+        guard let items = store.data?.eva.items else { return nil }
+        let up = dest.id.uppercased()
+        let alias: String
+        switch up {
+        case "HS300": alias = "SH000300"
+        case "NASDAQ": alias = "NDX"
+        case "USINX": alias = "SP500"
+        default: alias = up
+        }
+        return items.first { $0.code.uppercased() == alias || $0.code.uppercased() == up }
+    }
+
     private var baseSeries: [TimePoint] { store.series(for: dest.id) }
     private var baseOhlcvBars: [OHLCVBar] { store.ohlcv(for: dest.id) }
 
@@ -148,6 +161,42 @@ struct AssetDetailView: View {
                     quickBtn(icon: "arrow.up.left.and.arrow.down.right", title: "全屏", tint: theme.purple) {
                         router.presentModal(.fullscreenChart(assetId: dest.id))
                     }
+                }
+
+                // 实时估值温度 & 智能定投直达卡（当该资产为估值矩阵主流指数时自动显现）
+                if let evaIt = linkedEvaItem {
+                    let rep = ValuationDCAEngine.analyze(item: evaIt, snapshot: store.data)
+                    let tCol: Color = rep.stage.tone >= 1 ? theme.rawGreen : (rep.stage.tone == 0 ? theme.accent : theme.rawRed)
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("实时估值温度与智能定投").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                                Text("PE \(Fmt.num(evaIt.pe, digits: 1))x (\(Fmt.num(evaIt.pePct, digits: 0))%) · PB \(Fmt.num(evaIt.pb, digits: 2))x · 股息 \(Fmt.num(evaIt.div, digits: 2))%")
+                                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text("\(Fmt.num(rep.temperature, digits: 1))°").font(.system(size: 20, weight: .heavy, design: .monospaced)).foregroundStyle(tCol)
+                                Text("\(rep.stage.title) · \(Fmt.num(rep.baseMultiplier, digits: 1))×").font(.system(size: 10, weight: .bold)).foregroundStyle(tCol)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            Button {
+                                router.push(.valuationDetail(code: evaIt.code))
+                            } label: {
+                                Text("估值作战台").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.onAccent)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(theme.accent))
+                            }.buttonStyle(.plain)
+                            Button {
+                                router.push(.dcaSimulator(initialCode: evaIt.code))
+                            } label: {
+                                Text("智能定投回测").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.blue)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(theme.blue.opacity(0.14)))
+                            }.buttonStyle(.plain)
+                        }
+                    }.radarCard(padding: 13, highlight: true)
                 }
 
                 // 实时宏观联动动态研判卡（后台异步计算，滚动与切图零掉帧）
@@ -464,6 +513,25 @@ struct ValuationDetailView: View {
     var hidesDock: Bool = true
     @State private var metricTab: Int = 0
     @State private var linkedETFs: [CNFundItem] = []
+    @State private var latestRegime: AShareMarketRegimeDay? = nil
+    @State private var forwardStats: [IndexValuationStatRow] = []
+
+    private var linkedCatalogId: String? {
+        let up = item.code.uppercased()
+        let map: [String: String] = [
+            "SH000300": "hs300", "SH000001": "sh000001", "SH000510": "sh000510",
+            "SH000016": "sh000016", "SZ399001": "sz399001", "SZ399006": "sz399006",
+            "SH000688": "sh000688", "SH000698": "sh000698", "BJ899050": "bj899050",
+            "SH000905": "sh000905", "SH000852": "sh000852", "SZ399303": "sz399303",
+            "SH000922": "sh000922", "SH000993": "sh000993", "SZ399417": "sz399417",
+            "SZ399967": "sz399967", "SZ399997": "sz399997", "SH000932": "sh000932",
+            "SZ399989": "sz399989", "SH000991": "sh000991", "SZ399975": "sz399975",
+            "SZ399986": "sz399986", "SH000819": "sh000819",
+            "HKHSI": "hkHSI", "HKHSTECH": "hkHSTECH", "NDX": "nasdaq", "SP500": "usINX"
+        ]
+        if let cid = map[up], MarketStore.catalogById[cid] != nil { return cid }
+        return nil
+    }
 
     private var peSeries: [TimePoint] { store.data?.eva.peHist[item.code] ?? [] }
     private var pbSeries: [TimePoint] { store.data?.eva.pbHist[item.code] ?? [] }
@@ -489,6 +557,83 @@ struct ValuationDetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 // 1. 综合估值温度仪表盘 + 方法论 + PE/PB 双分位 + 背离警示
                 ValuationTemperatureHeroCard(report: rep)
+
+                // 快捷联动操作栏（加入我的定投计划 + 设温度预警 + 看日K量化 + 定投回测）
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                    Button {
+                        RadarHaptics.medium()
+                        DCAPlanStore.shared.addOrUpdatePlan(
+                            code: item.code,
+                            name: item.name,
+                            etfSymbol: rep.profile.primaryEtfSymbol ?? "",
+                            baseMonthlyAmount: 2000
+                        )
+                        store.showToast("已将「\(item.name)」加入我的定投计划（默认 ¥2,000/月）")
+                    } label: {
+                        Label("加入定投计划", systemImage: "plus.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(theme.onAccent)
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 11).fill(theme.rawGreen))
+                    }.buttonStyle(.plain)
+
+                    Button {
+                        router.presentSheet(.createAlert(assetId: item.code))
+                    } label: {
+                        Label("设温度预警", systemImage: "bell.badge.plus")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(theme.rawRed)
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 11).fill(theme.rawRed.opacity(0.12)))
+                    }.buttonStyle(.plain)
+
+                    Button {
+                        router.push(.dcaSimulator(initialCode: item.code))
+                    } label: {
+                        Label("定投回测/微笑曲线", systemImage: "calendar.badge.clock")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(theme.accent)
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 11).fill(theme.accent.opacity(0.13)))
+                    }.buttonStyle(.plain)
+
+                    if let cid = linkedCatalogId {
+                        Button {
+                            router.push(.assetDetail(id: cid))
+                        } label: {
+                            Label("看日K与量化", systemImage: "chart.xyaxis.line")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(theme.blue)
+                                .frame(maxWidth: .infinity).padding(.vertical, 9)
+                                .background(RoundedRectangle(cornerRadius: 11).fill(theme.blue.opacity(0.12)))
+                        }.buttonStyle(.plain)
+                    }
+                }
+
+                // 历史同温区间未来 1年/3年 真实胜率实证卡（来自 index_valuation_stats）
+                if !forwardStats.isEmpty {
+                    HistoricalTempForwardReturnCard(
+                        indexName: item.name,
+                        currentTemp: rep.temperature,
+                        rows: forwardStats
+                    )
+                }
+
+                // 全市场宽度共振验证条（来自 a_share_market_regime）
+                if let rg = latestRegime, (rep.profile.category != .global) {
+                    let rCol: Color = rg.pctAboveMa60 <= 25 ? theme.rawGreen : (rg.pctAboveMa60 >= 75 ? theme.rawRed : theme.accent)
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("A股宽度共振验证 (\(rg.dt))").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("站上MA20 \(Fmt.num(rg.pctAboveMa20, digits: 1))% · MA60 \(Fmt.num(rg.pctAboveMa60, digits: 1))% · MA250 \(Fmt.num(rg.pctAboveMa250, digits: 1))%")
+                                .font(.system(size: 10.2, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                        }
+                        Spacer()
+                        Text(rg.regimeTag).font(.system(size: 10.5, weight: .bold)).foregroundStyle(rCol)
+                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                            .background(Capsule().fill(rCol.opacity(0.15)))
+                    }.radarCard(padding: 11)
+                }
 
                 // 1.5 核心驱动归因卡（「本指数受什么影响最大？」· 流动性/利率/成交/汇率实时权重）
                 IndexDriverAttributionCard(
@@ -531,7 +676,7 @@ struct ValuationDetailView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("实时多维估值锚快照").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("该指数采用最新全市场实时 PE/PB 分位、ROE、股息率与无风险利率利差综合定温；带折线图标的 22 只旗舰宽基/行业指数额外附带 10 年历史 PE/PB 通道与精确分位回归测算。")
+                        Text("该指数采用最新全市场实时 PE/PB 分位、ROE、股息率与无风险利率利差综合定温；带折线图标的 \(store.data?.eva.peHist.count ?? 22) 只旗舰宽基/行业指数额外附带 10 年历史 PE/PB 通道与精确分位回归测算。")
                             .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary).lineSpacing(3.2)
                     }.frame(maxWidth: .infinity, alignment: .leading).radarCard()
                 }
@@ -572,11 +717,17 @@ struct ValuationDetailView: View {
         }
         .task(id: item.code) {
             let target = item
-            let funds = await Task.detached(priority: .userInitiated) {
-                ValuationDCAEngine.resolveETFs(for: target)
+            let (funds, reg, fStats) = await Task.detached(priority: .userInitiated) {
+                (
+                    ValuationDCAEngine.resolveETFs(for: target),
+                    UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first,
+                    UniverseDB.shared.fetchIndexValuationStats(code: target.code)
+                )
             }.value
             guard !Task.isCancelled else { return }
             linkedETFs = funds
+            latestRegime = reg
+            forwardStats = fStats
         }
         .onAppear {
             if rep.hasPeDistortion && !pbSeries.isEmpty {

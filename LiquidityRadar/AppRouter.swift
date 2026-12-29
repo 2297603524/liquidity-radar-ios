@@ -327,7 +327,7 @@ struct AppRouteDestinationView: View {
             if let item = store.data?.eva.items.first(where: { $0.code == code }) {
                 ValuationDetailView(item: item, hidesDock: false)
             } else {
-                RadarEmptyStateView(icon: "gauge.medium", title: "未找到该估值指数", message: "指数代码 \(code) 不存在，请从 63 只估值矩阵中选择。", primaryTitle: "返回估值矩阵") {
+                RadarEmptyStateView(icon: "gauge.medium", title: "未找到该估值指数", message: "指数代码 \(code) 不存在，请从估值矩阵中选择。", primaryTitle: "返回估值矩阵") {
                     router.popToRoot()
                 }
             }

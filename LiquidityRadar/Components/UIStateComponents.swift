@@ -119,17 +119,18 @@ struct RadarEmptyStateView: View {
     }
 }
 
-/// 120Hz 金融终端流光扫描骨架加载态
+/// 120Hz 轻量化原生骨架加载态（0 GeometryReader · 0 repeatForever 后台唤醒）
 struct RadarLoadingSkeletonView: View {
     @Environment(\.radarTheme) private var theme
     var rows: Int = 4
     var message: String = "正在直连实时金融通道…"
-    @State private var phase: CGFloat = -1.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
-                LivePulseDot(color: theme.accent, size: 6.5)
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(theme.accent)
                 Text(message)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(theme.inkSecondary)
@@ -137,28 +138,20 @@ struct RadarLoadingSkeletonView: View {
             }
             ForEach(0..<rows, id: \.self) { idx in
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(theme.cardSecondary.opacity(0.85))
-                    .frame(height: idx == 0 ? 74 : 52)
-                    .overlay(
-                        GeometryReader { geo in
-                            LinearGradient(
-                                colors: [.clear, theme.accent.opacity(theme.isDark ? 0.14 : 0.20), .clear],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                            .frame(width: geo.size.width * 0.65)
-                            .offset(x: geo.size.width * phase)
-                        }
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                theme.cardSecondary.opacity(0.92),
+                                theme.cardSecondary.opacity(0.55)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .frame(height: idx == 0 ? 74 : 52)
             }
         }
         .radarCard()
-        .onAppear {
-            withAnimation(.linear(duration: 1.35).repeatForever(autoreverses: false)) {
-                phase = 1.6
-            }
-        }
     }
 }
 

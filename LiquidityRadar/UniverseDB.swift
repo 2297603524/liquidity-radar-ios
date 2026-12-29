@@ -751,14 +751,13 @@ final class UniverseDB {
                 var req = URLRequest(url: url); req.timeoutInterval = 6
                 if let (data, _) = try? await URLSession.shared.data(for: req),
                    let arr = try? JSONSerialization.jsonObject(with: data) as? [[Any]], !arr.isEmpty {
-                    let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = TimeZone(secondsFromGMT: 0)
                     return arr.compactMap { x in
                         guard x.count >= 7,
                               let ts = Double("\(x[0])"),
                               let c = Double("\(x[2])"), let h = Double("\(x[3])"),
                               let l = Double("\(x[4])"), let o = Double("\(x[5])"), c > 0 else { return nil }
                         let v = Double("\(x[6])") ?? 0
-                        return OHLCVBar(dateStr: df.string(from: Date(timeIntervalSince1970: ts)), open: o, high: h, low: l, close: c, volume: v)
+                        return OHLCVBar(dateStr: FastDateFmt.ymdUTC(Date(timeIntervalSince1970: ts)), open: o, high: h, low: l, close: c, volume: v)
                     }
                 }
             }

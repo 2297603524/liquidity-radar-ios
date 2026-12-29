@@ -820,9 +820,8 @@ enum AShareF10Engine {
     // 9. 最新券商研报与盈利预测
     static func fetchResearchReports(code: String) async -> [CNResearchReportItem] {
         // GC-033: 动态生成近 2 年研报起止日期，避免硬编码 2027-12-31 到期失效
-        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        let endDt = df.string(from: Date())
-        let beginDt = Calendar.current.date(byAdding: .year, value: -2, to: Date()).map { df.string(from: $0) } ?? "2024-01-01"
+        let endDt = FastDateFmt.ymdShanghai(Date())
+        let beginDt = Calendar.current.date(byAdding: .year, value: -2, to: Date()).map { FastDateFmt.ymdShanghai($0) } ?? "2024-01-01"
         guard let r = req("https://reportapi.eastmoney.com/report/list?industryCode=*&pageSize=12&industry=*&rating=&ratingChange=&beginTime=\(beginDt)&endTime=\(endDt)&pageNo=1&fields=&qType=0&orgCode=&code=\(code)&rcode=", referer: "https://data.eastmoney.com/"),
               let (data, _) = try? await session.data(for: r),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -840,12 +839,11 @@ enum AShareF10Engine {
 
     // 实时刷新今日涨停池 / 炸板池 / 跌停池（东财 push2ex）
     static func fetchLiveZTPools() async -> (zt: [AShareZTPoolItem], zb: [AShareZTPoolItem], dt: [AShareZTPoolItem]) {
-        let df = DateFormatter(); df.dateFormat = "yyyyMMdd"; df.timeZone = TimeZone(identifier: "Asia/Shanghai")
         var candidateDates: [String] = []
         // GC-019: 回溯窗口扩大至 12 个自然日，覆盖春节/国庆 7-10 天长假（命中首个有效交易日即提前返回）
         for offset in 0..<12 {
             if let d = Calendar.current.date(byAdding: .day, value: -offset, to: Date()) {
-                candidateDates.append(df.string(from: d))
+                candidateDates.append(FastDateFmt.ymdCompactShanghai(d))
             }
         }
         let dates = candidateDates
@@ -885,11 +883,10 @@ enum AShareF10Engine {
 
     // 实时直连东财：两融个股净买入 & 余额 Top 80（自动回溯最近 6 个自然日，周末/节假日永不落空）
     static func fetchLiveMarginTop(byBalance: Bool = false) async -> [AShareMarginItem] {
-        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = TimeZone(identifier: "Asia/Shanghai")
         let sortCol = byBalance ? "RZYE" : "RZJME"
         for offset in 0..<6 {
             guard let d = Calendar.current.date(byAdding: .day, value: -offset, to: Date()) else { continue }
-            let ds = df.string(from: d)
+            let ds = FastDateFmt.ymdShanghai(d)
             let url = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_RZRQ_GGMX&columns=SCODE,SECNAME,DATE,SPJ,ZDF,RZYE,RZJME,RQYL&pageSize=80&sortColumns=\(sortCol)&sortTypes=-1&filter=(DATE=%27\(ds)%27)"
             guard let root = await fetchJSON(url, referer: "https://data.eastmoney.com/"),
                   let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]], !rows.isEmpty else { continue }

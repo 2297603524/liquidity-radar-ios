@@ -3,6 +3,19 @@ import UIKit
 
 // MARK: - 1. 顶级金融终端 Omni-Search 全库拼音秒搜（打开即弹输入法 + 拼音首字母 zjky + 历史 + 热门 + 一键加自选）
 
+private struct RecentViewedTarget: Codable, Identifiable, Equatable {
+    var id: String { "\(kindRaw)|\(symbol)" }
+    var kindRaw: String
+    var symbol: String
+    var code: String
+    var name: String
+    var subtitle: String
+    var market: String
+    var currency: String
+    var extraTargetSymbol: String
+    var extraTargetName: String
+}
+
 struct GlobalSearchSheet: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
@@ -12,9 +25,24 @@ struct GlobalSearchSheet: View {
     @State private var query: String = ""
     @State private var selectedCategory: OmniSearchCategory = .all
     @State private var results: [OmniSearchEntry] = []
+    @State private var categoryCounts: [OmniSearchCategory: Int] = [:]
     @State private var searchHistory: [String] = []
+    @State private var recentViewed: [RecentViewedTarget] = []
     @State private var isIndexing: Bool = false
     @FocusState private var isSearchFocused: Bool
+
+    private static let recentViewedKey = "lr.v13.search.recentViewed"
+
+    private let semanticQuickChips: [(label: String, query: String)] = [
+        ("低估指数", "低估"),
+        ("冰点抄底", "冰点"),
+        ("双低转债", "双低"),
+        ("高股息", "高股息"),
+        ("北向重仓", "北向"),
+        ("领涨行业", "领涨"),
+        ("筑底反转", "反转"),
+        ("财务F9", "F9")
+    ]
 
     private let hotSearches: [(label: String, query: String)] = [
         ("紫金矿业 (zjky)", "zjky"),
@@ -31,6 +59,87 @@ struct GlobalSearchSheet: View {
 
     private var qTrim: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private func loadRecentViewed() -> [RecentViewedTarget] {
+        guard let raw = UserDefaults.standard.data(forKey: Self.recentViewedKey),
+              let arr = try? JSONDecoder().decode([RecentViewedTarget].self, from: raw) else {
+            return []
+        }
+        return arr
+    }
+
+    private func recordRecentViewed(_ entry: OmniSearchEntry) {
+        let item = RecentViewedTarget(
+            kindRaw: entry.kind.rawValue,
+            symbol: entry.symbol,
+            code: entry.code,
+            name: entry.name,
+            subtitle: entry.subtitle,
+            market: entry.market,
+            currency: entry.currency,
+            extraTargetSymbol: entry.extraTargetSymbol,
+            extraTargetName: entry.extraTargetName
+        )
+        var list = recentViewed.filter { $0.id != item.id }
+        list.insert(item, at: 0)
+        recentViewed = Array(list.prefix(8))
+        if let enc = try? JSONEncoder().encode(recentViewed) {
+            UserDefaults.standard.set(enc, forKey: Self.recentViewedKey)
+        }
+    }
+
+    private func openRecent(_ item: RecentViewedTarget) {
+        RadarHaptics.light()
+        switch OmniSearchKind(rawValue: item.kindRaw) ?? .stock {
+        case .catalog:
+            router.dismissOverlaysAndPush(.assetDetail(id: item.symbol))
+        case .valuation:
+            router.dismissOverlaysAndPush(.valuationDetail(code: item.code))
+        case .industry:
+            router.dismissOverlaysAndPush(.sectorDetail(code: item.symbol, name: item.name, isConcept: false))
+        case .chapter:
+            router.dismissOverlaysAndPush(.playbookDetail(id: item.symbol))
+        case .crisis:
+            router.dismissOverlaysAndPush(.crisisDetail(id: item.symbol))
+        case .cbond:
+            router.dismissOverlaysAndPush(.universeStockDetail(
+                symbol: item.extraTargetSymbol.isEmpty ? item.symbol : item.extraTargetSymbol,
+                title: item.extraTargetName.isEmpty ? item.name : item.extraTargetName,
+                subtitle: item.subtitle, market: "CN", currency: "¥", price: 0, pct: 0
+            ))
+        case .stock, .etf, .flagship:
+            let live = store.liveQuote(for: item.symbol)
+            router.dismissOverlaysAndPush(.universeStockDetail(
+                symbol: item.symbol, title: item.name, subtitle: item.subtitle,
+                market: item.market, currency: item.currency,
+                price: live?.price ?? 0, pct: live?.pct ?? 0
+            ))
+        }
+    }
+
+    private func highlightedName(_ text: String, query q: String) -> AttributedString {
+        var attr = AttributedString(text)
+        attr.foregroundColor = theme.ink
+        let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return attr }
+        for token in trimmed.split(separator: " ").map(String.init) where !token.isEmpty {
+            if let range = attr.range(of: token, options: .caseInsensitive) {
+                attr[range].foregroundColor = theme.accent
+            }
+        }
+        return attr
+    }
+
+    private func metricToneColor(_ tone: String) -> Color {
+        switch tone {
+        case "green":  return theme.rawGreen
+        case "red":    return theme.rawRed
+        case "orange": return theme.orange
+        case "blue":   return theme.blue
+        case "teal":   return theme.teal
+        default:       return theme.accent
+        }
+    }
+
     private func recordHistory(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
@@ -42,6 +151,7 @@ struct GlobalSearchSheet: View {
 
     private func openEntry(_ entry: OmniSearchEntry) {
         recordHistory(qTrim.isEmpty ? entry.name : qTrim)
+        recordRecentViewed(entry)
         RadarHaptics.light()
         switch entry.kind {
         case .catalog:
@@ -128,16 +238,18 @@ struct GlobalSearchSheet: View {
                 .padding(.top, 10)
                 .padding(.bottom, 8)
 
-                // 分类筛选条
+                // 分类筛选条（含实时命中计数）
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(OmniSearchCategory.allCases) { cat in
                             let active = selectedCategory == cat
+                            let cnt = categoryCounts[cat] ?? 0
+                            let titleText = (!qTrim.isEmpty && cnt > 0) ? "\(cat.rawValue) \(cnt)" : cat.rawValue
                             Button {
                                 RadarHaptics.selection()
                                 selectedCategory = cat
                             } label: {
-                                Text(cat.rawValue)
+                                Text(titleText)
                                     .font(.system(size: 12, weight: active ? .bold : .medium))
                                     .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
                                     .padding(.horizontal, 11)
@@ -201,6 +313,7 @@ struct GlobalSearchSheet: View {
             .navigationBarHidden(true)
             .onAppear {
                 searchHistory = UserDataVault.shared.loadSearchHistory()
+                recentViewed = loadRecentViewed()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     isSearchFocused = true
                 }
@@ -214,24 +327,76 @@ struct GlobalSearchSheet: View {
                 guard !rawQ.isEmpty else {
                     isIndexing = false
                     results = []
+                    categoryCounts = [:]
                     return
                 }
                 isIndexing = true
                 try? await Task.sleep(nanoseconds: 70_000_000)
                 guard !Task.isCancelled else { return }
                 let evaItems = store.data?.eva.items ?? []
-                let hits = await Task.detached(priority: .userInitiated) {
-                    PinyinSearchEngine.shared.search(query: rawQ, category: cat, evaItems: evaItems, limit: 60)
+                let pack = await Task.detached(priority: .userInitiated) {
+                    PinyinSearchEngine.shared.searchWithCounts(query: rawQ, category: cat, evaItems: evaItems, limit: 60)
                 }.value
                 guard !Task.isCancelled else { return }
-                results = hits
+                results = pack.entries
+                categoryCounts = pack.counts
                 isIndexing = false
+                let liveTargets = pack.entries.prefix(20).compactMap { entry -> (String, String)? in
+                    guard entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship else { return nil }
+                    return (entry.symbol, entry.market)
+                }
+                if !liveTargets.isEmpty {
+                    await store.refreshLiveBatchQuotes(symbols: liveTargets, force: false)
+                }
             }
         }
     }
 
     @ViewBuilder
     private var emptyQueryDiscoveryView: some View {
+        // 0. 最近浏览直达
+        if !recentViewed.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("最近浏览", systemImage: "eye.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                    Spacer()
+                    Button("清除") {
+                        RadarHaptics.light()
+                        recentViewed = []
+                        UserDefaults.standard.removeObject(forKey: Self.recentViewedKey)
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.inkMuted)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(recentViewed) { item in
+                            Button {
+                                openRecent(item)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(item.name)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(theme.ink)
+                                    if !item.code.isEmpty && item.code != item.name {
+                                        Text(item.code)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(theme.inkMuted)
+                                    }
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .liquidGlassInset(cornerRadius: 10)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .radarCard(padding: 13)
+        }
+
         // 1. 搜索历史
         if !searchHistory.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
@@ -268,6 +433,31 @@ struct GlobalSearchSheet: View {
             }
             .radarCard(padding: 13)
         }
+
+        // 1.5 语义量化快搜标签（直连 40 表量化/估值/行业 RRG）
+        VStack(alignment: .leading, spacing: 9) {
+            Label("量化语义快搜（直击低估/双低/北向/领涨）", systemImage: "sparkles")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(theme.blue)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(semanticQuickChips, id: \.query) { item in
+                        Button {
+                            RadarHaptics.selection()
+                            query = item.query
+                        } label: {
+                            Text(item.label)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(theme.blue)
+                                .padding(.horizontal, 11).padding(.vertical, 6)
+                                .background(Capsule().fill(theme.blue.opacity(0.13)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .radarCard(padding: 13)
 
         // 2. 热门秒搜（含拼音首字母示例）
         VStack(alignment: .leading, spacing: 9) {
@@ -308,7 +498,7 @@ struct GlobalSearchSheet: View {
                 quickJumpTile("智能定投实验", "全历史XIRR回测", "calendar.badge.clock", theme.rawGreen) {
                     router.dismissOverlaysAndPush(.dcaSimulator(initialCode: "SH000300"))
                 }
-                quickJumpTile("策略回测工坊", "8大机构策略验证", "waveform.path.ecg", theme.accent) {
+                quickJumpTile("策略回测工坊", "11大机构策略验证", "waveform.path.ecg", theme.accent) {
                     router.dismissOverlaysAndPush(.strategyBacktest(symbol: "sh600519", name: "贵州茅台"))
                 }
             }
@@ -361,14 +551,23 @@ struct GlobalSearchSheet: View {
                                 .foregroundStyle(col)
                                 .padding(.horizontal, 5.5).padding(.vertical, 1.5)
                                 .background(Capsule().fill(col.opacity(0.14)))
-                            Text(entry.name)
+                            Text(highlightedName(entry.name, query: qTrim))
                                 .font(.system(size: 14.5, weight: .bold))
-                                .foregroundStyle(theme.ink)
                                 .lineLimit(1)
+                            if !entry.badgeMetric.isEmpty {
+                                let mCol = metricToneColor(entry.badgeTone)
+                                Text(entry.badgeMetric)
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(mCol)
+                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                    .background(Capsule().fill(mCol.opacity(0.14)))
+                                    .lineLimit(1)
+                            }
                             if !entry.code.isEmpty && entry.code != entry.name {
                                 Text(entry.code)
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(theme.inkMuted)
+                                    .lineLimit(1)
                             }
                         }
                         Text(entry.subtitle)
@@ -400,13 +599,61 @@ struct GlobalSearchSheet: View {
             .buttonStyle(.plain)
 
             if let wi = entry.watchItem {
-                UniversalWatchStarButton(item: wi)
-                    .padding(.trailing, 14)
+                HStack(spacing: 6) {
+                    if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || entry.kind == .catalog || entry.kind == .valuation {
+                        Button {
+                            RadarHaptics.light()
+                            router.activeSheet = .createAlert(assetId: entry.symbol)
+                        } label: {
+                            Image(systemName: "bell")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(theme.inkMuted)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    UniversalWatchStarButton(item: wi)
+                }
+                .padding(.trailing, 14)
             } else {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10))
                     .foregroundStyle(theme.inkMuted)
                     .padding(.trailing, 14)
+            }
+        }
+        .contextMenu {
+            if let wi = entry.watchItem {
+                Button {
+                    RadarHaptics.light()
+                    store.toggleUniversalWatch(wi)
+                } label: {
+                    Label(store.isUniversalWatched(kind: wi.kind, key: wi.key) ? "移出自选" : "加入自选", systemImage: "star")
+                }
+            }
+            if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || entry.kind == .catalog || entry.kind == .valuation {
+                Button {
+                    RadarHaptics.light()
+                    router.activeSheet = .createAlert(assetId: entry.kind == .valuation ? entry.code : entry.symbol)
+                } label: {
+                    Label("新建智能预警", systemImage: "bell.badge")
+                }
+            }
+            if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || entry.kind == .catalog {
+                Button {
+                    RadarHaptics.light()
+                    router.dismissOverlaysAndPush(.strategyBacktest(symbol: entry.symbol, name: entry.name))
+                } label: {
+                    Label("策略回测验证", systemImage: "waveform.path.ecg")
+                }
+            }
+            if entry.kind == .valuation {
+                Button {
+                    RadarHaptics.light()
+                    router.dismissOverlaysAndPush(.dcaSimulator(initialCode: entry.code))
+                } label: {
+                    Label("智能定投精测", systemImage: "calendar.badge.clock")
+                }
             }
         }
     }
@@ -506,17 +753,27 @@ struct AlertCenterSheet: View {
 
     @State private var activeSheet: AlertSheetMode? = nil
     @State private var showClearConfirm: Bool = false
-    @State private var filterTab: Int = 0 // 0=全部, 1=已触发, 2=监控中, 3=已暂停
+    @State private var filterTab: Int = 0 // 0=全部, 1=已触发, 2=监控中, 3=触发记录
     @State private var isRefreshing: Bool = false
+    @State private var showPushSettings: Bool = false
+    @State private var webhookDraft: String = ""
+    @State private var testingWebhook: Bool = false
+    @State private var webhookFeedback: String = ""
 
     private var filteredAlerts: [PriceAlert] {
         store.alerts.filter { alert in
             let snap = store.alertCurrentSnapshot(for: alert)
-            let hit = snap.isFresh && alert.isTriggered(currentValue: snap.value, dayPct: snap.dayPct)
+            let hit = snap.isFresh && alert.isTriggered(
+                currentValue: snap.value,
+                dayPct: snap.dayPct,
+                valTemp: snap.valTemp,
+                quantScore: snap.quantScore,
+                rsi14: snap.rsi14,
+                marketBreadth: snap.marketBreadth
+            )
             switch filterTab {
             case 1: return hit
             case 2: return alert.enabled && !hit
-            case 3: return !alert.enabled
             default: return true
             }
         }
@@ -526,10 +783,40 @@ struct AlertCenterSheet: View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 13) {
-                    // 顶部监控仪表盘
+                    // 顶部监控仪表盘（含真实通知权限诊断与前往系统设置入口）
                     alertDashboardCard
 
-                    // 4 态分段筛选
+                    // 三层真推送配置面板（工作日定时日历必达 · 夜间勿扰 · 7×24 Webhook）
+                    pushScheduleAndWebhookCard
+
+                    // 一键快捷预警模板（含全A冰点 + 持仓止盈止损 + 定投计划温度）
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            quickPresetChip("全A冰点 <20%") {
+                                store.addAlert(PriceAlert(assetId: "all_a_breadth", assetTitle: "全A站上MA20宽度", unit: "%", condition: .regimeBreadthBelow, threshold: 20.0, note: "全A冰点区逆向加仓信号", market: "REGIME", symbol: "all_a_breadth", createdAt: UserDataVault.isoNow()))
+                            }
+                            quickPresetChip("一键持仓止盈止损") {
+                                store.generatePortfolioAlerts(positions: PortfolioLedgerStore.shared.positions)
+                            }
+                            quickPresetChip("一键定投温度预警") {
+                                store.generateDCAPlanAlerts(plans: DCAPlanStore.shared.plans)
+                            }
+                            quickPresetChip("沪深300 <25°") {
+                                store.addAlert(PriceAlert(assetId: "SH000300", assetTitle: "沪深300 估值温度", unit: "°", condition: .valTempBelow, threshold: 25.0, note: "低估倍投击球区", market: "EVA", symbol: "SH000300", createdAt: UserDataVault.isoNow()))
+                            }
+                            quickPresetChip("VIX > 25 恐慌") {
+                                store.addAlert(PriceAlert(assetId: "vix", assetTitle: "VIX 恐慌指数", unit: "", condition: .above, threshold: 25.0, note: "全球情绪恐慌抄底窗", market: "MACRO", symbol: "vix", createdAt: UserDataVault.isoNow()))
+                            }
+                            quickPresetChip("黄金 ≥ 4000") {
+                                store.addAlert(PriceAlert(assetId: "gold", assetTitle: "COMEX 黄金", unit: "$", condition: .above, threshold: 4000.0, note: "金价关口突破", market: "MACRO", symbol: "gold", createdAt: UserDataVault.isoNow()))
+                            }
+                            quickPresetChip("茅台跌 ≥ 5%") {
+                                store.addAlert(PriceAlert(assetId: "sh600519", assetTitle: "贵州茅台", unit: "¥", condition: .pctDown, threshold: 5.0, note: "核心资产急跌提醒", market: "CN", symbol: "sh600519", createdAt: UserDataVault.isoNow()))
+                            }
+                        }
+                    }
+
+                    // 4 态分段筛选（含真实触发历史记录！）
                     let hitsCnt = store.triggeredAlerts.count
                     let activeCnt = store.alerts.filter(\.enabled).count
                     FluidSegmentedBar(
@@ -537,16 +824,18 @@ struct AlertCenterSheet: View {
                             (0, "全部 \(store.alerts.count)"),
                             (1, "已触发 \(hitsCnt)"),
                             (2, "监控中 \(max(0, activeCnt - hitsCnt))"),
-                            (3, "已暂停 \(store.alerts.count - activeCnt)")
+                            (3, "记录 \(store.alertHistory.count)")
                         ],
                         selection: $filterTab
                     )
 
-                    if filteredAlerts.isEmpty {
+                    if filterTab == 3 {
+                        alertHistorySection
+                    } else if filteredAlerts.isEmpty {
                         RadarEmptyStateView(
                             icon: filterTab == 1 ? "checkmark.shield" : "bell.slash",
                             title: filterTab == 1 ? "当前暂无触发的预警" : "尚未设置预警规则",
-                            message: "支持为全市场 5,504 只 A 股、2,041 只 ETF、527 只全球资产及 61 项宏观指标设置涨超/跌破/日涨跌幅预警。",
+                            message: "支持为全市场 5,504 只 A 股、2,041 只 ETF、527 只全球资产、57 指数估值温度及量化评分设置手机通知预警。",
                             primaryTitle: "新建智能预警",
                             primaryAction: { activeSheet = .create },
                             secondaryTitle: store.alerts.isEmpty ? "恢复推荐宏观预警" : nil,
@@ -613,6 +902,7 @@ struct AlertCenterSheet: View {
                 }
             }
             .task {
+                webhookDraft = store.alertPrefs.webhookURL
                 await store.refreshAlertQuotes()
             }
         }
@@ -621,12 +911,13 @@ struct AlertCenterSheet: View {
     private var alertDashboardCard: some View {
         let hits = store.triggeredAlerts.count
         let activeCnt = store.alerts.filter(\.enabled).count
+        let isDenied = (store.alertAuthStatus == .denied)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("全市场实时盯盘预警引擎").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 支持 A股/ETF/全球/宏观")
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                    Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 上次核验 \(store.lastAlertCheckAt)")
+                        .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                 }
                 Spacer()
                 Button {
@@ -653,38 +944,255 @@ struct AlertCenterSheet: View {
 
             HStack(spacing: 8) {
                 Button {
-                    if store.notificationsAuthorized {
+                    if isDenied {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } else if store.notificationsAuthorized {
                         store.sendTestAlertNotification()
                     } else {
                         store.requestNotificationPermission()
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: store.notificationsAuthorized ? "bell.badge.fill" : "bell.slash")
-                            .foregroundStyle(store.notificationsAuthorized ? theme.rawGreen : theme.orange)
-                        Text(store.notificationsAuthorized ? "系统推送已开启 · 点此测试" : "点击开启系统提醒通知")
+                        Image(systemName: store.notificationsAuthorized ? "bell.badge.fill" : (isDenied ? "gearshape.fill" : "bell.slash"))
+                            .foregroundStyle(store.notificationsAuthorized ? theme.rawGreen : (isDenied ? theme.rawRed : theme.orange))
+                        Text(store.notificationsAuthorized ? "系统推送已开启 · 点此实测横幅与声音" : (isDenied ? "系统已禁用通知 · 点此前往设置开启" : "点击开启系统手机推送通知"))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(theme.inkSecondary)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7.5)
+                    .padding(.vertical, 8)
                     .liquidGlassInset(cornerRadius: 10)
                 }
                 .buttonStyle(.plain)
             }
+
+            Text("三层真通知：1) 工作日定时日历闹钟（杀进程必达） 2) 前台 60 秒+iOS 后台唤醒 3) Bark/飞书/钉钉/企微 Webhook 7×24 同步。")
+                .font(.system(size: 10))
+                .foregroundStyle(theme.inkMuted)
+                .lineSpacing(2)
         }
         .radarCard(padding: 13, highlight: hits > 0)
+    }
+
+    private var pushScheduleAndWebhookCard: some View {
+        let p = store.alertPrefs
+        let activeSchedules = [p.morningBriefEnabled, p.dcaWindowEnabled, p.closeRecapEnabled].filter { $0 }.count
+        let hasWebhook = !p.webhookURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                RadarHaptics.selection()
+                withAnimation(RadarMotion.snappy) { showPushSettings.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(theme.blue)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("定时提醒 · 勿扰 · 7×24 Webhook 推送")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(theme.ink)
+                        Text("日历定时 \(activeSchedules)/3 · 夜间勿扰\(p.quietHoursEnabled ? "开" : "关") · Webhook \(hasWebhook ? "已配置" : "未配置")")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    Image(systemName: showPushSettings ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(theme.accent)
+                }
+            }
+            .buttonStyle(.plain)
+
+            if showPushSettings {
+                Divider().overlay(theme.hairline)
+
+                VStack(spacing: 8) {
+                    Toggle("工作日 09:20 开盘晨报提醒（杀进程必达）", isOn: Binding(
+                        get: { store.alertPrefs.morningBriefEnabled },
+                        set: { val in
+                            var n = store.alertPrefs; n.morningBriefEnabled = val
+                            store.updateAlertPrefs(n)
+                            if val && store.alertAuthStatus == .notDetermined { store.requestNotificationPermission() }
+                        }
+                    )).font(.system(size: 12.5, weight: .medium)).tint(theme.accent)
+
+                    Toggle("工作日 14:40 尾盘定投窗口提醒", isOn: Binding(
+                        get: { store.alertPrefs.dcaWindowEnabled },
+                        set: { val in
+                            var n = store.alertPrefs; n.dcaWindowEnabled = val
+                            store.updateAlertPrefs(n)
+                            if val && store.alertAuthStatus == .notDetermined { store.requestNotificationPermission() }
+                        }
+                    )).font(.system(size: 12.5, weight: .medium)).tint(theme.accent)
+
+                    Toggle("工作日 15:10 收盘复盘提醒", isOn: Binding(
+                        get: { store.alertPrefs.closeRecapEnabled },
+                        set: { val in
+                            var n = store.alertPrefs; n.closeRecapEnabled = val
+                            store.updateAlertPrefs(n)
+                            if val && store.alertAuthStatus == .notDetermined { store.requestNotificationPermission() }
+                        }
+                    )).font(.system(size: 12.5, weight: .medium)).tint(theme.accent)
+
+                    Toggle("夜间勿扰静音（22:00–08:00 仅记录不响铃）", isOn: Binding(
+                        get: { store.alertPrefs.quietHoursEnabled },
+                        set: { val in
+                            var n = store.alertPrefs; n.quietHoursEnabled = val
+                            store.updateAlertPrefs(n)
+                        }
+                    )).font(.system(size: 12.5, weight: .medium)).tint(theme.blue)
+                }
+
+                Divider().overlay(theme.hairline)
+
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("第三方 Webhook 真推送（自动识别 Bark / 飞书 / 钉钉 / 企微）")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(theme.inkSecondary)
+                    TextField("https://api.day.app/你的Key/ 或 飞书/钉钉机器人URL", text: $webhookDraft)
+                        .font(.system(size: 12, design: .monospaced))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .padding(9)
+                        .liquidGlassInset(cornerRadius: 9)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            RadarHaptics.light()
+                            var n = store.alertPrefs
+                            n.webhookURL = webhookDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.updateAlertPrefs(n)
+                            webhookFeedback = n.webhookURL.isEmpty ? "已清空 Webhook 配置" : "已保存 Webhook 地址"
+                        } label: {
+                            Text("保存地址")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(theme.ink)
+                                .frame(maxWidth: .infinity).padding(.vertical, 7.5)
+                                .background(RoundedRectangle(cornerRadius: 9).fill(theme.cardSecondary))
+                        }.buttonStyle(.plain)
+
+                        Button {
+                            RadarHaptics.medium()
+                            var n = store.alertPrefs
+                            n.webhookURL = webhookDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.updateAlertPrefs(n)
+                            Task {
+                                testingWebhook = true
+                                let res = await store.testWebhookPush()
+                                webhookFeedback = res.detail
+                                testingWebhook = false
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if testingWebhook { ProgressView().controlSize(.mini) }
+                                Text(testingWebhook ? "发送中…" : "测试 Webhook 推送")
+                                    .font(.system(size: 11.5, weight: .bold))
+                            }
+                            .foregroundStyle(theme.onAccent)
+                            .frame(maxWidth: .infinity).padding(.vertical, 7.5)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(theme.blue))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(testingWebhook || webhookDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if !webhookFeedback.isEmpty {
+                        Text(webhookFeedback)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(webhookFeedback.contains("成功") || webhookFeedback.contains("保存") ? theme.rawGreen : theme.orange)
+                    }
+                }
+            }
+        }
+        .radarCard(padding: 13)
+    }
+
+    private func quickPresetChip(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            RadarHaptics.light()
+            action()
+        } label: {
+            Label(title, systemImage: "plus")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.accent)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Capsule().fill(theme.accent.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var alertHistorySection: some View {
+        if store.alertHistory.isEmpty {
+            RadarEmptyStateView(
+                icon: "clock.badge.checkmark",
+                title: "暂无预警触发记录",
+                message: "当价格、日涨跌、估值温度或量化评分触及规则阈值时，系统会在此永久留痕并同步弹出手机通知。"
+            )
+        } else {
+            HStack {
+                Text("共 \(store.alertHistory.count) 条历史触发记录")
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                Spacer()
+                Button("清空记录") { store.clearAlertHistory() }
+                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.rawRed)
+            }
+            LazyVStack(spacing: 8) {
+                ForEach(store.alertHistory) { rec in
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            if rec.market == "EVA" {
+                                router.push(.valuationDetail(code: rec.assetId))
+                            } else {
+                                router.openSmartAsset(id: rec.symbol.isEmpty ? rec.assetId : rec.symbol)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Circle().fill(rec.deliveredSystemNotification ? theme.rawGreen : theme.orange).frame(width: 7.5, height: 7.5)
+                            VStack(alignment: .leading, spacing: 2.5) {
+                                HStack(spacing: 6) {
+                                    Text(rec.assetTitle).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                                    Text(rec.deliveredSystemNotification ? "已推送" : "仅内横幅")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(rec.deliveredSystemNotification ? theme.rawGreen : theme.orange)
+                                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                        .background(Capsule().fill((rec.deliveredSystemNotification ? theme.rawGreen : theme.orange).opacity(0.14)))
+                                }
+                                Text("\(rec.actualText) · 规则 \(rec.conditionText)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                Text(FastDateFmt.ymdHm(Date(timeIntervalSince1970: rec.timestamp)) + (rec.note.isEmpty ? "" : " · \(rec.note)"))
+                                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                        }
+                        .radarCard(padding: 12)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private func alertCard(_ alert: PriceAlert) -> some View {
         let snap = store.alertCurrentSnapshot(for: alert)
         let cur = snap.value
         let dayPct = snap.dayPct
-        let rawHit = alert.isTriggered(currentValue: cur, dayPct: dayPct)
+        let rawHit = alert.isTriggered(
+            currentValue: cur,
+            dayPct: dayPct,
+            valTemp: snap.valTemp,
+            quantScore: snap.quantScore,
+            rsi14: snap.rsi14,
+            marketBreadth: snap.marketBreadth
+        )
         let hit = snap.isFresh && rawHit
         let statusCol: Color = hit ? theme.rawRed : (snap.isFresh ? (alert.enabled ? theme.rawGreen : theme.inkMuted) : theme.orange)
+        let condUnit = alert.condition.displayUnit(defaultUnit: alert.unit)
 
-        // 计算距离触发百分比与可视化进度条
         let (gapText, progressRatio): (String, Double) = {
             if !snap.isFresh {
                 return (rawHit ? "离线参考触线(待连网核验)" : "行情非实时 · 不推送", 0.12)
@@ -692,10 +1200,30 @@ struct AlertCenterSheet: View {
             if alert.condition.isPctCondition {
                 guard let dp = dayPct else { return ("待实时行情", 0.1) }
                 let target = alert.condition == .pctUp ? abs(alert.threshold) : -abs(alert.threshold)
-                if hit { return ("已触发！当前日涨跌 \(Fmt.signed(dp, digits: 2, suffix: "%"))", 1.0) }
+                if hit { return ("已触发！日涨跌 \(Fmt.signed(dp, digits: 2, suffix: "%"))", 1.0) }
                 let ratio = target != 0 ? min(0.96, max(0.06, dp / target)) : 0.1
                 let diff = target - dp
                 return ("距触发还差 \(Fmt.signed(diff, digits: 2, suffix: "%"))", ratio)
+            } else if alert.condition.isValuationCondition {
+                guard let t = snap.valTemp else { return ("待估值数据", 0.1) }
+                if hit { return ("已触发！当前温度 \(Fmt.num(t, digits: 1))°", 1.0) }
+                let diff = alert.threshold - t
+                let ratio = min(0.95, max(0.08, 1.0 - min(abs(diff), 50.0) / 50.0))
+                return ("距目标还差 \(Fmt.signed(diff, digits: 1, suffix: "°"))", ratio)
+            } else if alert.condition.isQuantCondition {
+                guard let q = snap.quantScore else { return ("待量化评分", 0.1) }
+                if hit { return ("已触发！量化 \(Fmt.num(q, digits: 0))分", 1.0) }
+                return ("当前 \(Fmt.num(q, digits: 0))分 · 目标 \(Fmt.num(alert.threshold, digits: 0))分", min(0.95, max(0.08, q / max(1.0, alert.threshold))))
+            } else if alert.condition.isRsiCondition {
+                guard let r = snap.rsi14 else { return ("待计算RSI", 0.1) }
+                if hit { return ("已触发！RSI(14) = \(Fmt.num(r, digits: 1))", 1.0) }
+                let dist = abs(r - alert.threshold)
+                return ("距阈值还差 \(Fmt.num(dist, digits: 1))", min(0.95, max(0.08, 1.0 - min(dist, 40.0) / 40.0)))
+            } else if alert.condition.isRegimeCondition {
+                guard let b = snap.marketBreadth else { return ("待宽度数据", 0.1) }
+                if hit { return ("已触发！全A宽度 \(Fmt.num(b, digits: 1))%", 1.0) }
+                let dist = max(0, b - alert.threshold)
+                return ("距冰点还差 \(Fmt.num(dist, digits: 1))%", min(0.95, max(0.08, 1.0 - min(dist, 50.0) / 50.0)))
             } else {
                 guard let c = cur, abs(c) > 1e-6 else { return ("等待最新价", 0.1) }
                 let diffPct = (alert.threshold / c - 1.0) * 100.0
@@ -704,6 +1232,21 @@ struct AlertCenterSheet: View {
                 let ratio = min(0.95, max(0.08, 1.0 - min(dist, 25.0) / 25.0))
                 return ("距目标还差 \(Fmt.signed(diffPct, digits: 2, suffix: "%"))", ratio)
             }
+        }()
+
+        let marketTag: String = {
+            if alert.condition.isRegimeCondition || alert.market == "REGIME" { return "宽度" }
+            if alert.market == "MACRO" { return "宏观" }
+            if alert.market == "EVA" { return "估值" }
+            return alert.market
+        }()
+
+        let metricReadout: String = {
+            if alert.condition.isValuationCondition { return "温度 \(Fmt.num(snap.valTemp, digits: 1))°" }
+            if alert.condition.isQuantCondition { return "评分 \(Fmt.num(snap.quantScore, digits: 0))分" }
+            if alert.condition.isRsiCondition { return "RSI(14) \(Fmt.num(snap.rsi14, digits: 1))" }
+            if alert.condition.isRegimeCondition { return "全A宽度 \(Fmt.num(snap.marketBreadth, digits: 1))%" }
+            return "现值 \(Fmt.num(cur, digits: 2))\(alert.unit)"
         }()
 
         return VStack(alignment: .leading, spacing: 9) {
@@ -715,7 +1258,7 @@ struct AlertCenterSheet: View {
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(theme.ink)
                             .lineLimit(1)
-                        Text(alert.market == "MACRO" ? "宏观" : alert.market)
+                        Text(marketTag)
                             .font(.system(size: 9.5, weight: .bold))
                             .foregroundStyle(theme.blue)
                             .padding(.horizontal, 5.5).padding(.vertical, 1.5)
@@ -733,8 +1276,7 @@ struct AlertCenterSheet: View {
                                 .background(Capsule().fill(theme.rawRed))
                         }
                     }
-                    let condUnit = alert.condition.isPctCondition ? "%" : alert.unit
-                    Text("条件：\(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: 2))\(condUnit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
+                    Text("条件：\(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: (alert.condition.isQuantCondition || alert.condition.isRsiCondition) ? 0 : 2))\(condUnit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(hit ? theme.rawRed : theme.accent)
                         .lineLimit(1)
@@ -745,12 +1287,11 @@ struct AlertCenterSheet: View {
                     .scaleEffect(0.84)
             }
 
-            // 现值与距触发进度条
             HStack {
-                Text("现值 \(Fmt.num(cur, digits: 2))\(alert.unit)")
+                Text(metricReadout)
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(theme.inkSecondary)
-                if let dp = dayPct {
+                if let dp = dayPct, !alert.condition.isValuationCondition && !alert.condition.isQuantCondition && !alert.condition.isRsiCondition && !alert.condition.isRegimeCondition {
                     Text(Fmt.signed(dp, digits: 2, suffix: "%"))
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(dp >= 0 ? theme.upRed : theme.downGreen)
@@ -763,16 +1304,21 @@ struct AlertCenterSheet: View {
 
             ProgressBarSlim(ratio: progressRatio, color: hit ? theme.rawRed : theme.accent).frame(height: 5)
 
-            // 操作按钮栏
             HStack(spacing: 8) {
                 Button {
                     let targetId = alert.symbol.isEmpty ? alert.assetId : alert.symbol
                     dismiss()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        router.openSmartAsset(id: targetId)
+                        if alert.condition.isRegimeCondition || alert.market == "REGIME" {
+                            router.push(.aShareDeepHub(initialTab: 0))
+                        } else if alert.market == "EVA" {
+                            router.push(.valuationDetail(code: alert.assetId))
+                        } else {
+                            router.openSmartAsset(id: targetId)
+                        }
                     }
                 } label: {
-                    Label("看K线", systemImage: "chart.xyaxis.line")
+                    Label("看详情", systemImage: "chart.xyaxis.line")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(theme.blue)
                         .padding(.horizontal, 10).padding(.vertical, 5.5)
@@ -789,6 +1335,19 @@ struct AlertCenterSheet: View {
                         .padding(.horizontal, 10).padding(.vertical, 5.5)
                         .background(Capsule().fill(theme.accent.opacity(0.12)))
                 }.buttonStyle(.plain)
+
+                if alert.lastTriggeredAt > 0 {
+                    Button {
+                        RadarHaptics.light()
+                        store.resetAlertTriggerState(id: alert.id)
+                    } label: {
+                        Label("重触", systemImage: "arrow.counterclockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.teal)
+                            .padding(.horizontal, 9).padding(.vertical, 5.5)
+                            .background(Capsule().fill(theme.teal.opacity(0.12)))
+                    }.buttonStyle(.plain)
+                }
 
                 Spacer()
 
@@ -824,10 +1383,14 @@ struct CreateAlertSheet: View {
     @State private var selectedUnit: String
     @State private var selectedMarket: String
     @State private var currentValue: Double? = nil
+    @State private var currentQuantScore: Double? = nil
+    @State private var currentRsi14: Double? = nil
+    @State private var currentBreadth: Double? = nil
     @State private var condition: AlertCondition
     @State private var thresholdStr: String
     @State private var note: String
     @State private var enabled: Bool
+    @State private var cooldownMinutes: Int
     @State private var didInit: Bool = false
 
     init(initialAssetId: String, editingAlert: PriceAlert? = nil) {
@@ -842,54 +1405,124 @@ struct CreateAlertSheet: View {
         _thresholdStr = State(initialValue: editingAlert.map { String(format: "%.2f", $0.threshold) } ?? "")
         _note = State(initialValue: editingAlert?.note ?? "")
         _enabled = State(initialValue: editingAlert?.enabled ?? true)
+        _cooldownMinutes = State(initialValue: editingAlert?.cooldownMinutes ?? 240)
     }
 
     private var isEditing: Bool { editingAlert != nil }
 
     private func selectEntry(_ entry: OmniSearchEntry) {
         RadarHaptics.selection()
-        selectedId = entry.symbol
-        selectedSymbol = entry.symbol
-        selectedTitle = entry.name
-        selectedMarket = entry.market
-        selectedUnit = entry.kind == .catalog ? entry.currency : entry.currency
+        if entry.kind == .valuation {
+            selectedId = entry.code
+            selectedSymbol = entry.code
+            selectedTitle = entry.name
+            selectedMarket = "EVA"
+            selectedUnit = "°"
+            if !isEditing {
+                condition = .valTempBelow
+            }
+        } else {
+            selectedId = entry.symbol
+            selectedSymbol = entry.symbol
+            selectedTitle = entry.name
+            selectedMarket = entry.market
+            selectedUnit = entry.kind == .catalog ? entry.currency : entry.currency
+            if !isEditing && condition.isValuationCondition {
+                condition = .above
+            }
+        }
         searchQuery = ""
         searchHits = []
-        Task { await resolveLivePrice(symbol: entry.symbol, market: entry.market, fallbackPrice: entry.price) }
+        Task { await resolveLivePrice(symbol: entry.kind == .valuation ? entry.code : entry.symbol, market: entry.kind == .valuation ? "EVA" : entry.market, fallbackPrice: entry.kind == .valuation ? nil : entry.price) }
     }
 
     private func resolveLivePrice(symbol: String, market: String, fallbackPrice: Double? = nil) async {
+        // 0. 全A市场宽度冰点预警
+        if market == "REGIME" || symbol == "all_a_breadth" {
+            let b = await Task.detached(priority: .userInitiated) {
+                UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first?.pctAboveMa20
+            }.value
+            selectedId = "all_a_breadth"
+            selectedSymbol = "all_a_breadth"
+            selectedTitle = "全A站上MA20宽度"
+            selectedMarket = "REGIME"
+            selectedUnit = "%"
+            currentBreadth = b
+            currentValue = b
+            if !isEditing {
+                condition = .regimeBreadthBelow
+                thresholdStr = "20.0"
+            }
+            return
+        }
+
+        // 1. 优先识别 57 只指数估值温度标的（ValuationDetailView / DCASimulatorView / Omni-Search 直达）
+        if (market == "EVA" || store.asset(for: symbol) == nil),
+           let evaItem = store.data?.eva.items.first(where: { $0.code.caseInsensitiveCompare(symbol) == .orderedSame }) {
+            selectedId = evaItem.code
+            selectedSymbol = evaItem.code
+            selectedTitle = evaItem.name
+            selectedMarket = "EVA"
+            selectedUnit = "°"
+            let rep = ValuationDCAEngine.analyze(item: evaItem, snapshot: store.data)
+            currentValue = rep.temperature
+            currentQuantScore = Double(rep.totalScore)
+            if !isEditing {
+                condition = .valTempBelow
+                thresholdStr = rep.temperature > 30.0
+                    ? "25.0"
+                    : String(format: "%.1f", max(10.0, (rep.temperature - 5.0).rounded()))
+            }
+            return
+        }
+
         if let dest = store.asset(for: symbol) {
             selectedTitle = dest.title
             selectedUnit = dest.unit
             selectedMarket = "MACRO"
             let val = store.series(for: dest.id).last?.value
             currentValue = val
-            if !isEditing, let v = val, !condition.isPctCondition {
+            currentQuantScore = nil
+            if !isEditing, let v = val, !condition.isPctCondition && !condition.isValuationCondition && !condition.isQuantCondition {
                 thresholdStr = String(format: "%.\(dest.digits)f", v)
             }
             return
         }
-        // 异步补全股票/ETF/全球标的名称、市场与币种，绝不阻塞主线程
+        // 异步补全股票/ETF/全球标的名称、市场、币种、量化评分与 RSI(14)，绝不阻塞主线程
         let symCopy = symbol
-        let dbInfo = await Task.detached(priority: .userInitiated) { () -> (title: String, market: String, unit: String, price: Double?) in
+        let dbInfo = await Task.detached(priority: .userInitiated) { () -> (title: String, market: String, unit: String, price: Double?, quantScore: Double?, rsi14: Double?, breadth: Double?) in
+            let cleanCode = symCopy.lowercased()
+                .replacingOccurrences(of: "sh", with: "")
+                .replacingOccurrences(of: "sz", with: "")
+                .replacingOccurrences(of: "bj", with: "")
+            var qScore: Double? = nil
+            if let qd = UniverseDB.shared.fetchQuantDeep(code: cleanCode) {
+                qScore = qd.alphaScore
+            } else if let qf = UniverseDB.shared.fetchQuantFactor(code: cleanCode) {
+                qScore = Double(qf.compositeScore)
+            }
+            let rsiVal = UniverseDB.shared.fetchKlineBars(symbol: symCopy, limit: 60).rsiSeries(period: 14).last?.value
+            let brVal = UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first?.pctAboveMa20
             if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: symCopy).first(where: { $0.symbol.caseInsensitiveCompare(symCopy) == .orderedSame }) {
                 let unit = (u.market == "US" || u.market == "CRYPTO") ? "$" : (u.market == "HK" ? "HK$" : "¥")
-                return (u.name, u.market, unit, u.price > 0 ? u.price : nil)
+                return (u.name, u.market, unit, u.price > 0 ? u.price : nil, qScore ?? Double(u.trendScore), rsiVal, brVal)
             }
             if let st = UniverseDB.shared.queryCNStocks(query: symCopy, preset: .hotAmount, sort: .amountDesc, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(symCopy) == .orderedSame || $0.code == symCopy }) {
-                return (st.name, "CN", "¥", st.price > 0 ? st.price : nil)
+                return (st.name, "CN", "¥", st.price > 0 ? st.price : nil, qScore, rsiVal, brVal)
             }
             if let fn = UniverseDB.shared.queryCNFunds(query: symCopy, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(symCopy) == .orderedSame || $0.code == symCopy }) {
-                return (fn.name, "ETF", "¥", fn.price > 0 ? fn.price : nil)
+                return (fn.name, "ETF", "¥", fn.price > 0 ? fn.price : nil, qScore, rsiVal, brVal)
             }
             let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: symCopy)
-            return ("", market, "¥", snap?.price)
+            return ("", market, "¥", snap?.price, qScore, rsiVal, brVal)
         }.value
 
         if selectedTitle.isEmpty && !dbInfo.title.isEmpty { selectedTitle = dbInfo.title }
         if !dbInfo.market.isEmpty && (selectedMarket == "MACRO" || selectedMarket.isEmpty) { selectedMarket = dbInfo.market }
         if selectedUnit.isEmpty && !dbInfo.unit.isEmpty { selectedUnit = dbInfo.unit }
+        currentQuantScore = dbInfo.quantScore
+        currentRsi14 = dbInfo.rsi14
+        currentBreadth = dbInfo.breadth
 
         let targetMarket = selectedMarket.isEmpty ? market : selectedMarket
         await store.refreshLiveBatchQuotes(symbols: [(symbol, targetMarket)], force: true)
@@ -900,7 +1533,7 @@ struct CreateAlertSheet: View {
         } else if let dp = dbInfo.price, dp > 0 {
             currentValue = dp
         }
-        if !isEditing, let v = currentValue, !condition.isPctCondition {
+        if !isEditing, let v = currentValue, !condition.isPctCondition && !condition.isValuationCondition && !condition.isQuantCondition && !condition.isRsiCondition && !condition.isRegimeCondition {
             thresholdStr = String(format: selectedMarket == "ETF" ? "%.3f" : "%.2f", v)
         }
     }
@@ -975,8 +1608,17 @@ struct CreateAlertSheet: View {
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text("实时现值").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
-                                Text(Fmt.num(currentValue, digits: 2) + selectedUnit)
+                                Text(condition.isValuationCondition ? "当前估值温度" : (condition.isQuantCondition ? "当前量化分" : (condition.isRsiCondition ? "当前 RSI(14)" : (condition.isRegimeCondition ? "当前全A宽度" : "实时现值"))))
+                                    .font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                                Text(condition.isValuationCondition
+                                     ? (currentValue.map { "\(Fmt.num($0, digits: 1))°" } ?? "—")
+                                     : (condition.isQuantCondition
+                                        ? (currentQuantScore.map { "\(Fmt.num($0, digits: 0))分" } ?? "—")
+                                        : (condition.isRsiCondition
+                                           ? (currentRsi14.map { Fmt.num($0, digits: 1) } ?? "—")
+                                           : (condition.isRegimeCondition
+                                              ? (currentBreadth.map { "\(Fmt.num($0, digits: 1))%" } ?? "—")
+                                              : (Fmt.num(currentValue, digits: 2) + selectedUnit)))))
                                     .font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
                             }
                         }
@@ -997,13 +1639,31 @@ struct CreateAlertSheet: View {
                                     condition = c
                                     if c.isPctCondition {
                                         thresholdStr = "5.0"
+                                    } else if c == .valTempBelow {
+                                        thresholdStr = "25.0"
+                                    } else if c == .valTempAbove {
+                                        thresholdStr = "75.0"
+                                    } else if c == .quantScoreAbove {
+                                        thresholdStr = "78"
+                                    } else if c == .rsiOversold {
+                                        thresholdStr = "30"
+                                    } else if c == .rsiOverbought {
+                                        thresholdStr = "75"
+                                    } else if c == .regimeBreadthBelow {
+                                        selectedId = "all_a_breadth"
+                                        selectedSymbol = "all_a_breadth"
+                                        selectedTitle = "全A站上MA20宽度"
+                                        selectedMarket = "REGIME"
+                                        selectedUnit = "%"
+                                        thresholdStr = "20.0"
                                     } else if let cur = currentValue {
                                         thresholdStr = String(format: "%.2f", cur)
                                     }
                                 } label: {
                                     Text(c.label)
-                                        .font(.system(size: 12.5, weight: active ? .bold : .medium))
+                                        .font(.system(size: 11.5, weight: active ? .bold : .medium))
                                         .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                        .lineLimit(1).minimumScaleFactor(0.8)
                                         .frame(maxWidth: .infinity).padding(.vertical, 8.5)
                                         .background(RoundedRectangle(cornerRadius: 10).fill(active ? theme.accent : theme.cardSecondary))
                                 }.buttonStyle(.plain)
@@ -1011,7 +1671,7 @@ struct CreateAlertSheet: View {
                         }
 
                         HStack {
-                            Text(condition.isPctCondition ? "日涨跌幅阈值 (%)" : "目标价格/数值 (\(selectedUnit.isEmpty ? "数值" : selectedUnit))")
+                            Text(condition.isPctCondition ? "日涨跌幅阈值 (%)" : (condition.isValuationCondition ? "估值温度阈值 (0–100°)" : (condition.isQuantCondition ? "量化评分阈值 (0–100分)" : (condition.isRsiCondition ? "Wilder RSI(14) 阈值 (0–100)" : (condition.isRegimeCondition ? "全A站上MA20比例阈值 (%)" : "目标价格/数值 (\(selectedUnit.isEmpty ? "数值" : selectedUnit))")))))
                                 .font(.system(size: 13)).foregroundStyle(theme.inkSecondary)
                             Spacer()
                             TextField("输入数字", text: $thresholdStr)
@@ -1025,7 +1685,33 @@ struct CreateAlertSheet: View {
 
                         // 快捷偏移按钮
                         HStack(spacing: 6) {
-                            if condition.isPctCondition {
+                            if condition.isValuationCondition {
+                                quickChip("15°") { RadarHaptics.selection(); thresholdStr = "15.0" }
+                                quickChip("25°") { RadarHaptics.selection(); thresholdStr = "25.0" }
+                                quickChip("35°") { RadarHaptics.selection(); thresholdStr = "35.0" }
+                                quickChip("70°") { RadarHaptics.selection(); thresholdStr = "70.0" }
+                                quickChip("80°") { RadarHaptics.selection(); thresholdStr = "80.0" }
+                            } else if condition.isQuantCondition {
+                                quickChip("70分") { RadarHaptics.selection(); thresholdStr = "70" }
+                                quickChip("75分") { RadarHaptics.selection(); thresholdStr = "75" }
+                                quickChip("80分") { RadarHaptics.selection(); thresholdStr = "80" }
+                                quickChip("85分") { RadarHaptics.selection(); thresholdStr = "85" }
+                            } else if condition == .rsiOversold {
+                                quickChip("20") { RadarHaptics.selection(); thresholdStr = "20" }
+                                quickChip("25") { RadarHaptics.selection(); thresholdStr = "25" }
+                                quickChip("30") { RadarHaptics.selection(); thresholdStr = "30" }
+                                quickChip("35") { RadarHaptics.selection(); thresholdStr = "35" }
+                            } else if condition == .rsiOverbought {
+                                quickChip("65") { RadarHaptics.selection(); thresholdStr = "65" }
+                                quickChip("70") { RadarHaptics.selection(); thresholdStr = "70" }
+                                quickChip("75") { RadarHaptics.selection(); thresholdStr = "75" }
+                                quickChip("80") { RadarHaptics.selection(); thresholdStr = "80" }
+                            } else if condition.isRegimeCondition {
+                                quickChip("15%") { RadarHaptics.selection(); thresholdStr = "15.0" }
+                                quickChip("20%") { RadarHaptics.selection(); thresholdStr = "20.0" }
+                                quickChip("25%") { RadarHaptics.selection(); thresholdStr = "25.0" }
+                                quickChip("30%") { RadarHaptics.selection(); thresholdStr = "30.0" }
+                            } else if condition.isPctCondition {
                                 quickChip("3%") { applyQuickOffset(0.03) }
                                 quickChip("5%") { applyQuickOffset(0.05) }
                                 quickChip("7%") { applyQuickOffset(0.07) }
@@ -1046,6 +1732,25 @@ struct CreateAlertSheet: View {
                             .padding(10)
                             .liquidGlassInset(cornerRadius: 10)
 
+                        // 冷却间隔
+                        HStack(spacing: 6) {
+                            Text("重复提醒间隔").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                            Spacer()
+                            ForEach([(0, "仅一次"), (60, "1小时"), (240, "4小时"), (1440, "每日")], id: \.0) { mins, lbl in
+                                let active = cooldownMinutes == mins
+                                Button {
+                                    RadarHaptics.selection()
+                                    cooldownMinutes = mins
+                                } label: {
+                                    Text(lbl)
+                                        .font(.system(size: 10.5, weight: active ? .bold : .medium))
+                                        .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                        .padding(.horizontal, 8.5).padding(.vertical, 5)
+                                        .background(Capsule().fill(active ? theme.blue : theme.cardSecondary))
+                                }.buttonStyle(.plain)
+                            }
+                        }
+
                         if isEditing {
                             Toggle("启用该预警规则", isOn: $enabled).tint(theme.accent)
                         }
@@ -1060,7 +1765,8 @@ struct CreateAlertSheet: View {
                                 id: existing.id, assetId: selectedId, assetTitle: titleFinal,
                                 unit: selectedUnit, condition: condition, threshold: val,
                                 enabled: enabled, note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-                                market: selectedMarket, symbol: selectedSymbol, createdAt: existing.createdAt
+                                market: selectedMarket, symbol: selectedSymbol, createdAt: existing.createdAt,
+                                cooldownMinutes: cooldownMinutes, lastTriggeredAt: existing.lastTriggeredAt, triggerCount: existing.triggerCount
                             )
                             store.updateAlert(updated)
                         } else {
@@ -1068,7 +1774,8 @@ struct CreateAlertSheet: View {
                                 assetId: selectedId, assetTitle: titleFinal,
                                 unit: selectedUnit, condition: condition, threshold: val,
                                 enabled: true, note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-                                market: selectedMarket, symbol: selectedSymbol, createdAt: UserDataVault.isoNow()
+                                market: selectedMarket, symbol: selectedSymbol, createdAt: UserDataVault.isoNow(),
+                                cooldownMinutes: cooldownMinutes
                             ))
                         }
                         RadarHaptics.medium()
@@ -1095,8 +1802,10 @@ struct CreateAlertSheet: View {
             .task(id: searchQuery) {
                 let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !q.isEmpty else { searchHits = []; return }
+                let evaSnap = store.data?.eva.items ?? []
                 let hits = await Task.detached(priority: .userInitiated) {
-                    PinyinSearchEngine.shared.search(query: q, tradableOnly: true, limit: 12)
+                    PinyinSearchEngine.shared.search(query: q, evaItems: evaSnap, tradableOnly: false, limit: 16)
+                        .filter { $0.kind != .chapter && $0.kind != .crisis && $0.kind != .industry }
                 }.value
                 guard !Task.isCancelled else { return }
                 searchHits = hits
@@ -1263,7 +1972,7 @@ struct DailyBriefSheet: View {
     }
 }
 
-// MARK: - 5. 旗舰设置（5 大主题 + Apple Liquid Glass 透明度实时调节 + 永久数据备份导入导出 + 26 路同步诊断）
+// MARK: - 5. 旗舰设置（6 大主题 + Apple Liquid Glass 透明度实时调节 + 永久数据备份导入导出 + 26 路同步诊断）
 
 private enum SettingsSubSheet: Identifiable {
     case updateCenter
@@ -1281,6 +1990,10 @@ struct ProSettingsSheet: View {
     @Binding var themeRaw: String
     @Binding var intlColors: Bool
     @Binding var glassOpacity: Double
+    @Binding var followSystem: Bool
+    @Binding var preferredLightRaw: String
+    @Binding var preferredDarkRaw: String
+    @Binding var compactDensity: Bool
     @AppStorage("lr.v5.syncPolicy") private var syncPolicyRaw: String = SyncPolicy.smart15m.rawValue
     @State private var subSheet: SettingsSubSheet? = nil
     @State private var importText: String = ""
@@ -1342,31 +2055,63 @@ struct ProSettingsSheet: View {
                 }
                 .listRowBackground(theme.glassListRow)
 
-                // 2. 视觉主题
-                Section("视觉主题（5 套奢华金融皮肤）") {
-                    ForEach(AppTheme.allCases) { item in
-                        let selected = (themeRaw == item.rawValue)
-                        let preview = RadarThemeTokens(mode: item, intlColors: intlColors, glassOpacity: glassOpacity)
-                        Button {
-                            RadarHaptics.light()
-                            withAnimation(.easeInOut(duration: 0.25)) { themeRaw = item.rawValue }
-                        } label: {
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(preview.bg)
-                                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(preview.accent.opacity(0.6), lineWidth: 1.2))
-                                        .frame(width: 40, height: 28)
-                                    Circle().fill(preview.accent).frame(width: 11, height: 11)
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                                    Text(item.subtitle).font(.system(size: 11.5)).foregroundStyle(theme.inkMuted)
-                                }
-                                Spacer()
-                                if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent) }
-                            }
+                // 2. 视觉主题（Apple 2列真机画廊 + 跟随 iOS 系统深浅自动切换 + 专业排版密度）
+                Section {
+                    Toggle(isOn: $followSystem) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("跟随 iOS 系统深浅色自动切换").font(.system(size: 14, weight: .bold))
+                            Text("日间自动浅色皮肤，夜间自动切换暗色/OLED纯黑")
+                                .font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                         }
                     }
+                    .tint(theme.accent)
+
+                    if followSystem {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label("日间浅色", systemImage: "sun.max.fill")
+                                    .font(.system(size: 11, weight: .bold)).foregroundStyle(theme.orange)
+                                Picker("日间浅色", selection: $preferredLightRaw) {
+                                    Text("iOS 原生白").tag(AppTheme.alpine.rawValue)
+                                    Text("金融时报").tag(AppTheme.ivory.rawValue)
+                                }.pickerStyle(.menu)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8).liquidGlassInset(cornerRadius: 10)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label("夜间暗色", systemImage: "moon.stars.fill")
+                                    .font(.system(size: 11, weight: .bold)).foregroundStyle(theme.blue)
+                                Picker("夜间暗色", selection: $preferredDarkRaw) {
+                                    Text("极夜纯黑").tag(AppTheme.pureBlack.rawValue)
+                                    Text("曜石流金").tag(AppTheme.obsidian.rawValue)
+                                    Text("深海蓝鲸").tag(AppTheme.midnight.rawValue)
+                                    Text("华尔街翡翠").tag(AppTheme.emerald.rawValue)
+                                }.pickerStyle(.menu)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8).liquidGlassInset(cornerRadius: 10)
+                        }
+                        .padding(.vertical, 4)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(AppTheme.allCases) { item in
+                                miniPhoneThemeCard(item)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    }
+
+                    Toggle(isOn: $compactDensity) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("紧凑专业终端排版").font(.system(size: 14, weight: .semibold))
+                            Text("收紧卡片内边距，同屏展示更多行情与量化因子")
+                                .font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                        }
+                    }
+                    .tint(theme.accent)
+                } header: {
+                    Text("Apple 级主题画廊与外观适配")
                 }
                 .listRowBackground(theme.glassListRow)
 
@@ -1390,8 +2135,8 @@ struct ProSettingsSheet: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Documents 永久保险库已启用")
                                 .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("已自动守护：自选 \(store.universalWatchlist.count) 项 · 持仓 \(PortfolioLedgerStore.shared.positions.count) 笔 · 预警 \(store.alerts.count) 条")
-                                .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            Text("已自动守护：自选 \(store.universalWatchlist.count) · 持仓 \(PortfolioLedgerStore.shared.positions.count) · 预警 \(store.alerts.count) · 定投 \(DCAPlanStore.shared.plans.count)")
+                                .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer()
                         Image(systemName: "checkmark.shield.fill").foregroundStyle(theme.rawGreen)
@@ -1402,11 +2147,12 @@ struct ProSettingsSheet: View {
                             universalWatchlist: store.universalWatchlist,
                             watchlistIds: store.watchlistIds,
                             alerts: store.alerts,
-                            positions: PortfolioLedgerStore.shared.positions
+                            positions: PortfolioLedgerStore.shared.positions,
+                            dcaPlans: DCAPlanStore.shared.plans
                         )
                         UIPasteboard.general.string = json
                         RadarHaptics.medium()
-                        store.showToast("已复制完整备份 JSON（自选+持仓+预警+设置）")
+                        store.showToast("已复制完整备份 JSON（自选+持仓+预警+定投+设置）")
                     } label: {
                         Label("一键复制全部数据备份 JSON", systemImage: "doc.on.doc.fill")
                             .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.accent)
@@ -1559,6 +2305,74 @@ struct ProSettingsSheet: View {
         }
     }
 
+    private func miniPhoneThemeCard(_ item: AppTheme) -> some View {
+        let selected = (themeRaw == item.rawValue)
+        let preview = RadarThemeTokens(mode: item, intlColors: intlColors, glassOpacity: glassOpacity)
+        return Button {
+            RadarHaptics.selection()
+            withAnimation(.easeInOut(duration: 0.22)) { themeRaw = item.rawValue }
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                // Mini iPhone 屏幕预览
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Capsule().fill(preview.ink.opacity(0.28)).frame(width: 24, height: 3)
+                        Spacer()
+                        Circle().fill(preview.accent).frame(width: 6, height: 6)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("沪深300").font(.system(size: 8.5, weight: .bold)).foregroundStyle(preview.ink)
+                            Spacer()
+                            Text("+1.6%").font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(preview.upRed)
+                        }
+                        HStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 2).fill(preview.upRed.opacity(0.85)).frame(height: 5)
+                            RoundedRectangle(cornerRadius: 2).fill(preview.accent).frame(height: 5)
+                            RoundedRectangle(cornerRadius: 2).fill(preview.downGreen.opacity(0.85)).frame(height: 5)
+                        }
+                    }
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(preview.surfaceElevated)
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(preview.hairline, lineWidth: 0.6))
+                    )
+                }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(preview.bg)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(selected ? theme.accent : preview.hairline, lineWidth: selected ? 2.0 : 0.8)
+                        )
+                )
+
+                HStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(item.title)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                        Text(item.styleTag)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(preview.accent)
+                    }
+                    Spacer(minLength: 2)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(theme.accent)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func glassPresetBtn(_ title: String, _ val: Double) -> some View {
         let active = abs(glassOpacity - val) < 0.04
         return Button {
@@ -1606,11 +2420,14 @@ struct ProSettingsSheet: View {
                             if !payload.positions.isEmpty {
                                 PortfolioLedgerStore.shared.replaceAll(payload.positions)
                             }
+                            if !payload.dcaPlans.isEmpty {
+                                DCAPlanStore.shared.replaceAllPlans(payload.dcaPlans)
+                            }
                             if let go = payload.glassOpacity { glassOpacity = go }
                             if let th = payload.themeRaw { themeRaw = th }
                             if let ic = payload.intlColors { intlColors = ic }
                             RadarHaptics.medium()
-                            store.showToast("数据恢复成功！自选 \(payload.universalWatchlist.count) · 持仓 \(payload.positions.count) · 预警 \(payload.alerts.count)")
+                            store.showToast("数据恢复成功！自选 \(payload.universalWatchlist.count) · 持仓 \(payload.positions.count) · 预警 \(payload.alerts.count) · 定投 \(payload.dcaPlans.count)")
                             subSheet = nil
                         case .failure(let err):
                             importError = err.localizedDescription

@@ -12,6 +12,8 @@ struct OverviewView: View {
 
     @State private var boardTab: Int = 0 // 0=我的自选, 1=核心宏观, 2=估值洼地
     @State private var watchOfflinePrices: [String: (price: Double, pct: Double)] = [:]
+    @ObservedObject private var dcaStore = DCAPlanStore.shared
+    @State private var latestRegime: AShareMarketRegimePoint? = nil
 
     var body: some View {
         Group {
@@ -23,6 +25,7 @@ struct OverviewView: View {
                         }
                         marketStatusRow
                         macroHeroCard(d)
+                        dcaAndRegimeStrip(d)
                         unifiedLaunchpadCard
                         pulseAndNewsCard(d)
                         unifiedMarketBoard(d)
@@ -49,6 +52,13 @@ struct OverviewView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 RadarToolbarControls(activeSheet: $activeSheet)
             }
+        }
+        .task {
+            let reg = await Task.detached(priority: .utility) {
+                UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first
+            }.value
+            guard !Task.isCancelled else { return }
+            latestRegime = reg
         }
         .task(id: store.universalWatchlist.count) {
             let nonCatalog = store.universalWatchlist.filter { $0.kind == .stock || $0.kind == .etf || $0.kind == .global }.prefix(12)
@@ -226,6 +236,70 @@ struct OverviewView: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+
+    // MARK: - 1.5 定投计划 & 全A市场宽度一行快报条（0数据闲置直通）
+
+    @ViewBuilder
+    private func dcaAndRegimeStrip(_ d: V5Snapshot) -> some View {
+        let outflow = dcaStore.computeThisPeriodOutflow(eva: d.eva, snapshot: d)
+        let breadth = latestRegime?.pctAboveMa20
+        let regimeTag = latestRegime?.regimeLabel ?? "宽度载入"
+        let breadthCol: Color = {
+            guard let b = breadth else { return theme.inkMuted }
+            if b <= 20 { return theme.rawGreen }
+            if b >= 75 { return theme.rawRed }
+            return theme.accent
+        }()
+
+        HStack(spacing: 8) {
+            Button {
+                RadarHaptics.light()
+                router.push(.aShareDeepHub(initialTab: 0))
+            } label: {
+                HStack(spacing: 6) {
+                    Circle().fill(breadthCol).frame(width: 6.5, height: 6.5)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("全A站上MA20").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                        HStack(spacing: 4) {
+                            Text(breadth.map { "\(Fmt.num($0, digits: 1))%" } ?? "—")
+                                .font(.system(size: 13, weight: .heavy, design: .monospaced)).foregroundStyle(breadthCol)
+                            Text(regimeTag).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.inkMuted)
+                }
+                .padding(.horizontal, 11).padding(.vertical, 9)
+                .radarCard(padding: 0)
+            }.buttonStyle(.plain)
+
+            Button {
+                RadarHaptics.light()
+                if let firstCode = outflow.items.first?.plan.code {
+                    router.push(.dcaSimulator(initialCode: firstCode))
+                } else {
+                    router.push(.dcaSimulator(initialCode: "SH000300"))
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar.badge.checkmark")
+                        .font(.system(size: 12, weight: .bold)).foregroundStyle(theme.teal)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(outflow.items.isEmpty ? "智能指数定投" : "本期定投(\(outflow.items.count)项)")
+                            .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                        Text(outflow.items.isEmpty ? "7策略 · 组合精测" : "¥\(Fmt.num(outflow.totalSuggested, digits: 0))")
+                            .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(outflow.items.isEmpty ? theme.teal : theme.ink)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.inkMuted)
+                }
+                .padding(.horizontal, 11).padding(.vertical, 9)
+                .radarCard(padding: 0)
+            }.buttonStyle(.plain)
+        }
     }
 
     // MARK: - 2. 统一 3×4 极简核心终端图标宫格（对称排布 · 涵盖国家队/电报/定投/回测/持仓）

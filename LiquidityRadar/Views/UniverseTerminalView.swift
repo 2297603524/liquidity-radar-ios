@@ -883,6 +883,12 @@ struct UniverseStockDetailView: View {
                 let kind: WatchAssetKind = isCNStock ? .stock : (market == "ETF" ? .etf : .global)
                 let cleanCode = symbol.lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
                 HStack(spacing: 12) {
+                    Button {
+                        RadarHaptics.light()
+                        router.presentSheet(.createAlert(assetId: symbol))
+                    } label: {
+                        Image(systemName: "bell.badge.plus").foregroundStyle(theme.inkSecondary)
+                    }
                     UniversalWatchStarButton(item: UniversalWatchItem(
                         kind: kind, key: symbol, title: title, subtitle: subtitle,
                         market: market, currency: currency, extraCode: cleanCode

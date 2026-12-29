@@ -782,21 +782,24 @@ struct FedGlobalSpreadAndFOMCCard: View {
             }
         }
         .radarCard(padding: 13)
-        .onAppear {
-            if majorBanks.isEmpty {
+        .task {
+            guard majorBanks.isEmpty else { return }
+            let picked = await Task.detached(priority: .utility) { () -> [CentralBankItem] in
                 let all = UniverseDB.shared.fetchCentralBanks()
                 let priority = ["ECB", "BOJ", "BOE", "PBOC", "SNB", "BOC"]
-                let picked = all.filter { cb in
+                let filtered = all.filter { cb in
                     let up = (cb.id + cb.bankName).uppercased()
                     return !up.contains("FED") && !cb.bankName.contains("美联储")
                 }
-                let sorted = picked.sorted { a, b in
+                let sorted = filtered.sorted { a, b in
                     let ia = priority.firstIndex(where: { a.id.uppercased().contains($0) }) ?? 99
                     let ib = priority.firstIndex(where: { b.id.uppercased().contains($0) }) ?? 99
                     return ia < ib
                 }
-                majorBanks = Array(sorted.prefix(5))
-            }
+                return Array(sorted.prefix(5))
+            }.value
+            guard !Task.isCancelled else { return }
+            majorBanks = picked
         }
     }
 }

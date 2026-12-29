@@ -55,6 +55,13 @@ struct PortfolioLabView: View {
     @State private var activePreset: String = "桥水全天候"
     @State private var selectedScenarioId: String = "tips_up"
     @State private var drillTarget: DrillDownTarget? = nil
+    @State private var cachedBacktest: BacktestResult? = nil
+    @State private var assetPairCorrs: [(pair: String, r: Double)] = []
+
+    private var computeKey: String {
+        let wStr = slots.map { "\($0.id):\(Int(weights[$0.id] ?? 0))" }.joined(separator: ",")
+        return "\(range.rawValue)|\(wStr)|\(store.data?.generatedAt ?? "")"
+    }
 
     private var totalWeight: Double {
         max(weights.values.reduce(0, +), 1.0)
@@ -74,88 +81,157 @@ struct PortfolioLabView: View {
         let sharpe: Double
         let maxDd: Double
         let calmar: Double
+        let diversificationRatio: Double
     }
 
-    private var backtest: BacktestResult? {
+    private func recomputePortfolioAsync() async {
         let activeIds = slots.map(\.id).filter { normalizedWeight($0) > 0.001 }
-        guard !activeIds.isEmpty else { return nil }
-
-        // Build maps of date -> price for each selected asset + benchmark (hs300)
-        var maps: [String: [String: Double]] = [:]
-        var commonDates: Set<String>? = nil
-        for id in activeIds {
-            let pts = store.series(for: id).sliced(range)
-            guard pts.count >= 20 else { continue }
-            let mp = Dictionary(pts.map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
-            maps[id] = mp
-            let keys = Set(mp.keys)
-            if let existing = commonDates {
-                commonDates = existing.intersection(keys)
-            } else {
-                commonDates = keys
-            }
-        }
-        guard let dateSet = commonDates, dateSet.count >= 20 else { return nil }
-        let sortedDates = dateSet.sorted()
-        let usedIds = Array(maps.keys)
-        let wSum = usedIds.reduce(0.0) { $0 + normalizedWeight($1) }
-        guard wSum > 0.001 else { return nil }
-
-        // Daily rebalanced portfolio cumulative NAV (Base 100)
-        var navVal = 100.0
-        var peak = 100.0
-        var navPts: [TimePoint] = [TimePoint(dateStr: sortedDates[0], value: 100.0)]
-        var ddPts: [TimePoint] = [TimePoint(dateStr: sortedDates[0], value: 0.0)]
-        var dailyRets: [Double] = []
-        var maxDd = 0.0
-
-        for i in 1..<sortedDates.count {
-            let d0 = sortedDates[i - 1], d1 = sortedDates[i]
-            var portRet = 0.0
-            for id in usedIds {
-                if let p0 = maps[id]?[d0], let p1 = maps[id]?[d1], p0 > 0 {
-                    portRet += (normalizedWeight(id) / wSum) * (p1 / p0 - 1.0)
-                }
-            }
-            dailyRets.append(portRet)
-            navVal *= (1.0 + portRet)
-            if navVal > peak { peak = navVal }
-            let dd = (navVal / peak - 1.0) * 100.0
-            if dd < maxDd { maxDd = dd }
-            navPts.append(TimePoint(dateStr: d1, value: (navVal * 100).rounded() / 100))
-            ddPts.append(TimePoint(dateStr: d1, value: (dd * 100).rounded() / 100))
-        }
-
-        // Benchmark HS300 aligned on sortedDates
-        let hsMap = Dictionary(store.series(for: "hs300").map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
-        var benchPts: [TimePoint] = []
-        var benchBase: Double? = nil
-        for d in sortedDates {
-            if let v = hsMap[d], v > 0 {
-                if benchBase == nil { benchBase = v }
-                if let base = benchBase, base > 0 {
-                    benchPts.append(TimePoint(dateStr: d, value: ((v / base) * 10000).rounded() / 100))
-                }
-            }
-        }
-
-        let totalRet = navVal - 100.0
-        let spanSec = (navPts.last?.date.timeIntervalSince(navPts.first?.date ?? Date())) ?? 0
-        let years = max(0.25, spanSec / (365.25 * 86400.0))
-        let cagr = (pow(max(navVal / 100.0, 0.01), 1.0 / years) - 1.0) * 100.0
-        let meanR = dailyRets.reduce(0, +) / Double(max(dailyRets.count, 1))
-        let varR = dailyRets.reduce(0) { $0 + ($1 - meanR) * ($1 - meanR) } / Double(max(dailyRets.count - 1, 1))
-        let annVol = sqrt(varR) * sqrt(252.0) * 100.0
-        let sharpe = annVol > 0.1 ? (cagr - 2.0) / annVol : 0.0
-        let calmar = abs(maxDd) > 0.1 ? cagr / abs(maxDd) : 0.0
-
-        return BacktestResult(
-            nav: navPts.renderSampled(maxPoints: 180),
-            bench: benchPts.renderSampled(maxPoints: 180),
-            drawdown: ddPts.renderSampled(maxPoints: 160),
-            totalRet: totalRet, cagr: cagr, annVol: annVol,
-            sharpe: sharpe, maxDd: maxDd, calmar: calmar
+        guard !activeIds.isEmpty else { cachedBacktest = nil; assetPairCorrs = []; return }
+        let seriesMap: [String: [TimePoint]] = Dictionary(
+            activeIds.map { ($0, store.series(for: $0).sliced(range)) },
+            uniquingKeysWith: { a, _ in a }
         )
+        let hsSeries = store.series(for: "hs300")
+        let labelMap = Dictionary(slots.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
+        let normWMap = Dictionary(activeIds.map { ($0, normalizedWeight($0)) }, uniquingKeysWith: { a, _ in a })
+
+        let out = await Task.detached(priority: .userInitiated) { () -> (BacktestResult?, [(String, Double)]) in
+            var maps: [String: [String: Double]] = [:]
+            var commonDates: Set<String>? = nil
+            for id in activeIds {
+                let pts = seriesMap[id] ?? []
+                guard pts.count >= 20 else { continue }
+                let mp = Dictionary(pts.map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
+                maps[id] = mp
+                let keys = Set(mp.keys)
+                commonDates = commonDates.map { $0.intersection(keys) } ?? keys
+            }
+            guard let dateSet = commonDates, dateSet.count >= 20 else { return (nil, []) }
+            let sortedDates = dateSet.sorted()
+            let usedIds = Array(maps.keys).sorted()
+            let wSum = usedIds.reduce(0.0) { $0 + (normWMap[$1] ?? 0) }
+            guard wSum > 0.001 else { return (nil, []) }
+
+            var navVal = 100.0, peak = 100.0, maxDd = 0.0
+            var navPts: [TimePoint] = [TimePoint(dateStr: sortedDates[0], value: 100.0)]
+            var ddPts: [TimePoint] = [TimePoint(dateStr: sortedDates[0], value: 0.0)]
+            var dailyRets: [Double] = []
+            var assetRets: [String: [Double]] = Dictionary(usedIds.map { ($0, [Double]()) }, uniquingKeysWith: { a, _ in a })
+
+            for i in 1..<sortedDates.count {
+                let d0 = sortedDates[i - 1], d1 = sortedDates[i]
+                var portRet = 0.0
+                for id in usedIds {
+                    if let p0 = maps[id]?[d0], let p1 = maps[id]?[d1], p0 > 0 {
+                        let r = p1 / p0 - 1.0
+                        assetRets[id]?.append(r)
+                        portRet += ((normWMap[id] ?? 0) / wSum) * r
+                    }
+                }
+                dailyRets.append(portRet)
+                navVal *= (1.0 + portRet)
+                if navVal > peak { peak = navVal }
+                let dd = (navVal / peak - 1.0) * 100.0
+                if dd < maxDd { maxDd = dd }
+                navPts.append(TimePoint(dateStr: d1, value: (navVal * 100).rounded() / 100))
+                ddPts.append(TimePoint(dateStr: d1, value: (dd * 100).rounded() / 100))
+            }
+
+            let hsMap = Dictionary(hsSeries.map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
+            var benchPts: [TimePoint] = []
+            var benchBase: Double? = nil
+            for d in sortedDates {
+                if let v = hsMap[d], v > 0 {
+                    if benchBase == nil { benchBase = v }
+                    if let base = benchBase, base > 0 {
+                        benchPts.append(TimePoint(dateStr: d, value: ((v / base) * 10000).rounded() / 100))
+                    }
+                }
+            }
+
+            let totalRet = navVal - 100.0
+            let spanSec = (navPts.last?.date.timeIntervalSince(navPts.first?.date ?? Date())) ?? 0
+            let years = max(0.25, spanSec / (365.25 * 86400.0))
+            let cagr = (pow(max(navVal / 100.0, 0.01), 1.0 / years) - 1.0) * 100.0
+            let meanR = dailyRets.reduce(0, +) / Double(max(dailyRets.count, 1))
+            let varR = dailyRets.reduce(0) { $0 + ($1 - meanR) * ($1 - meanR) } / Double(max(dailyRets.count - 1, 1))
+            let annVol = sqrt(varR) * sqrt(252.0) * 100.0
+            let sharpe = annVol > 0.1 ? (cagr - 2.0) / annVol : 0.0
+            let calmar = abs(maxDd) > 0.1 ? cagr / abs(maxDd) : 0.0
+
+            // 分散化比率 = 加权平均单资产波动 / 组合实际波动 (>1.2 代表跨资产有效降波)
+            var weightedVol = 0.0
+            for id in usedIds {
+                let rs = assetRets[id] ?? []
+                guard rs.count >= 10 else { continue }
+                let m = rs.reduce(0, +) / Double(rs.count)
+                let v = rs.reduce(0.0) { $0 + ($1 - m) * ($1 - m) } / Double(max(1, rs.count - 1))
+                weightedVol += ((normWMap[id] ?? 0) / wSum) * sqrt(v) * sqrt(252.0) * 100.0
+            }
+            let divRatio = annVol > 0.1 ? (weightedVol / annVol) : 1.0
+
+            var corrs: [(String, Double)] = []
+            for a in 0..<usedIds.count {
+                for b in (a + 1)..<usedIds.count {
+                    let ra = assetRets[usedIds[a]] ?? [], rb = assetRets[usedIds[b]] ?? []
+                    let m = min(ra.count, rb.count)
+                    guard m >= 15 else { continue }
+                    let ma = ra.prefix(m).reduce(0, +) / Double(m)
+                    let mb = rb.prefix(m).reduce(0, +) / Double(m)
+                    var num = 0.0, da = 0.0, db = 0.0
+                    for k in 0..<m {
+                        let x = ra[k] - ma, y = rb[k] - mb
+                        num += x * y; da += x * x; db += y * y
+                    }
+                    if da > 1e-12 && db > 1e-12 {
+                        let lbl = "\(labelMap[usedIds[a]] ?? usedIds[a]) × \(labelMap[usedIds[b]] ?? usedIds[b])"
+                        corrs.append((lbl, num / sqrt(da * db)))
+                    }
+                }
+            }
+            corrs.sort { $0.1 < $1.1 }
+
+            let bt = BacktestResult(
+                nav: navPts.renderSampled(maxPoints: 180),
+                bench: benchPts.renderSampled(maxPoints: 180),
+                drawdown: ddPts.renderSampled(maxPoints: 160),
+                totalRet: totalRet, cagr: cagr, annVol: annVol,
+                sharpe: sharpe, maxDd: maxDd, calmar: calmar,
+                diversificationRatio: divRatio
+            )
+            return (bt, Array(corrs.prefix(6)))
+        }.value
+
+        guard !Task.isCancelled else { return }
+        cachedBacktest = out.0
+        assetPairCorrs = out.1
+    }
+
+    private func applyOptimalWeights(minVariance: Bool) {
+        let activeSlots = slots.filter { (weights[$0.id] ?? 0) > 0 }
+        let targetSlots = activeSlots.count >= 2 ? activeSlots : Array(slots.prefix(5))
+        var invScores: [String: Double] = [:]
+        for s in targetSlots {
+            let pts = store.series(for: s.id).sliced(range)
+            let vol = max(4.0, pts.annualizedVolatility() ?? 18.0)
+            // 风险平价 = 1/vol，最小方差近似 = 1/vol^2
+            invScores[s.id] = minVariance ? (1.0 / (vol * vol)) : (1.0 / vol)
+        }
+        let sumInv = max(1e-9, invScores.values.reduce(0, +))
+        var nextW: [String: Double] = [:]
+        for s in slots {
+            if let v = invScores[s.id] {
+                let pct = ((v / sumInv * 100.0) / 5.0).rounded() * 5.0
+                nextW[s.id] = max(5.0, pct)
+            } else {
+                nextW[s.id] = 0
+            }
+        }
+        RadarHaptics.medium()
+        withAnimation(RadarMotion.snappy) {
+            activePreset = minVariance ? "最小波动最优" : "风险平价自动配权"
+            weights = nextW
+        }
     }
 
     var body: some View {
@@ -191,8 +267,8 @@ struct PortfolioLabView: View {
                     }
                 }
 
-                // 2. 真实历史回测净值曲线 + 6大风控指标
-                if let bt = backtest {
+                // 2. 真实历史回测净值曲线 + 6大风控指标（全后台异步算力，滑块拖动 120Hz 零卡顿）
+                if let bt = cachedBacktest {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -323,9 +399,51 @@ struct PortfolioLabView: View {
                     }.radarCard()
                 }
 
-                // 3. 自由权重配置滑块
+                    // 3. 自由权重配置滑块 + 量化自动配权优化器
                 VStack(alignment: .leading, spacing: 11) {
-                    SectionHeaderRow(title: "资产权重自由调仓", trailing: "自动归一化 100%")
+                    SectionHeaderRow(title: "资产权重与量化优化器", trailing: "自动归一化 100%")
+                    HStack(spacing: 8) {
+                        Button {
+                            applyOptimalWeights(minVariance: false)
+                        } label: {
+                            Label("风险平价自动配权", systemImage: "scale.3d")
+                                .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.onAccent)
+                                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(theme.accent))
+                        }.buttonStyle(ScalePressStyle())
+
+                        Button {
+                            applyOptimalWeights(minVariance: true)
+                        } label: {
+                            Label("最小波动最优配权", systemImage: "shield.checkered")
+                                .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.blue)
+                                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(theme.blue.opacity(0.14)))
+                        }.buttonStyle(ScalePressStyle())
+                    }
+
+                    if let bt = cachedBacktest, !assetPairCorrs.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text("组合分散化比率").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                                Spacer()
+                                Text("\(Fmt.num(bt.diversificationRatio, digits: 2))×" + (bt.diversificationRatio >= 1.25 ? "（优秀跨资产降波）" : ""))
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(bt.diversificationRatio >= 1.25 ? theme.rawGreen : theme.accent)
+                            }
+                            ForEach(assetPairCorrs.prefix(4), id: \.pair) { p in
+                                HStack {
+                                    Text(p.pair).font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
+                                    Spacer()
+                                    Text("相关性 r = \(Fmt.signed(p.r, digits: 2))")
+                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(p.r <= 0.1 ? theme.rawGreen : (p.r >= 0.6 ? theme.rawRed : theme.inkSecondary))
+                                }
+                            }
+                        }
+                        .padding(9)
+                        .liquidGlassInset(cornerRadius: 10)
+                    }
                     ForEach(slots) { slot in
                         let wNorm = normalizedWeight(slot.id) * 100.0
                         let col = theme.semanticColor(slot.colorKey)
@@ -359,6 +477,9 @@ struct PortfolioLabView: View {
         .navigationTitle("组合回测与压力测试")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
+        .task(id: computeKey) {
+            await recomputePortfolioAsync()
+        }
         .sheet(item: $drillTarget) { target in
             DrillDownSheetView(target: target)
                 .environmentObject(store)

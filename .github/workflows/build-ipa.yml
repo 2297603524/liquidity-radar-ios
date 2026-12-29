@@ -113,8 +113,30 @@ jobs:
               guard let r = BacktestEngine.runBacktest(bars: bars, strategy: strategy, horizon: .y1, feeRate: 0.0003, useATRStop: true) else { fatalError("No backtest") }
               precondition(r.totalBars == 252 && r.totalRet.isFinite && r.maxDd <= 0 && r.winRate >= 0 && r.winRate <= 100)
           }
+          for (q, n) in [("zsyh", "招商银行"), ("zgyh", "中国银行"), ("cqpj", "重庆啤酒"), ("ccgx", "长春高新"), ("xmwy", "厦门钨业")] {
+              precondition(PinyinHelper.matches(query: q, name: n))
+          }
+          let legacyAlertJSON = "{\"assetId\":\"gold\",\"assetTitle\":\"COMEX 黄金\",\"unit\":\"$\",\"condition\":\"above\",\"threshold\":3800}"
+          let decodedAlert = try JSONDecoder().decode(PriceAlert.self, from: Data(legacyAlertJSON.utf8))
+          precondition(decodedAlert.cooldownMinutes == 240 && decodedAlert.lastTriggeredAt == 0 && decodedAlert.enabled)
+          let valAlert = PriceAlert(assetId: "SH000300", assetTitle: "沪深300", unit: "°", condition: .valTempBelow, threshold: 25)
+          precondition(valAlert.isTriggered(currentValue: nil, dayPct: nil, valTemp: 20, quantScore: nil))
+          precondition(!valAlert.isTriggered(currentValue: nil, dayPct: nil, valTemp: 40, quantScore: nil))
+          let qAlert = PriceAlert(assetId: "sh600519", assetTitle: "茅台", unit: "分", condition: .quantScoreAbove, threshold: 75)
+          precondition(qAlert.isTriggered(currentValue: nil, dayPct: nil, valTemp: nil, quantScore: 80))
+          let rsiAlert = PriceAlert(assetId: "sh600519", assetTitle: "茅台", unit: "", condition: .rsiOversold, threshold: 30)
+          precondition(rsiAlert.isTriggered(currentValue: nil, dayPct: nil, valTemp: nil, quantScore: nil, rsi14: 26, marketBreadth: nil))
+          precondition(!rsiAlert.isTriggered(currentValue: nil, dayPct: nil, valTemp: nil, quantScore: nil, rsi14: 45, marketBreadth: nil))
+          let brAlert = PriceAlert(assetId: "all_a_breadth", assetTitle: "全A宽度", unit: "%", condition: .regimeBreadthBelow, threshold: 20)
+          precondition(brAlert.isTriggered(currentValue: nil, dayPct: nil, valTemp: nil, quantScore: nil, rsi14: nil, marketBreadth: 16.5))
+          let dcaPlan = DCAPlanItem(code: "SH000300", name: "沪深300", etfSymbol: "sh510300", baseMonthlyAmount: 3000)
+          let dcaData = try JSONEncoder().encode([dcaPlan])
+          let dcaBack = try JSONDecoder().decode([DCAPlanItem].self, from: dcaData)
+          precondition(dcaBack.count == 1 && dcaBack[0].code == "SH000300" && dcaBack[0].baseMonthlyAmount == 3000)
+          let validV13 = try vault.parseImportJSON("{\"schemaVersion\":13,\"dcaPlans\":[{\"code\":\"SH000300\",\"name\":\"沪深300\",\"baseMonthlyAmount\":2000}]}").get()
+          precondition(validV13.dcaPlans.count == 1)
           verifyQuant(bars)
-          print("PASS baseline, pinyin, backup, K-line, DCA and nine strategies")
+          print("PASS baseline, pinyin(polyphone), alerts(v13), dcaPlans, backup(v13), K-line, DCA and 11 strategies")
           SWIFT
           swiftc Models.swift QuantResearch.swift BacktestEngine.swift ../tests/QuantRegression.swift UserDataVault.swift FullHistoryKlineLoader.swift "$RUNNER_TEMP/Extracted.swift" "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/verify"
           "$RUNNER_TEMP/verify"
@@ -122,7 +144,7 @@ jobs:
       - name: Generate Xcode project
         run: |
           xcodegen --version
-          APP_VER="11.0.${{ github.run_number }}"
+          APP_VER="13.0.${{ github.run_number }}"
           BUILD_NUM="$(date +%Y%m%d)${{ github.run_number }}"
           sed -i '' "s/CFBundleShortVersionString: \".*\"/CFBundleShortVersionString: \"${APP_VER}\"/" project.yml
           sed -i '' "s/CFBundleVersion: \".*\"/CFBundleVersion: \"${BUILD_NUM}\"/" project.yml
@@ -150,13 +172,13 @@ jobs:
           test -d "$APP_PATH"
           file "$APP_PATH/LiquidityRadar"
           lipo "$APP_PATH/LiquidityRadar" -verify_arch arm64
-          test "$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Info.plist")" = "11.0.${{ github.run_number }}"
+          test "$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Info.plist")" = "13.0.${{ github.run_number }}"
           test "$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Info.plist")" = "com.liquidityradar.app"
           cmp "$APP_PATH/titan_universe.db" LiquidityRadar/Resources/titan_universe.db
           cmp "$APP_PATH/baseline.json" LiquidityRadar/Resources/baseline.json
           ls -lh "$APP_PATH/baseline.json"
           ls -lh "$APP_PATH/titan_universe.db"
-          IPA_NAME="GuanChao-v11.0.${{ github.run_number }}.ipa"
+          IPA_NAME="GuanChao-v13.0.${{ github.run_number }}.ipa"
           rm -rf Payload "$IPA_NAME" LiquidityRadar-v8.0.0.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
@@ -167,15 +189,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v11.0.${{ github.run_number }}
-          name: "观潮 v11.0.${{ github.run_number }} 机构级宏观与全市场量化终端"
-          body: "观潮 v11.0.${{ github.run_number }} 重构国家队 12 大宽基 ETF 实时份额与多年历史走势追踪（覆盖沪深300/上证50/中证500/中证1000/科创50/创业板，含成立至今季报、2024–2026 上交所官方日频历史与当日实时份额，支持合计总份额曲线、单期净申赎柱状图、6 大宽基占比分布、单只历史明细表与每日自动刷新）。IPA 未签名，覆盖安装前请先导出持仓、预警和自选。"
+          tag_name: v13.0.${{ github.run_number }}
+          name: "观潮 v13.0.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
+          body: "观潮 v13.0.${{ github.run_number }} APEX PRO 全面深度升级：1) A股数据库扩容至 40 张表（543.9万根K线），新增全市场因子IC实证、6大Top30实盘净值曲线、129申万行业RRG轮动与52指数历史温度前瞻胜率表；2) 智能指数定投升级至7大策略、微笑曲线、熊市压力体检、四象限组合回测与实盘定投打卡账本；3) 量化工作台新增5因子自定义权重实验、Walk-Forward样本外验证、月度收益热力矩阵与风险平价/最小波动配权；4) 预警中心升级三层真推送（工作日定时日历必达+后台轮询+Bark/飞书/钉钉/企微Webhook+RSI/全A宽度条件）；5) 全能搜索升级语义快搜、命中计数、关键词高亮与最近浏览；6) 升级 Apple 2列主题画廊、跟随iOS深浅色自动切换、极夜纯黑/iOS原生白精调与120Hz极致流畅度。IPA 未签名，覆盖安装前请先导出备份。"
           files: |
-            GuanChao-v11.0.${{ github.run_number }}.ipa
+            GuanChao-v13.0.${{ github.run_number }}.ipa
 
       - name: Auto-update 全能签 / AltStore Software Source (appstore.json)
         run: |
-          export APP_VER="11.0.${{ github.run_number }}"
+          export APP_VER="13.0.${{ github.run_number }}"
           export IPA_NAME="GuanChao-v${APP_VER}.ipa"
           export IPA_SIZE=$(stat -f%z "$IPA_NAME")
           export ISO_DATE=$(TZ=Asia/Shanghai date +"%Y-%m-%dT%H:%M:%S+08:00")
@@ -191,10 +213,11 @@ jobs:
           iso = os.environ["ISO_DATE"]
           sz = int(os.environ["IPA_SIZE"])
           desc = (
-              f"观潮 v{ver} 更新（国家队 12 大宽基 ETF 份额与历史追踪）\n"
-              "1. 重构国家队专区，聚焦中央汇金系 12 只核心宽基 ETF（沪深300/上证50/中证500/中证1000/科创50/创业板）官方总份额实时与历史追踪。\n"
-              "2. 新增合计总份额多年历史曲线、单期净申赎红绿柱状图、多周期增减统计与单只 ETF 历史份额明细表，并接入每日云端自动刷新。\n"
-              "3. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。"
+              f"观潮 v{ver} APEX PRO 旗舰大版本更新\n"
+              "1. A股全库扩容至 40 张表（543.9万根K线），新增因子IC实证、Top30策略实盘曲线、129行业RRG四象限与52指数历史温度前瞻胜率，零数据闲置。\n"
+              "2. 智能定投升级 7 大策略 + 微笑曲线 + 熊市体检 + 四象限组合回测 + 实盘定投打卡账本。\n"
+              "3. 预警中心升级三层真通知（工作日定时日历必达/夜间勿扰/Bark飞书钉钉企微Webhook/RSI与全A宽度/一键持仓止盈止损）。\n"
+              "4. 升级全能语义搜索、Apple 2列主题画廊、跟随iOS深浅色自动切换与 120Hz 极致流畅度。覆盖前请先导出备份。"
           )
           source = {
               "name": "观潮 · 官方专属软件源",

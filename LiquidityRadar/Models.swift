@@ -36,6 +36,41 @@ struct BollingerPoint: Identifiable {
     var id: String { dateStr }
 }
 
+enum FastDateFmt {
+    private static let lock = NSLock()
+    private static func make(_ format: String, tz: TimeZone = .current) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = tz
+        f.dateFormat = format
+        return f
+    }
+
+    private static let hmFmt = make("HH:mm")
+    private static let hmsFmt = make("HH:mm:ss")
+    private static let ymdFmt = make("yyyy-MM-dd")
+    private static let ymdShFmt = make("yyyy-MM-dd", tz: TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600) ?? .current)
+    private static let ymdCompactShFmt = make("yyyyMMdd", tz: TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600) ?? .current)
+    private static let ymdUTCFmt = make("yyyy-MM-dd", tz: TimeZone(secondsFromGMT: 0) ?? .current)
+    private static let ymdHmFmt = make("yyyy-MM-dd HH:mm")
+    private static let ymdHmsFmt = make("yyyy-MM-dd HH:mm:ss")
+    private static let ymdHmsShFmt = make("yyyy-MM-dd HH:mm:ss", tz: TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600) ?? .current)
+    private static let mmddFmt = make("MM/dd")
+    private static let yymmFmt = make("yy/MM")
+
+    static func hm(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return hmFmt.string(from: date) }
+    static func hms(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return hmsFmt.string(from: date) }
+    static func ymd(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return ymdFmt.string(from: date) }
+    static func ymdShanghai(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return ymdShFmt.string(from: date) }
+    static func ymdCompactShanghai(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return ymdCompactShFmt.string(from: date) }
+    static func ymdUTC(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return ymdUTCFmt.string(from: date) }
+    static func ymdHm(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return ymdHmFmt.string(from: date) }
+    static func ymdHms(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return ymdHmsFmt.string(from: date) }
+    static func ymdHmsShanghai(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return ymdHmsShFmt.string(from: date) }
+    static func mmdd(_ date: Date) -> String { lock.lock(); defer { lock.unlock() }; return mmddFmt.string(from: date) }
+    static func yymm(_ date: Date) -> String { lock.lock(); defer { lock.unlock() }; return yymmFmt.string(from: date) }
+}
+
 enum DateParse {
     private static let lock = NSLock()
     private static var cache: [String: Date] = [:]
@@ -331,25 +366,96 @@ enum AlertCondition: String, CaseIterable, Codable, Identifiable {
     case below
     case pctUp
     case pctDown
+    case valTempBelow
+    case valTempAbove
+    case quantScoreAbove
+    case rsiOversold
+    case rsiOverbought
+    case regimeBreadthBelow
 
     var id: String { rawValue }
     var symbol: String {
         switch self {
-        case .above:   return "≥"
-        case .below:   return "≤"
-        case .pctUp:   return "日涨≥"
-        case .pctDown: return "日跌≤"
+        case .above:              return "≥"
+        case .below:              return "≤"
+        case .pctUp:              return "日涨≥"
+        case .pctDown:            return "日跌≤"
+        case .valTempBelow:       return "温度≤"
+        case .valTempAbove:       return "温度≥"
+        case .quantScoreAbove:    return "量化≥"
+        case .rsiOversold:        return "RSI≤"
+        case .rsiOverbought:      return "RSI≥"
+        case .regimeBreadthBelow: return "宽度≤"
         }
     }
     var label: String {
         switch self {
-        case .above:   return "涨超 / ≥"
-        case .below:   return "跌破 / ≤"
-        case .pctUp:   return "日涨幅 ≥ %"
-        case .pctDown: return "日跌幅 ≤ -%"
+        case .above:              return "涨超 / ≥"
+        case .below:              return "跌破 / ≤"
+        case .pctUp:              return "日涨幅 ≥ %"
+        case .pctDown:            return "日跌幅 ≤ -%"
+        case .valTempBelow:       return "估值温度 ≤ °"
+        case .valTempAbove:       return "估值温度 ≥ °"
+        case .quantScoreAbove:    return "量化评分 ≥ 分"
+        case .rsiOversold:        return "RSI超卖 ≤"
+        case .rsiOverbought:      return "RSI超买 ≥"
+        case .regimeBreadthBelow: return "全A宽度 ≤ %"
         }
     }
     var isPctCondition: Bool { self == .pctUp || self == .pctDown }
+    var isValuationCondition: Bool { self == .valTempBelow || self == .valTempAbove }
+    var isQuantCondition: Bool { self == .quantScoreAbove }
+    var isRsiCondition: Bool { self == .rsiOversold || self == .rsiOverbought }
+    var isRegimeCondition: Bool { self == .regimeBreadthBelow }
+
+    func displayUnit(defaultUnit: String) -> String {
+        if isPctCondition || isRegimeCondition { return "%" }
+        if isValuationCondition { return "°" }
+        if isQuantCondition { return "分" }
+        if isRsiCondition { return "" }
+        return defaultUnit
+    }
+}
+
+struct DCAPlanItem: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var code: String
+    var name: String
+    var etfSymbol: String = ""
+    var baseMonthlyAmount: Double
+    var frequencyRaw: String = "每月"
+    var riskProfileRaw: String = "均衡标准"
+    var paydayDay: Int = 15
+    var enabled: Bool = true
+    var totalExecutedCount: Int = 0
+    var totalExecutedAmount: Double = 0
+    var lastExecutedDate: String = ""
+}
+
+struct DCAExecutionRecord: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var planId: String
+    var code: String
+    var name: String
+    var date: String
+    var amount: Double
+    var temperature: Double
+    var multiplier: Double
+    var note: String = ""
+}
+
+struct AlertTriggerRecord: Identifiable, Hashable, Codable {
+    var id: String = UUID().uuidString
+    var alertId: String
+    var assetId: String
+    var symbol: String
+    var assetTitle: String
+    var market: String
+    var conditionText: String
+    var actualText: String
+    var note: String
+    var timestamp: Double
+    var deliveredSystemNotification: Bool
 }
 
 struct PriceAlert: Identifiable, Hashable, Codable {
@@ -364,6 +470,9 @@ struct PriceAlert: Identifiable, Hashable, Codable {
     var market: String = "MACRO"
     var symbol: String = ""
     var createdAt: String = ""
+    var cooldownMinutes: Int = 240 // 0=仅一次(触发后需手动重置), 60=1h, 240=4h, 1440=每日一次
+    var lastTriggeredAt: Double = 0
+    var triggerCount: Int = 0
 
     init(
         id: String = UUID().uuidString,
@@ -376,7 +485,10 @@ struct PriceAlert: Identifiable, Hashable, Codable {
         note: String = "",
         market: String = "MACRO",
         symbol: String = "",
-        createdAt: String = ""
+        createdAt: String = "",
+        cooldownMinutes: Int = 240,
+        lastTriggeredAt: Double = 0,
+        triggerCount: Int = 0
     ) {
         self.id = id
         self.assetId = assetId
@@ -389,10 +501,14 @@ struct PriceAlert: Identifiable, Hashable, Codable {
         self.market = market
         self.symbol = symbol
         self.createdAt = createdAt
+        self.cooldownMinutes = cooldownMinutes
+        self.lastTriggeredAt = lastTriggeredAt
+        self.triggerCount = triggerCount
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, assetId, assetTitle, unit, condition, threshold, enabled, note, market, symbol, createdAt
+        case cooldownMinutes, lastTriggeredAt, triggerCount
     }
 
     init(from decoder: Decoder) throws {
@@ -408,13 +524,26 @@ struct PriceAlert: Identifiable, Hashable, Codable {
         self.market = (try? c.decodeIfPresent(String.self, forKey: .market)) ?? "MACRO"
         self.symbol = (try? c.decodeIfPresent(String.self, forKey: .symbol)) ?? ""
         self.createdAt = (try? c.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
+        self.cooldownMinutes = (try? c.decodeIfPresent(Int.self, forKey: .cooldownMinutes)) ?? 240
+        self.lastTriggeredAt = (try? c.decodeIfPresent(Double.self, forKey: .lastTriggeredAt)) ?? 0
+        self.triggerCount = (try? c.decodeIfPresent(Int.self, forKey: .triggerCount)) ?? 0
+    }
+
+    func canNotifyNow(now: Double = Date().timeIntervalSince1970) -> Bool {
+        if lastTriggeredAt <= 0 { return true }
+        if cooldownMinutes == 0 { return false }
+        return (now - lastTriggeredAt) >= Double(cooldownMinutes * 60)
     }
 
     func isTriggered(currentValue: Double?) -> Bool {
-        isTriggered(currentValue: currentValue, dayPct: nil)
+        isTriggered(currentValue: currentValue, dayPct: nil, valTemp: nil, quantScore: nil)
     }
 
     func isTriggered(currentValue: Double?, dayPct: Double?) -> Bool {
+        isTriggered(currentValue: currentValue, dayPct: dayPct, valTemp: nil, quantScore: nil)
+    }
+
+    func isTriggered(currentValue: Double?, dayPct: Double?, valTemp: Double?, quantScore: Double?, rsi14: Double? = nil, marketBreadth: Double? = nil) -> Bool {
         guard enabled else { return false }
         switch condition {
         case .above:
@@ -429,6 +558,24 @@ struct PriceAlert: Identifiable, Hashable, Codable {
         case .pctDown:
             guard let p = dayPct, p.isFinite else { return false }
             return p <= -abs(threshold)
+        case .valTempBelow:
+            guard let t = valTemp, t.isFinite else { return false }
+            return t <= threshold
+        case .valTempAbove:
+            guard let t = valTemp, t.isFinite else { return false }
+            return t >= threshold
+        case .quantScoreAbove:
+            guard let q = quantScore, q.isFinite else { return false }
+            return q >= threshold
+        case .rsiOversold:
+            guard let r = rsi14, r.isFinite else { return false }
+            return r <= threshold
+        case .rsiOverbought:
+            guard let r = rsi14, r.isFinite else { return false }
+            return r >= threshold
+        case .regimeBreadthBelow:
+            guard let b = marketBreadth, b.isFinite else { return false }
+            return b <= threshold
         }
     }
 }

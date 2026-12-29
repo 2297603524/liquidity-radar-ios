@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Tab 5: 63 指数估值与高级筛选 + 中国实体经济(PMI/CPI/PPI/LPR/SHIBOR/GDP/社融贷款/ERP) + 美债与美联储35年 + 14 大量化投研工作台
+/// Tab 5: 核心指数估值与高级筛选 + 中国实体经济(PMI/CPI/PPI/LPR/SHIBOR/GDP/社融贷款/ERP) + 美债与美联储35年 + 量化投研工作台
 struct MacroView: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
@@ -79,7 +79,7 @@ struct MacroView: View {
         evaZone = "all"; evaTopGroup = .all; evaCategory = .all; evaMaxPePct = 100; evaMinDiv = 0; evaMinRoe = 0; evaOnlyWithChart = false; query = ""
     }
 
-    // MARK: - 1. 69 指数估值分类矩阵（宽基 / 行业主题 / 红利策略 / 港股海外）+ 全市场温度计与四象限组合
+    // MARK: - 1. 核心主流指数估值分类矩阵（宽基 / 行业主题 / 红利策略 / 港股海外）+ 全市场温度计与四象限组合
 
     private func filteredEvaReports(_ eva: EvaPack) -> [ComprehensiveValuationReport] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -124,8 +124,16 @@ struct MacroView: View {
         let midCnt = eva.items.filter { $0.zone == "mid" }.count
         let highCnt = eva.items.filter { $0.zone == "high" }.count
 
-        // 1) 全市场 63 指数估值温度计 + 四象限黄金定投组合生成器
-        MarketValuationPulseAndComboCard(eva: eva, snapshot: store.data) { code in
+        // 1) 全市场指数估值温度计 + 四象限黄金定投组合生成器
+        MarketValuationPulseAndComboCard(
+            eva: eva,
+            snapshot: store.data,
+            onOpenIndex: { code in router.push(.valuationDetail(code: code)) },
+            onOpenPortfolioDCA: { router.push(.dcaSimulator(initialCode: "PORTFOLIO")) }
+        )
+
+        // 1.5) 我的持久化定投作战计划与每期打卡账本
+        MyDCAExecutionPlanCard(eva: eva, snapshot: store.data) { code in
             router.push(.valuationDetail(code: code))
         }
 
@@ -137,8 +145,8 @@ struct MacroView: View {
                     Image(systemName: "calendar.badge.clock").font(.system(size: 17, weight: .bold)).foregroundStyle(theme.rawGreen)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("10 年指数估值智能定投实验室").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("4 大机构定投策略 · 真实 ETF 复权行情 · XIRR 年化与止盈再平衡").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                    Text("指数估值智能定投实验室 · 微笑曲线与组合回测").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("7 大机构定投策略 · 四象限组合再平衡 · 微笑曲线与滚动胜率").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)

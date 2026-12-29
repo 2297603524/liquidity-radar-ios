@@ -16,6 +16,10 @@ struct RootTabView: View {
     @Binding var themeRaw: String
     @Binding var intlColors: Bool
     @Binding var glassOpacity: Double
+    @Binding var followSystem: Bool
+    @Binding var preferredLightRaw: String
+    @Binding var preferredDarkRaw: String
+    @Binding var compactDensity: Bool
 
     @StateObject private var dockState = DockVisibilityState()
     @State private var visitedTabs: Set<RootTab> = [.overview]
@@ -106,16 +110,64 @@ struct RootTabView: View {
                 .animation(RadarMotion.snappy, value: dockHidden)
         }
         .overlay(alignment: .top) {
-            Group {
-                if let msg = store.toastMessage {
+            VStack(spacing: 8) {
+                if let hit = store.activeAlertBanner {
+                    Button {
+                        let mkt = hit.market
+                        let aid = hit.assetId
+                        let target = hit.symbol.isEmpty ? aid : hit.symbol
+                        store.dismissActiveAlertBanner()
+                        if mkt == "EVA" && !aid.isEmpty {
+                            router.dismissOverlaysAndPush(.valuationDetail(code: aid))
+                        } else {
+                            router.activeSheet = nil
+                            router.activeModal = nil
+                            router.openSmartAsset(id: target)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "bell.badge.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(Circle().fill(theme.rawRed))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("预警触发 · \(hit.assetTitle)")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                Text("\(hit.actualText) (\(hit.conditionText)) · 点此直达")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(theme.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(theme.inkMuted)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(theme.surfaceElevated)
+                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.rawRed.opacity(0.55), lineWidth: 1.0))
+                                .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
+                        )
+                        .padding(.horizontal, 14)
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                } else if let msg = store.toastMessage {
                     SwipeableToastPill(message: msg) {
                         withAnimation(RadarMotion.snappy) { store.toastMessage = nil }
                     }
-                    .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92)))
                 }
             }
+            .padding(.top, 8)
             .animation(RadarMotion.elastic, value: store.toastMessage)
+            .animation(RadarMotion.elastic, value: store.activeAlertBanner?.id)
         }
         .onChange(of: updater.pendingAutoPromptVersion) { newVer in
             guard !newVer.isEmpty, router.activeSheet == nil, router.activeModal == nil else { return }
@@ -156,7 +208,15 @@ struct RootTabView: View {
                 case .alertCenter:
                     AlertCenterSheet()
                 case .proSettings:
-                    ProSettingsSheet(themeRaw: $themeRaw, intlColors: $intlColors, glassOpacity: $glassOpacity)
+                    ProSettingsSheet(
+                        themeRaw: $themeRaw,
+                        intlColors: $intlColors,
+                        glassOpacity: $glassOpacity,
+                        followSystem: $followSystem,
+                        preferredLightRaw: $preferredLightRaw,
+                        preferredDarkRaw: $preferredDarkRaw,
+                        compactDensity: $compactDensity
+                    )
                 }
             }
             .environmentObject(store)
@@ -164,7 +224,7 @@ struct RootTabView: View {
             .environmentObject(updater)
             .environmentObject(dockState)
             .environment(\.radarTheme, theme)
-            .preferredColorScheme(theme.colorScheme)
+            .preferredColorScheme(followSystem ? nil : theme.colorScheme)
             .presentationDetents(sheet.isFullDetentOnly ? [.large] : [.medium, .large])
             .presentationDragIndicator(.visible)
             .liquidGlassSheetBackdrop()
@@ -187,7 +247,7 @@ struct RootTabView: View {
             .environmentObject(updater)
             .environmentObject(dockState)
             .environment(\.radarTheme, theme)
-            .preferredColorScheme(theme.colorScheme)
+            .preferredColorScheme(followSystem ? nil : theme.colorScheme)
             .modalSwipeBackDismiss(allowPullDown: true) {
                 router.activeModal = nil
             }

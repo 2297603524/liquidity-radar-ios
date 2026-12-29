@@ -237,9 +237,9 @@ struct AShareDeepHubView: View {
 
     // MARK: - 0. A 股可转债双低全库（严格校验转股条款与到期状态，缺失条款不参与虚假双低排序）
 
-    private static let todayDateString: String = {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date())
-    }()
+    private static var todayDateString: String {
+        FastDateFmt.ymd()
+    }
 
     @ViewBuilder
     private var cbondsSection: some View {
