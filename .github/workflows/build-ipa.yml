@@ -18,16 +18,39 @@ on:
         type: choice
         options:
           - macos-26
-          - macos-14
           - macos-15-intel
           - macos-15
 
 permissions:
   contents: write
 
+# Avoid publishing stale packages when a new commit supersedes a queued release.
+concurrency:
+  group: ios-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  retire-queued-parent:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Retire only a queued push build of the immediate parent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR: ${{ github.event.before }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          [[ "$PRIOR" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          for id in $(gh api "repos/$GH_REPO/actions/workflows/build-ipa.yml/runs?branch=main&event=push&head_sha=$PRIOR&status=queued" --jq '.workflow_runs[].id'); do
+            status=$(gh api "repos/$GH_REPO/actions/runs/$id" --jq '.status')
+            if [ "$status" = queued ]; then gh run cancel "$id"; fi
+          done
+
   build-ipa:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6

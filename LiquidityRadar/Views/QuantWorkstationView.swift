@@ -951,7 +951,14 @@ struct DCASimulatorView: View {
                     ))
                 }
             }
-            pkRows.sort { ($0.xirr ?? $0.totalRet) > ($1.xirr ?? $1.totalRet) }
+            pkRows.sort { a, b in
+                switch (a.xirr, b.xirr) {
+                case let (lhs?, rhs?): return lhs > rhs
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return a.totalRet > b.totalRet
+                }
+            }
 
             // 滚动起投胜率矩阵（始终按月度样本计算 1Y/2Y/3Y/5Y）
             let monthlySamples = HistoricalSampling.samples(barsSnap, weeks: 0).map {
