@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "11.0.46",
-      "versionDate": "2026-12-29T13:46:27+08:00",
-      "versionDescription": "观潮 v11.0.46 更新（120Hz 滑动流畅度专项优化）\n1. 修复全 App 外层/内层 LazyVStack 嵌套与卡片高度跳变，显著提升各页上下滑动帧率。\n2. 优化底部悬浮毛玻璃阴影与背景预渲染缓存，消除滚动逐帧离屏重绘。\n3. 补齐走势图与估值引擎缓存，K 线重采样和数据库查询全部移出主线程。覆盖安装前请先导出持仓、预警和自选。",
+      "version": "11.0.51",
+      "versionDate": "2026-12-29T16:08:46+08:00",
+      "versionDescription": "观潮 v11.0.51 更新（国家队 12 大宽基 ETF 份额与历史追踪）\n1. 重构国家队专区，聚焦中央汇金系 12 只核心宽基 ETF（沪深300/上证50/中证500/中证1000/科创50/创业板）官方总份额实时与历史追踪。\n2. 新增合计总份额多年历史曲线、单期净申赎红绿柱状图、多周期增减统计与单只 ETF 历史份额明细表，并接入每日云端自动刷新。\n3. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.46/GuanChao-v11.0.46.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.51/GuanChao-v11.0.51.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 119969771,
+      "size": 120054924,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "11.0.46",
-          "date": "2026-12-29T13:46:27+08:00",
-          "localizedDescription": "观潮 v11.0.46 更新（120Hz 滑动流畅度专项优化）\n1. 修复全 App 外层/内层 LazyVStack 嵌套与卡片高度跳变，显著提升各页上下滑动帧率。\n2. 优化底部悬浮毛玻璃阴影与背景预渲染缓存，消除滚动逐帧离屏重绘。\n3. 补齐走势图与估值引擎缓存，K 线重采样和数据库查询全部移出主线程。覆盖安装前请先导出持仓、预警和自选。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.46/GuanChao-v11.0.46.ipa",
-          "size": 119969771
+          "version": "11.0.51",
+          "date": "2026-12-29T16:08:46+08:00",
+          "localizedDescription": "观潮 v11.0.51 更新（国家队 12 大宽基 ETF 份额与历史追踪）\n1. 重构国家队专区，聚焦中央汇金系 12 只核心宽基 ETF（沪深300/上证50/中证500/中证1000/科创50/创业板）官方总份额实时与历史追踪。\n2. 新增合计总份额多年历史曲线、单期净申赎红绿柱状图、多周期增减统计与单只 ETF 历史份额明细表，并接入每日云端自动刷新。\n3. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.51/GuanChao-v11.0.51.ipa",
+          "size": 120054924
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v11.0.46 已发布",
-      "identifier": "news_11.0.46",
-      "date": "2026-12-29T13:46:27+08:00",
+      "title": "观潮 v11.0.51 已发布",
+      "identifier": "news_11.0.51",
+      "date": "2026-12-29T16:08:46+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v11.0.46 更新（120Hz 滑动流畅度专项优化）\n1. 修复全 App 外层/内层 LazyVStack 嵌套与卡片高度跳变，显著提升各页上下滑动帧率。\n2. 优化底部悬浮毛玻璃阴影与背景预渲染缓存，消除滚动逐帧离屏重绘。\n3. 补齐走势图与估值引擎缓存，K 线重采样和数据库查询全部移出主线程。覆盖安装前请先导出持仓、预警和自选。",
+      "body": "观潮 v11.0.51 更新（国家队 12 大宽基 ETF 份额与历史追踪）\n1. 重构国家队专区，聚焦中央汇金系 12 只核心宽基 ETF（沪深300/上证50/中证500/中证1000/科创50/创业板）官方总份额实时与历史追踪。\n2. 新增合计总份额多年历史曲线、单期净申赎红绿柱状图、多周期增减统计与单只 ETF 历史份额明细表，并接入每日云端自动刷新。\n3. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v11.0.46"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v11.0.51"
     }
   ]
 }
