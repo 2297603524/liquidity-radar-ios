@@ -11,6 +11,7 @@ struct OverviewView: View {
     @Binding var selectedTab: Int
 
     @State private var boardTab: Int = 0 // 0=我的自选, 1=核心宏观, 2=估值洼地
+    @State private var watchOfflinePrices: [String: (price: Double, pct: Double)] = [:]
 
     var body: some View {
         Group {
@@ -48,6 +49,38 @@ struct OverviewView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 RadarToolbarControls(activeSheet: $activeSheet)
             }
+        }
+        .task(id: store.universalWatchlist.count) {
+            let nonCatalog = store.universalWatchlist.filter { $0.kind == .stock || $0.kind == .etf || $0.kind == .global }.prefix(12)
+            guard !nonCatalog.isEmpty else {
+                watchOfflinePrices = [:]
+                return
+            }
+            let items = Array(nonCatalog)
+            let fetched = await Task.detached(priority: .utility) { () -> [String: (price: Double, pct: Double)] in
+                var out: [String: (price: Double, pct: Double)] = [:]
+                for it in items {
+                    switch it.kind {
+                    case .stock:
+                        if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: it.extraCode.isEmpty ? it.key : it.extraCode) {
+                            out[it.key] = snap
+                        }
+                    case .etf:
+                        if let fn = UniverseDB.shared.queryCNFunds(query: it.extraCode.isEmpty ? it.key : it.extraCode, limit: 1).first {
+                            out[it.key] = (fn.price, fn.pct)
+                        }
+                    case .global:
+                        if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: it.key).first {
+                            out[it.key] = (u.price, u.pct1d)
+                        }
+                    default:
+                        break
+                    }
+                }
+                return out
+            }.value
+            guard !Task.isCancelled else { return }
+            watchOfflinePrices = fetched
         }
     }
 
@@ -340,21 +373,25 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 4)
 
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 if boardTab == 0 {
-                    let watched = store.watchlistIds.compactMap { store.asset(for: $0) }
-                    if watched.isEmpty {
-                        Button { router.presentSheet(.watchlistManager) } label: {
+                    let allWatched = Array(store.universalWatchlist.prefix(12))
+                    if allWatched.isEmpty {
+                        Button { router.switchTabAndPush(.watchlist) } label: {
                             HStack {
                                 Image(systemName: "star.circle").foregroundStyle(theme.accent)
-                                Text("暂无自选，点击挑选 45 项核心宏观与指数").font(.system(size: 13)).foregroundStyle(theme.inkSecondary)
+                                Text("暂无自选，点击添加 A股 / ETF / 估值 / 宏观标的").font(.system(size: 13)).foregroundStyle(theme.inkSecondary)
                                 Spacer()
                             }.padding(16)
                         }.buttonStyle(.plain)
                     } else {
-                        ForEach(Array(watched.enumerated()), id: \.element.id) { idx, asset in
-                            appleStockRow(asset: asset)
-                            if idx < watched.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 16) }
+                        ForEach(Array(allWatched.enumerated()), id: \.element.id) { idx, item in
+                            if item.kind == .catalog, let asset = store.asset(for: item.key) {
+                                appleStockRow(asset: asset)
+                            } else {
+                                overviewUniversalWatchRow(item: item, snapshot: d)
+                            }
+                            if idx < allWatched.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 16) }
                         }
                     }
                 } else if boardTab == 1 {
@@ -404,6 +441,66 @@ struct OverviewView: View {
             }
             .radarCard(padding: 0)
         }
+    }
+
+    @ViewBuilder
+    private func overviewUniversalWatchRow(item: UniversalWatchItem, snapshot: V5Snapshot) -> some View {
+        let live = store.liveQuote(for: item.key)
+        let off = watchOfflinePrices[item.key]
+        let px = live?.price ?? off?.price ?? 0
+        let pct = live?.pct ?? off?.pct ?? 0
+        Button {
+            switch item.kind {
+            case .valuation:
+                router.push(.valuationDetail(code: item.key))
+            case .sector:
+                router.push(.sectorDetail(code: item.extraCode, name: item.title, isConcept: item.isConcept))
+            default:
+                router.push(.universeStockDetail(
+                    symbol: item.key, title: item.title,
+                    subtitle: item.subtitle.isEmpty ? item.kind.rawValue : item.subtitle,
+                    market: item.market, currency: item.currency, price: px, pct: pct
+                ))
+            }
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 5) {
+                        Text(item.kind.shortLabel)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(theme.accent)
+                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                            .background(Capsule().fill(theme.accent.opacity(0.14)))
+                        Text(item.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                    }
+                    Text(item.subtitle.isEmpty ? item.key : item.subtitle)
+                        .font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if item.kind == .valuation, let eva = snapshot.eva.items.first(where: { $0.code == item.key }) {
+                    let rep = ValuationDCAEngine.analyze(item: eva, snapshot: snapshot)
+                    let col = rep.stage.tone > 0 ? theme.rawGreen : (rep.stage.tone < 0 ? theme.rawRed : theme.accent)
+                    VStack(alignment: .trailing, spacing: 2.5) {
+                        Text("\(Fmt.num(rep.temperature, digits: 0))°")
+                            .font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(col)
+                        Text(rep.baseMultiplier <= 0.01 ? "止盈" : "\(Fmt.num(rep.baseMultiplier, digits: 1))× \(rep.stage.title)")
+                            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                    }
+                } else {
+                    let dir = pct > 0 ? 1 : (pct < 0 ? -1 : 0)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text(px > 0 ? "\(item.currency)\(Fmt.num(px, digits: item.kind == .etf ? 3 : 2))" : "—")
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .monospacedDigit().foregroundStyle(theme.ink)
+                        DeltaPill(text: px > 0 ? Fmt.signed(pct, digits: 2, suffix: "%") : "点击看盘", direction: px > 0 ? dir : 0)
+                    }
+                    .frame(minWidth: 82, alignment: .trailing)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 11.5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func boardTabButton(_ idx: Int, _ title: String) -> some View {
@@ -473,7 +570,7 @@ struct OverviewView: View {
             }
             Button {
                 RadarHaptics.light()
-                router.presentModal(.alertCenter)
+                router.presentSheet(.createAlert(assetId: asset.id))
             } label: {
                 Label("设价格预警", systemImage: "bell.badge.fill")
             }
@@ -510,19 +607,18 @@ struct ProgressBarSlim: View {
     private var clamped: Double { min(max(ratio, 0), 1) }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(theme.hairline)
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [color.opacity(0.76), color],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
+        ZStack(alignment: .leading) {
+            Capsule().fill(theme.hairline)
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [color.opacity(0.76), color],
+                        startPoint: .leading,
+                        endPoint: .trailing
                     )
-                    .frame(width: max(4, geo.size.width * clamped))
-            }
+                )
+                .scaleEffect(x: max(0.02, clamped), y: 1, anchor: .leading)
         }
+        .clipShape(Capsule())
     }
 }

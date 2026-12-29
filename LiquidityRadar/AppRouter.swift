@@ -204,9 +204,14 @@ final class AppRouter: ObservableObject {
     /// 关闭全屏弹窗或底部抽屉，并在当前 Tab 栈顶推入目标页面
     func dismissOverlaysAndPush(_ route: AppRoute) {
         let hadModal = (activeModal != nil)
+        let hadSheet = (activeSheet != nil)
         activeSheet = nil
         activeModal = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + (hadModal ? 0.30 : 0.18)) {
+        guard hadModal || hadSheet else {
+            push(route)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (hadModal ? 0.18 : 0.08)) {
             self.push(route)
         }
     }
@@ -246,34 +251,36 @@ final class AppRouter: ObservableObject {
         }
     }
 
-    /// 根据资产 ID 智能路由（优先匹配 61 宏观/宽基，其次匹配 SQLite 全球旗舰/A股/场内ETF）
+    /// 根据资产 ID 智能路由（优先匹配 61 宏观/宽基，其次异步匹配 SQLite 全球旗舰/A股/场内ETF，绝不阻塞主线程）
     func openSmartAsset(id: String) {
-        if MarketStore.catalog.contains(where: { $0.id == id }) {
+        if MarketStore.catalogById[id] != nil {
             push(.assetDetail(id: id))
             return
         }
-        if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: id).first(where: { $0.symbol.caseInsensitiveCompare(id) == .orderedSame }) {
-            let cur: String = {
-                switch u.market {
-                case "US", "CRYPTO": return "$"
-                case "HK": return "HK$"
-                case "FUT": return u.symbol.hasSuffix("0") ? "¥" : ""
-                default: return "¥"
+        let targetId = id
+        Task {
+            let route: AppRoute = await Task.detached(priority: .userInitiated) {
+                if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: targetId).first(where: { $0.symbol.caseInsensitiveCompare(targetId) == .orderedSame }) {
+                    let cur: String = {
+                        switch u.market {
+                        case "US", "CRYPTO": return "$"
+                        case "HK": return "HK$"
+                        case "FUT": return u.symbol.hasSuffix("0") ? "¥" : ""
+                        default: return "¥"
+                        }
+                    }()
+                    return .universeStockDetail(symbol: u.symbol, title: u.name, subtitle: "\(u.market) · \(u.sector) · \(u.barsCount)日K", market: u.market, currency: cur, price: u.price, pct: u.pct1d)
                 }
-            }()
-            push(.universeStockDetail(symbol: u.symbol, title: u.name, subtitle: "\(u.market) · \(u.sector) · \(u.barsCount)日K", market: u.market, currency: cur, price: u.price, pct: u.pct1d))
-            return
+                if let st = UniverseDB.shared.queryCNStocks(query: targetId, preset: .hotAmount, sort: .amountDesc, limit: 3).first {
+                    return .universeStockDetail(symbol: st.symbol, title: st.name, subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿", market: "CN", currency: "¥", price: st.price, pct: st.pct)
+                }
+                if let fn = UniverseDB.shared.queryCNFunds(query: targetId, limit: 3).first {
+                    return .universeStockDetail(symbol: fn.symbol, title: fn.name, subtitle: "\(fn.fundType) \(fn.code) · 成交 \(Fmt.num(fn.amountYi, digits: 2))亿", market: "ETF", currency: "¥", price: fn.price, pct: fn.pct)
+                }
+                return .stockScreener(initialMode: 0, initialPreset: "成交活跃")
+            }.value
+            self.push(route)
         }
-        if let st = UniverseDB.shared.queryCNStocks(query: id, preset: .hotAmount, sort: .amountDesc, limit: 3).first {
-            push(.universeStockDetail(symbol: st.symbol, title: st.name, subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿", market: "CN", currency: "¥", price: st.price, pct: st.pct))
-            return
-        }
-        // GC-014: 覆盖 2,041 只场内 ETF / LOF (funds_cn)
-        if let fn = UniverseDB.shared.queryCNFunds(query: id, limit: 3).first {
-            push(.universeStockDetail(symbol: fn.symbol, title: fn.name, subtitle: "\(fn.fundType) \(fn.code) · 成交 \(Fmt.num(fn.amountYi, digits: 2))亿", market: "ETF", currency: "¥", price: fn.price, pct: fn.pct))
-            return
-        }
-        push(.stockScreener(initialMode: 0, initialPreset: "成交活跃"))
     }
 }
 
@@ -304,7 +311,7 @@ struct AppRouteDestinationView: View {
         case .universeStockDetail(let sym, let title, let sub, let market, let cur, let px, let pct):
             UniverseStockDetailView(
                 symbol: sym, title: title, subtitle: sub, market: market, currency: cur,
-                price: px, pct: pct, extraMeta: UniverseDB.shared.buildMetaForSymbol(sym, market: market, fallbackPrice: px)
+                price: px, pct: pct, extraMeta: []
             )
 
         case .etfDetail(let code):

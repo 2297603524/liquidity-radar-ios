@@ -18,7 +18,7 @@ extension View {
     }
 }
 
-/// 120Hz 轻量水平资金流 / 权重进度条（零 onAppear 动画重排，丝滑 120fps）
+/// 120Hz 轻量水平资金流 / 权重进度条（零 GeometryReader 布局重排，纯 GPU 缩放）
 struct AnimatedFlowBar: View {
     let ratio: Double // 0...1
     let color: Color
@@ -27,20 +27,19 @@ struct AnimatedFlowBar: View {
     private var clamped: Double { min(max(ratio, 0.02), 1.0) }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(color.opacity(0.14))
-                Capsule()
-                    .fill(color)
-                    .frame(width: max(6, geo.size.width * clamped))
-            }
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(color.opacity(0.14))
+            Capsule()
+                .fill(color)
+                .scaleEffect(x: clamped, y: 1, anchor: .leading)
         }
+        .clipShape(Capsule())
         .frame(height: height)
     }
 }
 
-/// A 股红绿涨跌宽度轻量对比条（零滚动入屏重排）
+/// A 股红绿涨跌宽度轻量对比条（零 GeometryReader，纯 Canvas 120fps）
 struct AnimatedBreadthBar: View {
     @Environment(\.radarTheme) private var theme
     let upRatio: Double // 0...100
@@ -48,14 +47,17 @@ struct AnimatedBreadthBar: View {
     private var clamped: Double { min(max(upRatio, 4), 96) / 100.0 }
 
     var body: some View {
-        GeometryReader { geo in
-            HStack(spacing: 2.5) {
-                Capsule()
-                    .fill(theme.upRed)
-                    .frame(width: max(8, geo.size.width * clamped))
-                Capsule()
-                    .fill(theme.downGreen)
-            }
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let gap: CGFloat = 2.5
+            let leftW = max(8, (w - gap) * clamped)
+            let rightX = leftW + gap
+            let rightW = max(4, w - rightX)
+            let leftRect = CGRect(x: 0, y: 0, width: leftW, height: h)
+            let rightRect = CGRect(x: rightX, y: 0, width: rightW, height: h)
+            ctx.fill(Path(roundedRect: leftRect, cornerRadius: h / 2), with: .color(theme.upRed))
+            ctx.fill(Path(roundedRect: rightRect, cornerRadius: h / 2), with: .color(theme.downGreen))
         }
         .frame(height: 7.5)
     }

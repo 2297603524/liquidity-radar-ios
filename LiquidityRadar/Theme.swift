@@ -378,6 +378,7 @@ struct AmbientCanvasBackground: View {
                 endRadius: 420
             )
         }
+        .drawingGroup(opaque: true)
         .ignoresSafeArea()
     }
 }
@@ -389,41 +390,24 @@ struct RadarCardModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let innerShape = RoundedRectangle(cornerRadius: 19.2, style: .continuous)
         content
             .padding(padding)
             .background(
-                ZStack {
-                    shape.fill(theme.glassTint)
-                    shape.fill(
-                        LinearGradient(
-                            colors: [theme.glassSpecularTop, Color.clear, theme.glassInnerGlow],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                shape.fill(theme.glassTint)
+                    .overlay(
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    highlight ? theme.accent.opacity(theme.isDark ? 0.62 : 0.45) : theme.glassRimHighlight,
+                                    theme.glassRimMid,
+                                    highlight ? theme.accent.opacity(0.22) : theme.glassRimBottom
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: highlight ? 1.1 : 0.85
                         )
                     )
-                    innerShape.strokeBorder(
-                        LinearGradient(
-                            colors: [theme.specularTop.opacity(theme.isDark ? 0.55 : 0.95), Color.clear],
-                            startPoint: .top,
-                            endPoint: .center
-                        ),
-                        lineWidth: 0.6
-                    )
-                    .padding(0.6)
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                highlight ? theme.accent.opacity(theme.isDark ? 0.62 : 0.45) : theme.glassRimHighlight,
-                                theme.glassRimMid,
-                                highlight ? theme.accent.opacity(0.22) : theme.glassRimBottom
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: highlight ? 1.15 : 0.9
-                    )
-                }
             )
     }
 }
@@ -443,26 +427,22 @@ struct LiquidGlassInsetModifier: ViewModifier {
     }
 }
 
-/// 液体玻璃胶囊/气泡背景修饰器（供顶栏气泡、筛选胶囊、徽章统一复用）
+/// 液体玻璃胶囊/气泡背景修饰器（默认零离屏模糊，锁满 120Hz；仅悬浮浮岛可显式开启 useBlur）
 struct LiquidGlassBubbleModifier: ViewModifier {
     @Environment(\.radarTheme) private var theme
     var highlighted: Bool = false
     var cornerRadius: CGFloat = 999
+    var useBlur: Bool = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
             .background(
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
+                    if useBlur {
+                        shape.fill(.ultraThinMaterial)
+                    }
                     shape.fill(highlighted ? theme.accent.opacity(theme.isDark ? 0.20 : 0.14) : theme.glassTint)
-                    shape.fill(
-                        LinearGradient(
-                            colors: [theme.glassSheenTop.opacity(0.75), Color.clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
                     shape.strokeBorder(
                         LinearGradient(
                             colors: [
@@ -473,7 +453,7 @@ struct LiquidGlassBubbleModifier: ViewModifier {
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 1.0
+                        lineWidth: 0.9
                     )
                 }
             )
@@ -549,8 +529,8 @@ extension View {
         modifier(RadarCardModifier(padding: padding, highlight: highlight))
     }
 
-    func liquidGlassBubble(highlighted: Bool = false, cornerRadius: CGFloat = 999) -> some View {
-        modifier(LiquidGlassBubbleModifier(highlighted: highlighted, cornerRadius: cornerRadius))
+    func liquidGlassBubble(highlighted: Bool = false, cornerRadius: CGFloat = 999, useBlur: Bool = false) -> some View {
+        modifier(LiquidGlassBubbleModifier(highlighted: highlighted, cornerRadius: cornerRadius, useBlur: useBlur))
     }
 
     func liquidGlassInset(cornerRadius: CGFloat = 14) -> some View {

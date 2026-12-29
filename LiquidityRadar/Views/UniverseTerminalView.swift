@@ -653,22 +653,20 @@ struct UniverseStockDetailView: View {
     @State private var loadError: String? = nil
     @State private var addedToast: Bool = false
 
-    // A股个股 5 维 F10 全景与实时动态诊股状态
+    // A股个股 5 维 F10 全景与实时动态诊股状态（全后台异步计算，杜绝主线程查库与卡顿）
     @State private var cnTab: Int = 0 // 0=行情盘口, 1=财务F10, 2=股东筹码, 3=题材主营, 4=公告研报
     @State private var offlineProfile: CNStockRichProfile? = nil
     @State private var consensusItem: AShareConsensusItem? = nil
     @State private var riskSnapshot: StockRiskSnapshot? = nil
     @State private var f10Bundle: CNStockF10Bundle = CNStockF10Bundle()
     @State private var isLoadingF10: Bool = false
+    @State private var loadedMeta: [(String, String)] = []
+    @State private var offlineSnapState: (price: Double, pct: Double)? = nil
+    @State private var reportRevision = 0
+    @State private var cachedReport: StockDynamicReport? = nil
 
-    private var dynamicReport: StockDynamicReport {
-        DynamicAnalysisEngine.analyzeStock(
-            symbol: symbol, name: title, market: market,
-            livePrice: livePrice, livePct: livePct, bars: bars,
-            isCNStock: isCNStock, profile: offlineProfile,
-            f10: isCNStock ? f10Bundle : nil,
-            consensus: consensusItem, risk: riskSnapshot
-        )
+    private var effectiveMeta: [(String, String)] {
+        extraMeta.isEmpty ? loadedMeta : extraMeta
     }
 
     private var isCNStock: Bool {
@@ -677,15 +675,32 @@ struct UniverseStockDetailView: View {
         return isPrefix && market != "ETF" && market != "FUT"
     }
 
-    private var offlineSnap: (price: Double, pct: Double)? {
-        price <= 0 && isCNStock ? UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: symbol) : nil
-    }
-
     private var livePrice: Double {
-        f10Bundle.orderBook?.price ?? store.liveQuote(for: symbol)?.price ?? bars.last?.close ?? (price > 0 ? price : (offlineSnap?.price ?? 0))
+        f10Bundle.orderBook?.price ?? store.liveQuote(for: symbol)?.price ?? bars.last?.close ?? (price > 0 ? price : (offlineSnapState?.price ?? 0))
     }
     private var livePct: Double {
-        f10Bundle.orderBook?.pct ?? store.liveQuote(for: symbol)?.pct ?? (price > 0 ? pct : (offlineSnap?.pct ?? pct))
+        f10Bundle.orderBook?.pct ?? store.liveQuote(for: symbol)?.pct ?? (price > 0 ? pct : (offlineSnapState?.pct ?? pct))
+    }
+
+    private func recomputeStockReport() async {
+        let sym = symbol, nm = title, mkt = market
+        let px = livePrice, pc = livePct
+        let bs = bars, isCN = isCNStock
+        let prof = offlineProfile, f10 = isCN ? f10Bundle : nil
+        let cons = consensusItem, risk = riskSnapshot
+        guard !bs.isEmpty || prof != nil else { return }
+        reportRevision += 1
+        let revision = reportRevision
+        let rep = await Task.detached(priority: .userInitiated) {
+            DynamicAnalysisEngine.analyzeStock(
+                symbol: sym, name: nm, market: mkt,
+                livePrice: px, livePct: pc, bars: bs,
+                isCNStock: isCN, profile: prof,
+                f10: f10, consensus: cons, risk: risk
+            )
+        }.value
+        guard !Task.isCancelled, revision == reportRevision else { return }
+        cachedReport = rep
     }
 
     var body: some View {
@@ -697,7 +712,6 @@ struct UniverseStockDetailView: View {
                         HStack(spacing: 6) {
                             Text("\(currency)\(Fmt.num(livePrice, digits: livePrice < 10 ? 3 : 2))")
                                 .font(.system(size: 26, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
-                                .contentTransition(.numericText())
                             DeltaPill(text: Fmt.signed(livePct, digits: 2, suffix: "%"), direction: livePct > 0 ? 1 : (livePct < 0 ? -1 : 0))
                         }
                         Text(subtitle).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
@@ -746,10 +760,16 @@ struct UniverseStockDetailView: View {
                         }
                     }.radarCard()
 
-                    // 实时动态 5 维量化 + 基本面 + 4 大排雷综合诊股卡（随最新行情/盘口/F10 实时动态重算）
-                    if !bars.isEmpty || offlineProfile != nil {
+                    // 实时动态 5 维量化 + 基本面 + 4 大排雷综合诊股卡（异步后台演算，滚动 120Hz）
+                    if let rep = cachedReport {
+                        if let diag = rep.technical {
+                            QuantTechDiagnosisCard(diag: diag, unit: currency, digits: diag.price < 10 ? 3 : 2,
+                                symbol: symbol, name: title)
+                        } else if !bars.isEmpty && !isLoadingFullHistory {
+                            Text("日线技术分析需至少 60 根有效日线。").font(.caption).foregroundStyle(theme.inkMuted)
+                        }
                         StockDynamicAnalysisCard(
-                            report: dynamicReport,
+                            report: rep,
                             currency: currency,
                             digits: livePrice < 10 ? 3 : 2
                         )
@@ -766,36 +786,48 @@ struct UniverseStockDetailView: View {
                         )
                     }
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Button {
+                            RadarHaptics.light()
+                            router.presentSheet(.createAlert(assetId: symbol))
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "bell.badge.plus").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.rawRed)
+                                Text("设预警").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 10.5)
+                            .liquidGlassInset(cornerRadius: 13)
+                        }.buttonStyle(ScalePressStyle())
+
+                        Button {
+                            RadarHaptics.light()
+                            router.presentSheet(.addPosition(symbol: symbol))
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "briefcase.fill").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.rawGreen)
+                                Text("记持仓").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 10.5)
+                            .liquidGlassInset(cornerRadius: 13)
+                        }.buttonStyle(ScalePressStyle())
+
                         Button {
                             router.push(.strategyBacktest(symbol: symbol, name: title))
                         } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "waveform.path.ecg").foregroundStyle(theme.accent)
-                                Text("量化策略回测").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
+                            HStack(spacing: 5) {
+                                Image(systemName: "waveform.path.ecg").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.accent)
+                                Text("策略回测").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
                             }
-                            .frame(maxWidth: .infinity).padding(.vertical, 11)
-                            .liquidGlassBubble(highlighted: true, cornerRadius: 14)
-                        }.buttonStyle(ScalePressStyle())
-
-                        Button {
-                            RadarHaptics.medium()
-                            PortfolioLedgerStore.shared.quickAdd(symbol: symbol, name: title, market: market, cost: livePrice, shares: 100)
-                            addedToast = true
-                            store.showToast("已将 \(title) 记入实盘持仓账本")
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: addedToast ? "checkmark.circle.fill" : "plus.circle.fill").foregroundStyle(theme.rawGreen)
-                                Text(addedToast ? "已记入持仓账本" : "记入持仓账本").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
-                            }
-                            .frame(maxWidth: .infinity).padding(.vertical, 11)
-                            .liquidGlassInset(cornerRadius: 13)
+                            .frame(maxWidth: .infinity).padding(.vertical, 10.5)
+                            .liquidGlassBubble(highlighted: true, cornerRadius: 13)
                         }.buttonStyle(ScalePressStyle())
                     }
 
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(Array(extraMeta.enumerated()), id: \.offset) { _, pair in
-                            StatTile(title: pair.0, value: pair.1, suffix: "")
+                    if !effectiveMeta.isEmpty {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(Array(effectiveMeta.enumerated()), id: \.offset) { _, pair in
+                                StatTile(title: pair.0, value: pair.1, suffix: "")
+                            }
                         }
                     }
 
@@ -850,25 +882,43 @@ struct UniverseStockDetailView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 let kind: WatchAssetKind = isCNStock ? .stock : (market == "ETF" ? .etf : .global)
                 let cleanCode = symbol.lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
-                UniversalWatchStarButton(item: UniversalWatchItem(
-                    kind: kind, key: symbol, title: title, subtitle: subtitle,
-                    market: market, currency: currency, extraCode: cleanCode
-                ))
+                HStack(spacing: 12) {
+                    UniversalWatchStarButton(item: UniversalWatchItem(
+                        kind: kind, key: symbol, title: title, subtitle: subtitle,
+                        market: market, currency: currency, extraCode: cleanCode
+                    ))
+                    ShareLink(item: "【观潮】\(title) (\(symbol)) \(currency)\(Fmt.num(livePrice, digits: livePrice < 10 ? 3 : 2)) \(Fmt.signed(livePct, digits: 2, suffix: "%"))") {
+                        Image(systemName: "square.and.arrow.up").foregroundStyle(theme.inkSecondary)
+                    }
+                }
             }
         }
         .task {
-            if isCNStock {
-                offlineProfile = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: symbol)
-                consensusItem = UniverseDB.shared.fetchConsensusForStock(symbolOrCode: symbol)
-                riskSnapshot = UniverseDB.shared.fetchStockRiskSnapshot(symbolOrCode: symbol)
-                // 0ms 离线秒开：直接从 341MB 本地真库预填近 12 期财报、多期股东户数与 5 年分红历史
-                let offFin = UniverseDB.shared.fetchOfflineFinancialHistory(symbolOrCode: symbol)
-                let offHold = UniverseDB.shared.fetchOfflineHolderHistory(symbolOrCode: symbol)
-                let offDiv = UniverseDB.shared.fetchOfflineDividendHistory(symbolOrCode: symbol)
-                if !offFin.isEmpty { f10Bundle.financials = offFin }
-                if !offHold.isEmpty { f10Bundle.holderTrend = offHold }
-                if !offDiv.isEmpty { f10Bundle.bonuses = offDiv }
-            }
+            let sym = symbol, mkt = market, pxInit = price, isCN = isCNStock, needMeta = extraMeta.isEmpty
+            let initPack = await Task.detached(priority: .userInitiated) {
+                let meta: [(String, String)] = needMeta ? UniverseDB.shared.buildMetaForSymbol(sym, market: mkt, fallbackPrice: pxInit) : []
+                let snap: (price: Double, pct: Double)? = (pxInit <= 0 && isCN) ? UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) : nil
+                guard isCN else {
+                    return (meta, snap, nil as CNStockRichProfile?, nil as AShareConsensusItem?, nil as StockRiskSnapshot?, [] as [CNFinancialReportItem], [] as [CNHolderCountPoint], [] as [CNBonusItem])
+                }
+                let prof = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: sym)
+                let cons = UniverseDB.shared.fetchConsensusForStock(symbolOrCode: sym)
+                let risk = UniverseDB.shared.fetchStockRiskSnapshot(symbolOrCode: sym)
+                let offFin = UniverseDB.shared.fetchOfflineFinancialHistory(symbolOrCode: sym)
+                let offHold = UniverseDB.shared.fetchOfflineHolderHistory(symbolOrCode: sym)
+                let offDiv = UniverseDB.shared.fetchOfflineDividendHistory(symbolOrCode: sym)
+                return (meta, snap, prof, cons, risk, offFin, offHold, offDiv)
+            }.value
+            guard !Task.isCancelled else { return }
+            if !initPack.0.isEmpty { loadedMeta = initPack.0 }
+            if let s = initPack.1 { offlineSnapState = s }
+            offlineProfile = initPack.2
+            consensusItem = initPack.3
+            riskSnapshot = initPack.4
+            if !initPack.5.isEmpty { f10Bundle.financials = initPack.5 }
+            if !initPack.6.isEmpty { f10Bundle.holderTrend = initPack.6 }
+            if !initPack.7.isEmpty { f10Bundle.bonuses = initPack.7 }
+
             async let bTask: Void = loadBars()
             async let fTask: Void = loadF10IfNeeded()
             _ = await (bTask, fTask)
@@ -891,6 +941,7 @@ struct UniverseStockDetailView: View {
         if res.bonuses.isEmpty { res.bonuses = prevDiv }
         f10Bundle = res
         isLoadingF10 = false
+        await recomputeStockReport()
     }
 
     private func loadBars() async {
@@ -902,6 +953,7 @@ struct UniverseStockDetailView: View {
         guard !Task.isCancelled else { return }
         if !local.isEmpty {
             bars = local
+            await recomputeStockReport()
         } else {
             isLoading = true
         }
@@ -927,5 +979,6 @@ struct UniverseStockDetailView: View {
         }
         isLoading = false
         isLoadingFullHistory = false
+        await recomputeStockReport()
     }
 }

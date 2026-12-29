@@ -512,7 +512,7 @@ struct AlertCenterSheet: View {
     private var filteredAlerts: [PriceAlert] {
         store.alerts.filter { alert in
             let snap = store.alertCurrentSnapshot(for: alert)
-            let hit = alert.isTriggered(currentValue: snap.value, dayPct: snap.dayPct)
+            let hit = snap.isFresh && alert.isTriggered(currentValue: snap.value, dayPct: snap.dayPct)
             switch filterTab {
             case 1: return hit
             case 2: return alert.enabled && !hit
@@ -680,11 +680,15 @@ struct AlertCenterSheet: View {
         let snap = store.alertCurrentSnapshot(for: alert)
         let cur = snap.value
         let dayPct = snap.dayPct
-        let hit = alert.isTriggered(currentValue: cur, dayPct: dayPct)
-        let statusCol: Color = hit ? theme.rawRed : (alert.enabled ? theme.rawGreen : theme.inkMuted)
+        let rawHit = alert.isTriggered(currentValue: cur, dayPct: dayPct)
+        let hit = snap.isFresh && rawHit
+        let statusCol: Color = hit ? theme.rawRed : (snap.isFresh ? (alert.enabled ? theme.rawGreen : theme.inkMuted) : theme.orange)
 
         // 计算距离触发百分比与可视化进度条
         let (gapText, progressRatio): (String, Double) = {
+            if !snap.isFresh {
+                return (rawHit ? "离线参考触线(待连网核验)" : "行情非实时 · 不推送", 0.12)
+            }
             if alert.condition.isPctCondition {
                 guard let dp = dayPct else { return ("待实时行情", 0.1) }
                 let target = alert.condition == .pctUp ? abs(alert.threshold) : -abs(alert.threshold)
@@ -716,6 +720,11 @@ struct AlertCenterSheet: View {
                             .foregroundStyle(theme.blue)
                             .padding(.horizontal, 5.5).padding(.vertical, 1.5)
                             .background(Capsule().fill(theme.blue.opacity(0.13)))
+                        Text("\(snap.sourceLabel) \(snap.quoteTime)")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(snap.isFresh ? theme.rawGreen : theme.orange)
+                            .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+                            .background(Capsule().fill((snap.isFresh ? theme.rawGreen : theme.orange).opacity(0.12)))
                         if hit {
                             Text("已触发")
                                 .font(.system(size: 9.5, weight: .heavy))
@@ -861,19 +870,38 @@ struct CreateAlertSheet: View {
             }
             return
         }
-        await store.refreshLiveBatchQuotes(symbols: [(symbol, market)], force: true)
+        // 异步补全股票/ETF/全球标的名称、市场与币种，绝不阻塞主线程
+        let symCopy = symbol
+        let dbInfo = await Task.detached(priority: .userInitiated) { () -> (title: String, market: String, unit: String, price: Double?) in
+            if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: symCopy).first(where: { $0.symbol.caseInsensitiveCompare(symCopy) == .orderedSame }) {
+                let unit = (u.market == "US" || u.market == "CRYPTO") ? "$" : (u.market == "HK" ? "HK$" : "¥")
+                return (u.name, u.market, unit, u.price > 0 ? u.price : nil)
+            }
+            if let st = UniverseDB.shared.queryCNStocks(query: symCopy, preset: .hotAmount, sort: .amountDesc, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(symCopy) == .orderedSame || $0.code == symCopy }) {
+                return (st.name, "CN", "¥", st.price > 0 ? st.price : nil)
+            }
+            if let fn = UniverseDB.shared.queryCNFunds(query: symCopy, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(symCopy) == .orderedSame || $0.code == symCopy }) {
+                return (fn.name, "ETF", "¥", fn.price > 0 ? fn.price : nil)
+            }
+            let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: symCopy)
+            return ("", market, "¥", snap?.price)
+        }.value
+
+        if selectedTitle.isEmpty && !dbInfo.title.isEmpty { selectedTitle = dbInfo.title }
+        if !dbInfo.market.isEmpty && (selectedMarket == "MACRO" || selectedMarket.isEmpty) { selectedMarket = dbInfo.market }
+        if selectedUnit.isEmpty && !dbInfo.unit.isEmpty { selectedUnit = dbInfo.unit }
+
+        let targetMarket = selectedMarket.isEmpty ? market : selectedMarket
+        await store.refreshLiveBatchQuotes(symbols: [(symbol, targetMarket)], force: true)
         if let live = store.liveQuote(for: symbol) {
             currentValue = live.price
         } else if let fp = fallbackPrice, fp > 0 {
             currentValue = fp
-        } else if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: symbol) {
-            currentValue = snap.price
-        } else if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: symbol).first {
-            currentValue = u.price
-            if selectedTitle.isEmpty { selectedTitle = u.name }
+        } else if let dp = dbInfo.price, dp > 0 {
+            currentValue = dp
         }
         if !isEditing, let v = currentValue, !condition.isPctCondition {
-            thresholdStr = String(format: "%.2f", v)
+            thresholdStr = String(format: selectedMarket == "ETF" ? "%.3f" : "%.2f", v)
         }
     }
 

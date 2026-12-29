@@ -119,6 +119,7 @@ struct InteractiveSeriesChart: View {
 
     @State private var selectedRange: TimeRange = .y1
     @State private var scrubbed: TimePoint? = nil
+    @State private var scrubbedIdx: Int? = nil
     @State private var isScrubbing: Bool = false
     @State private var lastHapticDate: String = ""
     @State private var initializedRange = false
@@ -129,37 +130,114 @@ struct InteractiveSeriesChart: View {
     @State private var showQuantiles: Bool = false
     @State private var showFullScreen: Bool = false
 
-    private var sliced: [TimePoint] { points.sliced(selectedRange) }
-    private var displayPoints: [TimePoint] { sliced.renderSampled(maxPoints: 120) }
-    private var activePoint: TimePoint? { scrubbed ?? sliced.last }
-
-    private var ma20Full: [TimePoint] {
-        guard showIndicators && showMA20, let start = sliced.first?.date else { return [] }
-        return points.movingAverage(window: 20).filter { $0.date >= start }.renderSampled(maxPoints: 110)
+    private struct SeriesRenderCache {
+        var sliced: [TimePoint] = []
+        var displayPoints: [TimePoint] = []
+        var ma20: [TimePoint] = []
+        var ma60: [TimePoint] = []
+        var boll: [BollingerPoint] = []
+        var refLines: [ChartRefLine] = []
+        var yDomain: ClosedRange<Double> = 0...1
+        var periodHigh: Double? = nil
+        var periodLow: Double? = nil
+        var periodMdd: Double? = nil
+        var periodVol: Double? = nil
     }
 
-    private var ma60Full: [TimePoint] {
-        guard showIndicators && showMA60, let start = sliced.first?.date else { return [] }
-        return points.movingAverage(window: 60).filter { $0.date >= start }.renderSampled(maxPoints: 110)
+    @State private var cache = SeriesRenderCache()
+
+    private var cacheSignature: String {
+        "\(points.count)|\(points.last?.dateStr ?? "")|\(Int(((points.last?.value ?? 0) * 1000).rounded()))|\(selectedRange.rawValue)|\(showMA20)|\(showMA60)|\(showBoll)|\(showQuantiles)|\(referenceLines.count)"
     }
 
-    private var bollPoints: [BollingerPoint] {
-        guard showIndicators && showBoll, let start = sliced.first?.date else { return [] }
-        let sub = points.bollingerBands(window: 20, k: 2.0).filter { $0.date >= start }
-        if sub.count <= 100 { return sub }
-        let step = Double(sub.count - 1) / 99.0
-        return (0..<100).map { sub[min(sub.count - 1, Int((Double($0) * step).rounded()))] }
-    }
-
-    private var effectiveRefLines: [ChartRefLine] {
-        var lines = referenceLines
-        if showIndicators && showQuantiles && sliced.count >= 10 {
-            if let q20 = sliced.quantile(0.2) { lines.append(ChartRefLine(value: q20, label: "20%分位 \(Fmt.num(q20, digits: digits))", color: theme.rawGreen)) }
-            if let q50 = sliced.quantile(0.5) { lines.append(ChartRefLine(value: q50, label: "中位 \(Fmt.num(q50, digits: digits))", color: theme.accent)) }
-            if let q80 = sliced.quantile(0.8) { lines.append(ChartRefLine(value: q80, label: "80%分位 \(Fmt.num(q80, digits: digits))", color: theme.rawRed)) }
+    private func rebuildCache(for range: TimeRange) {
+        let sl = points.sliced(range)
+        let disp = sl.renderSampled(maxPoints: 110)
+        var m20: [TimePoint] = []
+        var m60: [TimePoint] = []
+        var bl: [BollingerPoint] = []
+        if showIndicators, let start = sl.first?.date {
+            if showMA20 {
+                m20 = points.movingAverage(window: 20).filter { $0.date >= start }.renderSampled(maxPoints: 100)
+            }
+            if showMA60 {
+                m60 = points.movingAverage(window: 60).filter { $0.date >= start }.renderSampled(maxPoints: 100)
+            }
+            if showBoll {
+                let sub = points.bollingerBands(window: 20, k: 2.0).filter { $0.date >= start }
+                if sub.count <= 90 {
+                    bl = sub
+                } else {
+                    let step = Double(sub.count - 1) / 89.0
+                    bl = (0..<90).map { sub[min(sub.count - 1, Int((Double($0) * step).rounded()))] }
+                }
+            }
         }
-        return lines
+        var lines = referenceLines
+        if showIndicators && showQuantiles && sl.count >= 10 {
+            if let q20 = sl.quantile(0.2) { lines.append(ChartRefLine(value: q20, label: "20%分位 \(Fmt.num(q20, digits: digits))", color: theme.rawGreen)) }
+            if let q50 = sl.quantile(0.5) { lines.append(ChartRefLine(value: q50, label: "中位 \(Fmt.num(q50, digits: digits))", color: theme.accent)) }
+            if let q80 = sl.quantile(0.8) { lines.append(ChartRefLine(value: q80, label: "80%分位 \(Fmt.num(q80, digits: digits))", color: theme.rawRed)) }
+        }
+        var lo = Double.greatestFiniteMagnitude
+        var hi = -Double.greatestFiniteMagnitude
+        for pt in disp {
+            if pt.value < lo { lo = pt.value }
+            if pt.value > hi { hi = pt.value }
+        }
+        for r in lines {
+            if r.value < lo { lo = r.value }
+            if r.value > hi { hi = r.value }
+        }
+        for pt in m20 {
+            if pt.value < lo { lo = pt.value }
+            if pt.value > hi { hi = pt.value }
+        }
+        for pt in m60 {
+            if pt.value < lo { lo = pt.value }
+            if pt.value > hi { hi = pt.value }
+        }
+        for bp in bl {
+            if bp.lower < lo { lo = bp.lower }
+            if bp.upper > hi { hi = bp.upper }
+        }
+        if !lo.isFinite || !hi.isFinite || lo > hi { lo = 0; hi = 1 }
+        let pad = max((hi - lo) * 0.12, abs(hi) * 0.02, 0.05)
+
+        var pHi: Double? = nil
+        var pLo: Double? = nil
+        var pMdd: Double? = nil
+        var pVol: Double? = nil
+        if showPeriodStats && sl.count >= 4 {
+            pHi = sl.map(\.value).max()
+            pLo = sl.map(\.value).min()
+            pMdd = sl.maxDrawdown()
+            pVol = sl.annualizedVolatility()
+        }
+
+        cache = SeriesRenderCache(
+            sliced: sl,
+            displayPoints: disp,
+            ma20: m20,
+            ma60: m60,
+            boll: bl,
+            refLines: lines,
+            yDomain: (lo - pad)...(hi + pad),
+            periodHigh: pHi,
+            periodLow: pLo,
+            periodMdd: pMdd,
+            periodVol: pVol
+        )
     }
+
+    private var sliced: [TimePoint] { cache.sliced.isEmpty ? points.sliced(selectedRange) : cache.sliced }
+    private var displayPoints: [TimePoint] { cache.displayPoints.isEmpty ? sliced.renderSampled(maxPoints: 110) : cache.displayPoints }
+    private var activePoint: TimePoint? { scrubbed ?? sliced.last }
+    private var ma20Full: [TimePoint] { cache.ma20 }
+    private var ma60Full: [TimePoint] { cache.ma60 }
+    private var bollPoints: [BollingerPoint] { cache.boll }
+    private var effectiveRefLines: [ChartRefLine] { cache.refLines.isEmpty ? referenceLines : cache.refLines }
+    private var yDomain: ClosedRange<Double> { cache.displayPoints.isEmpty ? 0...1 : cache.yDomain }
 
     private var periodChange: (delta: Double, pct: Double)? {
         guard let first = sliced.first?.value, let cur = activePoint?.value else { return nil }
@@ -168,22 +246,11 @@ struct InteractiveSeriesChart: View {
     }
 
     private func scrubbedDayDelta(_ pt: TimePoint) -> (delta: Double, pct: Double)? {
-        guard let idx = displayPoints.firstIndex(where: { $0.dateStr == pt.dateStr }), idx > 0 else { return nil }
+        guard let idx = scrubbedIdx, idx > 0, idx < displayPoints.count else { return nil }
         let prev = displayPoints[idx - 1].value
         let d = pt.value - prev
         let p = abs(prev) > 1e-9 ? (d / abs(prev) * 100.0) : 0
         return (d, p)
-    }
-
-    private var yDomain: ClosedRange<Double> {
-        var vals = displayPoints.map(\.value) + effectiveRefLines.map(\.value)
-        if !ma20Full.isEmpty { vals.append(contentsOf: ma20Full.map(\.value)) }
-        if !ma60Full.isEmpty { vals.append(contentsOf: ma60Full.map(\.value)) }
-        if !bollPoints.isEmpty { vals.append(contentsOf: bollPoints.map(\.upper) + bollPoints.map(\.lower)) }
-        if vals.isEmpty { vals = [0, 1] }
-        let lo = vals.min() ?? 0, hi = vals.max() ?? 1
-        let pad = max((hi - lo) * 0.12, abs(hi) * 0.02, 0.05)
-        return (lo - pad)...(hi + pad)
     }
 
     var body: some View {
@@ -224,12 +291,20 @@ struct InteractiveSeriesChart: View {
             if !initializedRange {
                 selectedRange = defaultRange
                 initializedRange = true
+                rebuildCache(for: defaultRange)
+            } else if cache.displayPoints.isEmpty {
+                rebuildCache(for: selectedRange)
             }
         }
-        .onChange(of: selectedRange) { _ in
+        .onChange(of: cacheSignature) { _ in
+            rebuildCache(for: selectedRange)
+        }
+        .onChange(of: selectedRange) { newRange in
             scrubbed = nil
+            scrubbedIdx = nil
             isScrubbing = false
             lastHapticDate = ""
+            rebuildCache(for: newRange)
         }
         .fullScreenCover(isPresented: $showFullScreen) {
             FullScreenChartSheet(
@@ -392,14 +467,6 @@ struct InteractiveSeriesChart: View {
                         .lineStyle(StrokeStyle(lineWidth: 1.35)).foregroundStyle(theme.purple)
                 }
             }
-
-            if let sel = scrubbed {
-                RuleMark(x: .value("选中", sel.date)).lineStyle(StrokeStyle(lineWidth: 1.1, dash: [3, 3])).foregroundStyle(accentColor.opacity(0.9))
-                RuleMark(y: .value("选中值", sel.value)).lineStyle(StrokeStyle(lineWidth: 0.8, dash: [3, 3])).foregroundStyle(accentColor.opacity(0.45))
-                PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(210).foregroundStyle(accentColor.opacity(0.22))
-                PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(96).foregroundStyle(accentColor)
-                PointMark(x: .value("选中", sel.date), y: .value("数值", sel.value)).symbolSize(36).foregroundStyle(theme.card)
-            }
         }
         .chartYScale(domain: yDomain)
         .chartXAxis {
@@ -421,36 +488,67 @@ struct InteractiveSeriesChart: View {
         }
         .chartOverlay { proxy in
             GeometryReader { geo in
-                ChartScrubOverlay(
-                    onBegin: { _ in
-                        isScrubbing = true
-                        RadarHaptics.medium()
-                    },
-                    onChange: { loc in
+                ZStack {
+                    if let sel = scrubbed {
                         let plot = geo[proxy.plotAreaFrame]
-                        let clampedX = min(max(loc.x - plot.origin.x, 0), plot.width)
-                        if let targetDate: Date = proxy.value(atX: clampedX),
-                           let nearest = nearestPoint(to: targetDate, in: displayPoints) {
-                            if nearest.dateStr != lastHapticDate {
-                                lastHapticDate = nearest.dateStr
-                                RadarHaptics.selection()
+                        if let px = proxy.position(forX: sel.date),
+                           let py = proxy.position(forY: sel.value) {
+                            let sx = plot.origin.x + px
+                            let sy = plot.origin.y + py
+                            Canvas { ctx, _ in
+                                var vLine = Path()
+                                vLine.move(to: CGPoint(x: sx, y: plot.minY))
+                                vLine.addLine(to: CGPoint(x: sx, y: plot.maxY))
+                                ctx.stroke(vLine, with: .color(accentColor.opacity(0.85)), style: StrokeStyle(lineWidth: 1.1, dash: [3, 3]))
+
+                                var hLine = Path()
+                                hLine.move(to: CGPoint(x: plot.minX, y: sy))
+                                hLine.addLine(to: CGPoint(x: plot.maxX, y: sy))
+                                ctx.stroke(hLine, with: .color(accentColor.opacity(0.45)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+
+                                ctx.fill(Path(ellipseIn: CGRect(x: sx - 8, y: sy - 8, width: 16, height: 16)), with: .color(accentColor.opacity(0.22)))
+                                ctx.fill(Path(ellipseIn: CGRect(x: sx - 4.5, y: sy - 4.5, width: 9, height: 9)), with: .color(accentColor))
+                                ctx.fill(Path(ellipseIn: CGRect(x: sx - 2.2, y: sy - 2.2, width: 4.4, height: 4.4)), with: .color(theme.card))
                             }
-                            scrubbed = nearest
+                            .allowsHitTesting(false)
                         }
-                    },
-                    onEnd: {
-                        isScrubbing = false
-                        scrubbed = nil
-                        lastHapticDate = ""
                     }
-                )
+
+                    ChartScrubOverlay(
+                        onBegin: { _ in
+                            isScrubbing = true
+                            RadarHaptics.medium()
+                        },
+                        onChange: { loc in
+                            let plot = geo[proxy.plotAreaFrame]
+                            let clampedX = min(max(loc.x - plot.origin.x, 0), plot.width)
+                            if let targetDate: Date = proxy.value(atX: clampedX),
+                               let hit = nearestPointWithIndex(to: targetDate, in: displayPoints) {
+                                if hit.point.dateStr != lastHapticDate {
+                                    lastHapticDate = hit.point.dateStr
+                                    RadarHaptics.selection()
+                                }
+                                scrubbed = hit.point
+                                scrubbedIdx = hit.index
+                            }
+                        },
+                        onEnd: {
+                            isScrubbing = false
+                            scrubbed = nil
+                            scrubbedIdx = nil
+                            lastHapticDate = ""
+                        }
+                    )
+                }
             }
         }
     }
 
     private var periodStatsStrip: some View {
-        let hi = sliced.map(\.value).max(), lo = sliced.map(\.value).min()
-        let mdd = sliced.maxDrawdown(), vol = sliced.annualizedVolatility()
+        let hi = cache.periodHigh ?? sliced.map(\.value).max()
+        let lo = cache.periodLow ?? sliced.map(\.value).min()
+        let mdd = cache.periodMdd
+        let vol = cache.periodVol
         return HStack(spacing: 0) {
             miniStat("区间高", Fmt.num(hi, digits: digits))
             miniStat("区间低", Fmt.num(lo, digits: digits))
@@ -481,15 +579,17 @@ struct InteractiveSeriesChart: View {
         }
     }
 
-    private func nearestPoint(to target: Date, in list: [TimePoint]) -> TimePoint? {
+    private func nearestPointWithIndex(to target: Date, in list: [TimePoint]) -> (index: Int, point: TimePoint)? {
         guard !list.isEmpty else { return nil }
         var lo = 0, hi = list.count - 1
         while lo < hi {
             let mid = (lo + hi) / 2
             if list[mid].date < target { lo = mid + 1 } else { hi = mid }
         }
-        if lo > 0 && abs(list[lo - 1].date.timeIntervalSince(target)) < abs(list[lo].date.timeIntervalSince(target)) { return list[lo - 1] }
-        return list[lo]
+        if lo > 0 && abs(list[lo - 1].date.timeIntervalSince(target)) < abs(list[lo].date.timeIntervalSince(target)) {
+            return (lo - 1, list[lo - 1])
+        }
+        return (lo, list[lo])
     }
 }
 
@@ -825,30 +925,66 @@ struct ComparisonOverlayChart: View {
     }
 }
 
-// MARK: - 5. 行内 Sparkline + 弹簧动画环形表盘 + 刻度条
+// MARK: - 5. 120Hz 超轻量 GPU Canvas 行内 Sparkline + 轻量表盘 + 零 GeometryReader 刻度条
 
 struct SparklineChart: View {
     let points: [TimePoint]
     let color: Color
 
-    private var sample: [TimePoint] { Array(points.suffix(60)).renderSampled(maxPoints: 36) }
-    private var domain: ClosedRange<Double> {
-        let vals = sample.map(\.value)
-        let lo = vals.min() ?? 0, hi = vals.max() ?? 1
-        let pad = max((hi - lo) * 0.1, 0.001)
-        return (lo - pad)...(hi + pad)
-    }
-
     var body: some View {
-        if sample.count >= 2 {
-            Chart(sample) { pt in
-                AreaMark(x: .value("D", pt.date), yStart: .value("L", domain.lowerBound), yEnd: .value("V", pt.value))
-                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.28), color.opacity(0.0)], startPoint: .top, endPoint: .bottom))
-                LineMark(x: .value("D", pt.date), y: .value("V", pt.value))
-                    .lineStyle(StrokeStyle(lineWidth: 1.65, lineCap: .round)).foregroundStyle(color)
+        Canvas { ctx, size in
+            let total = points.count
+            guard total >= 2, size.width > 2, size.height > 2 else { return }
+            let startIdx = max(0, total - 60)
+            let spanCount = total - startIdx
+            let maxSamples = 32
+            let step = spanCount > maxSamples ? Double(spanCount - 1) / Double(maxSamples - 1) : 1.0
+            let sampleCount = min(spanCount, maxSamples)
+
+            var vals: [Double] = []
+            vals.reserveCapacity(sampleCount)
+            var lo = Double.greatestFiniteMagnitude
+            var hi = -Double.greatestFiniteMagnitude
+            for i in 0..<sampleCount {
+                let idx = startIdx + min(spanCount - 1, Int((Double(i) * step).rounded()))
+                let v = points[idx].value
+                vals.append(v)
+                if v < lo { lo = v }
+                if v > hi { hi = v }
             }
-            .chartYScale(domain: domain).chartXAxis(.hidden).chartYAxis(.hidden).allowsHitTesting(false)
+            guard vals.count >= 2 else { return }
+            let range = max(hi - lo, 1e-6)
+            let padY: CGFloat = 2.0
+            let drawH = max(1, size.height - padY * 2)
+            let dx = size.width / CGFloat(vals.count - 1)
+
+            var line = Path()
+            for (i, v) in vals.enumerated() {
+                let x = CGFloat(i) * dx
+                let y = padY + drawH * CGFloat(1.0 - (v - lo) / range)
+                if i == 0 {
+                    line.move(to: CGPoint(x: x, y: y))
+                } else {
+                    line.addLine(to: CGPoint(x: x, y: y))
+                }
+            }
+
+            var area = line
+            area.addLine(to: CGPoint(x: size.width, y: size.height))
+            area.addLine(to: CGPoint(x: 0, y: size.height))
+            area.closeSubpath()
+
+            ctx.fill(
+                area,
+                with: .linearGradient(
+                    Gradient(colors: [color.opacity(0.26), color.opacity(0.0)]),
+                    startPoint: CGPoint(x: 0, y: 0),
+                    endPoint: CGPoint(x: 0, y: size.height)
+                )
+            )
+            ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
         }
+        .allowsHitTesting(false)
     }
 }
 
@@ -858,8 +994,6 @@ struct RadialLiquidityGauge: View {
     let value: Double
     let tag: String
     var customColor: Color? = nil
-
-    @State private var animatedRatio: Double = 0
 
     private var clamped: Double { min(max(value, 0), 100) / 100.0 }
     private var ringColor: Color {
@@ -875,17 +1009,14 @@ struct RadialLiquidityGauge: View {
                     .stroke(theme.hairline, style: StrokeStyle(lineWidth: 7.5, lineCap: .round))
                     .rotationEffect(.degrees(90))
                 Circle()
-                    .trim(from: 0.14, to: 0.14 + 0.72 * animatedRatio)
+                    .trim(from: 0.14, to: 0.14 + 0.72 * clamped)
                     .stroke(ringColor, style: StrokeStyle(lineWidth: 7.5, lineCap: .round))
-                    .shadow(color: ringColor.opacity(0.45), radius: 5)
                     .rotationEffect(.degrees(90))
                 VStack(spacing: 1) {
                     Text(Fmt.num(value, digits: 1))
                         .font(.system(size: 19, weight: .bold, design: .monospaced))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
                         .foregroundStyle(theme.ink)
-                        .animation(RadarMotion.fluid, value: value)
                     Text(tag)
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(ringColor)
@@ -903,16 +1034,6 @@ struct RadialLiquidityGauge: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 6)
         .liquidGlassBubble(cornerRadius: 17)
-        .onAppear {
-            withAnimation(.spring(response: 0.85, dampingFraction: 0.82)) {
-                animatedRatio = clamped
-            }
-        }
-        .onChange(of: value) { _ in
-            withAnimation(.spring(response: 0.65, dampingFraction: 0.82)) {
-                animatedRatio = clamped
-            }
-        }
     }
 }
 
@@ -921,8 +1042,6 @@ struct LiquidityGaugeBar: View {
     let title: String
     let value: Double
     let tag: String
-
-    @State private var animatedRatio: Double = 0
 
     private var clamped: Double { min(max(value, 0), 100) / 100.0 }
     private var tagColor: Color { value >= 60 ? theme.rawRed : (value <= 30 ? theme.rawGreen : theme.accent) }
@@ -937,26 +1056,27 @@ struct LiquidityGaugeBar: View {
             }
             Text("\(Fmt.num(value, digits: 1))%")
                 .font(.system(size: 22, weight: .bold, design: .monospaced)).monospacedDigit()
-                .contentTransition(.numericText())
                 .foregroundStyle(theme.ink)
-                .animation(RadarMotion.fluid, value: value)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(LinearGradient(colors: [theme.rawGreen, theme.accent, theme.rawRed], startPoint: .leading, endPoint: .trailing)).frame(height: 6)
-                    Circle().fill(Color.white).overlay(Circle().strokeBorder(theme.ink, lineWidth: 2))
-                        .frame(width: 14, height: 14).shadow(color: tagColor.opacity(0.45), radius: 4)
-                        .offset(x: max(0, min(geo.size.width - 14, geo.size.width * animatedRatio - 7)))
-                }
+            Canvas { ctx, size in
+                let barY = (size.height - 6) / 2
+                let barRect = CGRect(x: 0, y: barY, width: size.width, height: 6)
+                ctx.fill(
+                    Path(roundedRect: barRect, cornerRadius: 3),
+                    with: .linearGradient(
+                        Gradient(colors: [theme.rawGreen, theme.accent, theme.rawRed]),
+                        startPoint: CGPoint(x: 0, y: barY),
+                        endPoint: CGPoint(x: size.width, y: barY)
+                    )
+                )
+                let dotD: CGFloat = 13
+                let dotX = max(0, min(size.width - dotD, size.width * clamped - dotD / 2))
+                let dotRect = CGRect(x: dotX, y: (size.height - dotD) / 2, width: dotD, height: dotD)
+                ctx.fill(Path(ellipseIn: dotRect), with: .color(.white))
+                ctx.stroke(Path(ellipseIn: dotRect), with: .color(theme.ink), lineWidth: 1.8)
             }
             .frame(height: 14)
         }
         .padding(12)
         .liquidGlassBubble(cornerRadius: 16)
-        .onAppear {
-            withAnimation(.spring(response: 0.72, dampingFraction: 0.78)) { animatedRatio = clamped }
-        }
-        .onChange(of: value) { _ in
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.80)) { animatedRatio = clamped }
-        }
     }
 }

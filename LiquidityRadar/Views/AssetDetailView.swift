@@ -14,6 +14,10 @@ struct AssetDetailView: View {
     @State private var chartStyle: Int = 0 // 0=蜡烛K线(若支持), 1=专业折线
     @State private var fullBundle: FullKlineBundle? = nil
     @State private var isLoadingFull: Bool = false
+    @State private var cachedMergedSeries: [TimePoint] = []
+    @State private var cachedAssetReport: IndexDynamicReport? = nil
+    @State private var cachedDriverReport: IndexDriverReport? = nil
+    @State private var cachedQuantDiag: QuantTechDiagnosis? = nil
 
     private var baseSeries: [TimePoint] { store.series(for: dest.id) }
     private var baseOhlcvBars: [OHLCVBar] { store.ohlcv(for: dest.id) }
@@ -25,24 +29,45 @@ struct AssetDetailView: View {
     }
 
     private var series: [TimePoint] {
-        if let fb = fullBundle {
-            // 若全历史月/周/日K跨度早于内置折线，无缝拼接至全历史折线！
-            let extraPts = fb.daily.count >= 50 ? fb.daily.closePoints() : fb.weekly.closePoints()
-            if !extraPts.isEmpty {
-                var map = Dictionary(extraPts.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
-                for p in baseSeries { map[p.dateStr] = p }
-                return map.keys.sorted().compactMap { map[$0] }
-            }
-        }
-        return baseSeries
+        cachedMergedSeries.isEmpty ? baseSeries : cachedMergedSeries
     }
 
     private var techSignal: QuantSignalRow? { store.signal(for: dest.id) }
-    private var liveQuantDiag: QuantTechDiagnosis? {
-        DynamicAnalysisEngine.computeInstitutionalTech(bars: ohlcvBars, livePrice: series.last?.value)
-    }
+    private var liveQuantDiag: QuantTechDiagnosis? { cachedQuantDiag }
     private var accentColor: Color { theme.semanticColor(dest.accentHex) }
     private var isWatched: Bool { store.isWatched(dest.id) }
+
+    private func recomputeAnalysisAsync(bundle: FullKlineBundle?) async {
+        let destCopy = dest
+        let baseS = baseSeries
+        let baseBars = baseOhlcvBars
+        let snap = store.data
+        let result = await Task.detached(priority: .userInitiated) { () -> ([TimePoint], IndexDynamicReport?, IndexDriverReport, QuantTechDiagnosis?) in
+            let mergedS: [TimePoint]
+            if let fb = bundle {
+                let extraPts = fb.daily.count >= 50 ? fb.daily.closePoints() : fb.weekly.closePoints()
+                if !extraPts.isEmpty {
+                    var map = Dictionary(extraPts.map { ($0.dateStr, $0) }, uniquingKeysWith: { _, new in new })
+                    for p in baseS { map[p.dateStr] = p }
+                    mergedS = map.keys.sorted().compactMap { map[$0] }
+                } else {
+                    mergedS = baseS
+                }
+            } else {
+                mergedS = baseS
+            }
+            let activeBars = (bundle?.daily.isEmpty == false) ? (bundle?.daily ?? baseBars) : baseBars
+            let diag = DynamicAnalysisEngine.computeInstitutionalTech(bars: activeBars)
+            let assetRep = mergedS.isEmpty ? nil : DynamicAnalysisEngine.analyzeAsset(dest: destCopy, series: mergedS, ohlcv: diag?.bars ?? activeBars, snapshot: snap)
+            let driverRep = DynamicAnalysisEngine.analyzeIndexDrivers(codeOrId: destCopy.id, name: destCopy.title, snapshot: snap)
+            return (mergedS, assetRep, driverRep, diag)
+        }.value
+        guard !Task.isCancelled else { return }
+        cachedMergedSeries = result.0
+        cachedAssetReport = result.1
+        cachedDriverReport = result.2
+        cachedQuantDiag = result.3
+    }
 
     private var refLines: [ChartRefLine] {
         if let v = dest.refLine, let lbl = dest.refLabel {
@@ -125,34 +150,29 @@ struct AssetDetailView: View {
                     }
                 }
 
-                // 实时宏观联动动态研判卡（动态结合 GLI/CLI/TIPS/DXY/VIX/ERP/成交宽度/分位实时演算）
-                if !series.isEmpty {
-                    IndexDynamicAnalysisCard(
-                        report: DynamicAnalysisEngine.analyzeAsset(
-                            dest: dest, series: series, ohlcv: ohlcvBars, snapshot: store.data
-                        )
-                    )
+                // 实时宏观联动动态研判卡（后台异步计算，滚动与切图零掉帧）
+                if let assetRep = cachedAssetReport {
+                    IndexDynamicAnalysisCard(report: assetRep)
                 }
 
                 // 核心驱动归因卡（「本指数受什么影响最大？」· 实时权重与多空灯 · 点因子直达）
-                IndexDriverAttributionCard(
-                    report: DynamicAnalysisEngine.analyzeIndexDrivers(
-                        codeOrId: dest.id, name: dest.title, snapshot: store.data
-                    )
-                ) { linkedId in
-                    if linkedId != dest.id {
-                        router.push(.assetDetail(id: linkedId))
+                if let driverRep = cachedDriverReport {
+                    IndexDriverAttributionCard(report: driverRep) { linkedId in
+                        if linkedId != dest.id {
+                            router.push(.assetDetail(id: linkedId))
+                        }
                     }
                 }
 
-                // 机构级自适应量化技术面综合诊断卡（基于全历史 OHLCV 实时演算 ADX/EMA/OBV/MFI/背离/形态/ATR止损）
+                // 仅使用有效日线。快照信号单独标注。
                 if let diag = liveQuantDiag {
-                    QuantTechDiagnosisCard(diag: diag, unit: dest.unit, digits: dest.digits)
+                    QuantTechDiagnosisCard(diag: diag, unit: dest.unit, digits: dest.digits,
+                        symbol: dest.id, name: dest.title)
                 } else if let sig = techSignal {
                     let scoreCol = sig.trendScore >= 65 ? theme.upRed : (sig.trendScore <= 35 ? theme.downGreen : theme.accent)
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
-                            Label("量化技术面综合诊断", systemImage: "cpu.fill")
+                            Label("快照信号 · \(sig.date)", systemImage: "cpu.fill")
                                 .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.accent)
                             Spacer()
                             Text("\(sig.signalTag) · \(sig.trendScore)分")
@@ -203,9 +223,23 @@ struct AssetDetailView: View {
             }
         }
         .task(id: dest.id) {
-            guard FullHistoryKlineLoader.tencentSymbol(forCatalogId: dest.id) != nil else { return }
+            let mapped = FullHistoryKlineLoader.tencentSymbol(forCatalogId: dest.id)?.sym
+            let code = FullHistoryKlineLoader.offlineSymbol(for: dest.id)
+            let seed = baseOhlcvBars
+            if let code {
+                let offline = await Task.detached(priority: .userInitiated) {
+                    let local = UniverseDB.shared.fetchKlineBars(symbol: code, limit: 25000)
+                    return FullHistoryKlineLoader.combined(FullHistoryKlineLoader.mergeBars(local, seed))
+                }.value
+                guard !Task.isCancelled else { return }
+                fullBundle = offline
+            }
+            await recomputeAnalysisAsync(bundle: fullBundle)
+            guard mapped != nil, !Task.isCancelled else { return }
             isLoadingFull = true
-            let loaded = await FullHistoryKlineLoader.shared.loadFullHistory(forCatalogId: dest.id, existingBars: baseOhlcvBars)
+            let loaded = await FullHistoryKlineLoader.shared.loadFullHistory(forCatalogId: dest.id, existingBars: ohlcvBars)
+            guard !Task.isCancelled else { return }
+            await recomputeAnalysisAsync(bundle: loaded)
             guard !Task.isCancelled else { return }
             fullBundle = loaded
             isLoadingFull = false
@@ -249,11 +283,9 @@ struct StatTile: View {
                 Text(value)
                     .font(.system(size: 17, weight: .bold, design: .monospaced))
                     .monospacedDigit()
-                    .contentTransition(.numericText())
                     .foregroundStyle(theme.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
-                    .animation(RadarMotion.snappy, value: value)
                 if !suffix.isEmpty { Text(suffix).font(.system(size: 11)).foregroundStyle(theme.inkMuted) }
             }
         }.frame(maxWidth: .infinity, alignment: .leading).radarCard(padding: 13)

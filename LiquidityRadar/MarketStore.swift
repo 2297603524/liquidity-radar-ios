@@ -19,6 +19,13 @@ final class MarketStore: ObservableObject {
     @Published var isLoadingNews: Bool = false
     @Published var newsError: String? = nil
     @Published var liveQuoteMap: [String: LiveQuotePatch] = [:]
+    @Published private(set) var triggeredAlertCount: Int = 0
+    private var alertDBPriceCache: [String: (price: Double, pct: Double)] = [:]
+
+    nonisolated static let catalogById: [String: AssetDestination] = Dictionary(
+        catalog.map { ($0.id, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
 
     private let watchlistKey = "lr.v5.watchlist.ids"
     private let universalWatchlistKey = "lr.v11.universal.watchlist"
@@ -110,6 +117,8 @@ final class MarketStore: ObservableObject {
     init() {
         loadInitial()
         loadUserPreferences()
+        recomputeTriggeredAlertCount()
+        Task { await self.hydrateAlertDBCache() }
         refreshNotificationAuthorizationStatus()
     }
 
@@ -376,6 +385,8 @@ final class MarketStore: ObservableObject {
             UserDefaults.standard.set(encoded, forKey: alertsKey)
         }
         UserDataVault.shared.updateVault(alerts: alerts)
+        recomputeTriggeredAlertCount()
+        Task { await self.hydrateAlertDBCache() }
     }
 
     func addAlert(_ alert: PriceAlert) {
@@ -425,28 +436,65 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    /// 统一解析任意预警标的（61宏观 / 5504 A股 / 2041 ETF / 527 全球）的实时现值与日涨跌幅
-    func alertCurrentSnapshot(for alert: PriceAlert) -> (value: Double?, dayPct: Double?) {
+    /// 后台预热非宏观预警标的的离线价格快照，杜绝主线程同步查 SQLite
+    func hydrateAlertDBCache() async {
+        let targets = alerts.filter { Self.catalogById[$0.assetId] == nil }
+        guard !targets.isEmpty else {
+            alertDBPriceCache = [:]
+            recomputeTriggeredAlertCount()
+            return
+        }
+        let fetched = await Task.detached(priority: .utility) { () -> [String: (price: Double, pct: Double)] in
+            var map: [String: (price: Double, pct: Double)] = [:]
+            for alert in targets {
+                let sym = alert.symbol.isEmpty ? alert.assetId : alert.symbol
+                if alert.market == "CN" || sym.hasPrefix("sh") || sym.hasPrefix("sz") || sym.hasPrefix("bj") {
+                    if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) {
+                        map[sym] = snap; continue
+                    }
+                    if let fn = UniverseDB.shared.queryCNFunds(query: sym, limit: 1).first {
+                        map[sym] = (fn.price, fn.pct); continue
+                    }
+                }
+                if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first {
+                    map[sym] = (u.price, u.pct1d)
+                }
+            }
+            return map
+        }.value
+        alertDBPriceCache = fetched
+        recomputeTriggeredAlertCount()
+    }
+
+    func recomputeTriggeredAlertCount() {
+        let cnt = triggeredAlerts.count
+        if triggeredAlertCount != cnt {
+            triggeredAlertCount = cnt
+        }
+    }
+
+    /// 统一解析任意预警标的（61宏观 / 5504 A股 / 2041 ETF / 527 全球）的现值、日涨跌与行情时效（纯内存 O(1)，绝不阻塞主线程）
+    func alertCurrentSnapshot(for alert: PriceAlert) -> (value: Double?, dayPct: Double?, isFresh: Bool, sourceLabel: String, quoteTime: String) {
         let sym = alert.symbol.isEmpty ? alert.assetId : alert.symbol
+        let now = Date()
         if let live = liveQuoteMap[sym] {
-            return (live.price, live.pct)
+            let age = now.timeIntervalSince(live.updatedAt)
+            let isFresh = age <= 1800 // 30分钟内实时拉取视为有效实时行情
+            let df = DateFormatter(); df.dateFormat = "HH:mm"
+            return (live.price, live.pct, isFresh, isFresh ? "实时" : "缓存过期", df.string(from: live.updatedAt))
         }
         let s = series(for: alert.assetId)
-        if let last = s.last?.value {
-            return (last, s.dayPct)
+        if let last = s.last {
+            // 宏观/指数序列：10个自然日内（兼容节假日/周末）视为有效行情，超期标为历史快照
+            let daysOld = now.timeIntervalSince(last.date) / 86400.0
+            let isFresh = daysOld <= 10.0
+            return (last.value, s.dayPct, isFresh, isFresh ? "序列最新" : "历史快照", last.dateStr)
         }
-        if alert.market == "CN" || sym.hasPrefix("sh") || sym.hasPrefix("sz") || sym.hasPrefix("bj") {
-            if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) {
-                return (snap.price, snap.pct)
-            }
-            if let fn = UniverseDB.shared.queryCNFunds(query: sym, limit: 1).first {
-                return (fn.price, fn.pct)
-            }
+        if let cached = alertDBPriceCache[sym] {
+            // 离线数据库快照绝不作为实时触发依据，仅作参考显示
+            return (cached.price, cached.pct, false, "离线参考", "待连网")
         }
-        if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first {
-            return (u.price, u.pct1d)
-        }
-        return (nil, nil)
+        return (nil, nil, false, "缺失", "—")
     }
 
     func refreshAlertQuotes() async {
@@ -475,7 +523,7 @@ final class MarketStore: ObservableObject {
     var triggeredAlerts: [PriceAlert] {
         alerts.filter { alert in
             let snap = alertCurrentSnapshot(for: alert)
-            return alert.isTriggered(currentValue: snap.value, dayPct: snap.dayPct)
+            return snap.isFresh && alert.isTriggered(currentValue: snap.value, dayPct: snap.dayPct)
         }
     }
 
@@ -504,9 +552,10 @@ final class MarketStore: ObservableObject {
 
         let center = UNUserNotificationCenter.current()
         for alert in hits {
+            let snap = alertCurrentSnapshot(for: alert)
+            guard snap.isFresh else { continue }
             let dedupKey = "\(today)|\(alert.id)|\(alert.threshold)"
             guard !sent.contains(dedupKey) else { continue }
-            let snap = alertCurrentSnapshot(for: alert)
             let cur = snap.value
             let content = UNMutableNotificationContent()
             content.title = "观潮预警触发：\(alert.assetTitle)"
@@ -529,7 +578,9 @@ final class MarketStore: ObservableObject {
     }
 
     func refreshLiveUniverseQuotes(force: Bool = false) async {
-        let topFlagships = UniverseDB.shared.queryUniverseAssets(market: "ALL", sortBy: "trend").prefix(60).map { ($0.symbol, $0.market) }
+        let topFlagships = await Task.detached(priority: .utility) {
+            UniverseDB.shared.queryUniverseAssets(market: "ALL", sortBy: "trend").prefix(60).map { ($0.symbol, $0.market) }
+        }.value
         await refreshLiveBatchQuotes(symbols: Array(topFlagships), force: force)
     }
 
@@ -606,7 +657,12 @@ final class MarketStore: ObservableObject {
             }
             return out
         }
-        for (k, v) in merged { liveQuoteMap[k] = v }
+        if !merged.isEmpty {
+            var nextMap = liveQuoteMap
+            for (k, v) in merged { nextMap[k] = v }
+            liveQuoteMap = nextMap
+            recomputeTriggeredAlertCount()
+        }
     }
 
     // MARK: - 7×24 金十数据风格高信噪比财经电报（金十 Flash 主源 + 华尔街见闻全球快讯融合 + 严苛去噪）
@@ -874,12 +930,17 @@ final class MarketStore: ObservableObject {
             group.addTask { await self.fetchChinaRealEconomySuite() }
             group.addTask { await self.fetchCloudBaselineSync() }
 
+            var workingCopy = self.data
             for await (st, mutator) in group {
                 statuses.append(st)
-                if let mutator = mutator, var copy = self.data {
+                if let mutator = mutator, var copy = workingCopy {
                     mutator(&copy)
-                    self.data = copy
+                    workingCopy = copy
                 }
+            }
+            if let updated = workingCopy {
+                self.data = updated
+                self.recomputeTriggeredAlertCount()
             }
         }
         _ = await newsTask
@@ -914,13 +975,50 @@ final class MarketStore: ObservableObject {
                     copy.cnMacro.hs300Erp = erpPack
                 }
 
-                // 动态刷新恐贪指数情绪温度
-                let vixLast = copy.markets.vix.series.last?.value ?? 16.0
-                let vixScore = min(max((38.0 - vixLast) / 28.0 * 100.0, 5.0), 95.0)
-                let upRatio = copy.capital.breadth.upRatio
-                let fgNew = ((vixScore * 0.30 + copy.liquidityV2.gli.score * 0.25 + copy.liquidityV2.cli.score * 0.25 + upRatio * 0.20) * 10).rounded() / 10
-                copy.fearGreed.score = fgNew
-                copy.fearGreed.label = fgNew >= 75 ? "极度贪婪" : (fgNew >= 58 ? "偏向贪婪" : (fgNew >= 42 ? "情绪中性" : (fgNew >= 25 ? "偏向恐慌" : "极度恐慌")))
+                // 统一 5 因子恐贪指数计算（与 web/liquidity_v2.py 完全一致：VIX 30% + GLI 25% + CLI 20% + 两融动能 15% + 涨跌宽度 10%，总分由分项精准加权复算）
+                func pieceInterp(_ x: Double, _ pts: [(Double, Double)]) -> Double {
+                    guard let first = pts.first, let last = pts.last else { return 50.0 }
+                    if x <= first.0 { return first.1 }
+                    if x >= last.0 { return last.1 }
+                    for i in 0..<(pts.count - 1) {
+                        let (x0, y0) = pts[i], (x1, y1) = pts[i + 1]
+                        if x >= x0 && x <= x1 {
+                            let t = (x - x0) / max(1e-9, x1 - x0)
+                            return y0 + (y1 - y0) * t
+                        }
+                    }
+                    return last.1
+                }
+                func clamp0100(_ v: Double) -> Double { min(100.0, max(0.0, v)) }
+
+                var fgRaw: [(name: String, weight: Double, score: Double)] = []
+                if let vixVal = copy.markets.vix.series.last?.value {
+                    let sVix = pieceInterp(vixVal, [(11, 90), (15, 72), (19, 52), (25, 30), (35, 10)])
+                    fgRaw.append(("VIX 情绪", 0.30, sVix))
+                }
+                fgRaw.append(("全球流动性", 0.25, clamp0100(copy.liquidityV2.gli.score)))
+                fgRaw.append(("国内流动性", 0.20, clamp0100(copy.liquidityV2.cli.score)))
+                let mgNet20 = copy.capital.margin.net.suffix(20).map(\.value).reduce(0, +)
+                if !copy.capital.margin.net.isEmpty {
+                    let sMg = pieceInterp(mgNet20, [(-400, 12), (-100, 35), (0, 50), (150, 72), (400, 90)])
+                    fgRaw.append(("两融动能", 0.15, sMg))
+                }
+                if copy.capital.breadth.up > 0 {
+                    fgRaw.append(("涨跌宽度", 0.10, clamp0100(copy.capital.breadth.upRatio)))
+                }
+                let wSum = fgRaw.map(\.weight).reduce(0, +)
+                if wSum > 0 {
+                    let fgNew = ((fgRaw.reduce(0.0) { $0 + $1.weight * $1.score } / wSum) * 10.0).rounded() / 10.0
+                    copy.fearGreed.score = fgNew
+                    copy.fearGreed.label = fgNew >= 75 ? "极度贪婪" : (fgNew >= 58 ? "偏向贪婪" : (fgNew >= 42 ? "中性均衡" : (fgNew >= 25 ? "偏向恐慌" : "极度恐慌")))
+                    copy.fearGreed.components = fgRaw.map { c in
+                        FGComponent(
+                            name: c.name,
+                            weight: ((c.weight / wSum * 100.0) * 10.0).rounded() / 10.0,
+                            score: (c.score * 10.0).rounded() / 10.0
+                        )
+                    }
+                }
 
                 // 回填全球 15 盘口最新价
                 let livePatch: [(code: String, series: [TimePoint])] = [
@@ -1978,7 +2076,7 @@ final class MarketStore: ObservableObject {
 
     // MARK: - Series & Brief Helpers
 
-    func asset(for id: String) -> AssetDestination? { Self.catalog.first { $0.id == id } }
+    func asset(for id: String) -> AssetDestination? { Self.catalogById[id] }
 
     func assetId(forQuoteCode code: String) -> String? {
         switch code {

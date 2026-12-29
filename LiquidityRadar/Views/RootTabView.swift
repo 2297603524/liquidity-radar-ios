@@ -45,9 +45,7 @@ struct RootTabView: View {
             get: { router.selectedTab.rawValue },
             set: { idx in
                 if let tab = RootTab(rawValue: idx) {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                        router.selectedTab = tab
-                    }
+                    router.selectedTab = tab
                 }
             }
         )
@@ -286,7 +284,7 @@ struct RadarToolbarControls: View {
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
 
-    private var alertHits: Int { store.triggeredAlerts.count }
+    private var alertHits: Int { store.triggeredAlertCount }
     private var okCount: Int { store.channels.filter(\.ok).count }
 
     var body: some View {
@@ -300,7 +298,7 @@ struct RadarToolbarControls: View {
                     .frame(width: 32, height: 32)
                     .liquidGlassBubble()
             }
-            .buttonStyle(ScalePressStyle())
+            .buttonStyle(.plain)
 
             Button {
                 router.presentModal(.alertCenter)
@@ -314,19 +312,15 @@ struct RadarToolbarControls: View {
                     if alertHits > 0 {
                         Text("\(alertHits)")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .contentTransition(.numericText())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
                             .background(Capsule().fill(theme.rawRed))
-                            .shadow(color: theme.rawRed.opacity(0.55), radius: 5)
                             .offset(x: 4, y: -3)
-                            .transition(.scale.combined(with: .opacity))
                     }
                 }
-                .animation(RadarMotion.elastic, value: alertHits)
             }
-            .buttonStyle(ScalePressStyle())
+            .buttonStyle(.plain)
 
             Button {
                 router.presentModal(.proSettings)
@@ -350,7 +344,7 @@ struct RadarToolbarControls: View {
                     }
                 }
             }
-            .buttonStyle(ScalePressStyle())
+            .buttonStyle(.plain)
         }
     }
 }

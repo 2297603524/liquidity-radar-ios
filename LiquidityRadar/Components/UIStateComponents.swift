@@ -222,21 +222,18 @@ struct FilterTriggerButton: View {
                 if activeCount > 0 {
                     Text("\(activeCount)")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .contentTransition(.numericText())
                         .foregroundStyle(theme.onAccent)
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(theme.accent))
-                        .transition(.scale(scale: 0.7).combined(with: .opacity))
                 }
             }
             .foregroundStyle(activeCount > 0 ? theme.accent : theme.inkSecondary)
             .padding(.horizontal, 11)
             .padding(.vertical, 6.5)
             .liquidGlassBubble(highlighted: activeCount > 0)
-            .animation(RadarMotion.snappy, value: activeCount)
         }
-        .buttonStyle(ScalePressStyle())
+        .buttonStyle(.plain)
     }
 }
 

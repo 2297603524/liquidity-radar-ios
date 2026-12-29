@@ -11,6 +11,7 @@ struct SignalScannerView: View {
     var initialTag: String = "全部"
     var hidesDock: Bool = true
 
+    @State private var useDaily = true
     @State private var filterTag: String = "全部"
     @State private var sortMode: Int = 0 // 0=趋势得分, 1=20日动量, 2=RSI最低(超卖), 3=夏普最高
     @State private var catFilter: String = "全部"
@@ -55,61 +56,14 @@ struct SignalScannerView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 13) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(filterOptions, id: \.self) { t in
-                            let active = filterTag == t
-                            Button {
-                                RadarHaptics.selection()
-                                filterTag = t
-                            } label: {
-                                Text(t).font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
-                                    .padding(.horizontal, 12).padding(.vertical, 6.5)
-                                    .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
-                            }
-                        }
-                    }
-                }
-
-                HStack {
-                    FluidSegmentedBar(
-                        options: [(0, "趋势分"), (1, "20日强"), (2, "RSI低"), (3, "夏普高")],
-                        selection: $sortMode
-                    )
-                    FilterTriggerButton(title: "筛选", activeCount: (catFilter != "全部" ? 1 : 0) + (minScore > 0 ? 1 : 0)) {
-                        showFilterSheet = true
-                    }
-                }
-
-                ActiveFilterChipsBar(
-                    chips: [
-                        catFilter != "全部" ? ActiveFilterChip(id: "c", label: "类别: \(catFilter)") { catFilter = "全部" } : nil,
-                        minScore > 0 ? ActiveFilterChip(id: "s", label: "趋势分 ≥ \(Int(minScore))") { minScore = 0 } : nil
-                    ].compactMap { $0 }
-                ) { filterTag = "全部"; catFilter = "全部"; minScore = 0 }
-
-                Text("实时扫描 \(rows.count) 项跨资产 · 点击任意标的直达 K 线蜡烛图与 MACD/RSI 副图")
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
-
-                if rows.isEmpty {
-                    RadarEmptyStateView(
-                        icon: "dot.radiowaves.left.and.right",
-                        title: "没有符合条件的量化信号",
-                        message: "当前标签或趋势分阈值下暂无命中资产，可重置筛选查看全部 39 项跨资产雷达。",
-                        primaryTitle: "重置信号筛选",
-                        primaryAction: { filterTag = "全部"; catFilter = "全部"; minScore = 0 }
-                    )
+                Picker("信号来源", selection: $useDaily) {
+                    Text("日线评分").tag(true)
+                    Text("跨资产快照").tag(false)
+                }.pickerStyle(.segmented)
+                if useDaily {
+                    DailySignalList()
                 } else {
-                    LazyVStack(spacing: 9) {
-                        ForEach(rows) { r in
-                            Button {
-                                router.openSmartAsset(id: r.id)
-                            } label: {
-                                signalCard(r)
-                            }.buttonStyle(ScalePressStyle())
-                        }
-                    }
+                    snapshotContent
                 }
             }
             .padding(.horizontal, 16)
@@ -120,7 +74,74 @@ struct SignalScannerView: View {
         .navigationTitle("量化信号扫描雷达")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
-        .onAppear { if !didInit { didInit = true; filterTag = initialTag } }
+        .onAppear {
+            if !didInit {
+                didInit = true
+                filterTag = initialTag
+                useDaily = initialTag == "全部"
+            }
+        }
+    }
+
+    private var snapshotContent: some View {
+        LazyVStack(alignment: .leading, spacing: 13) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(filterOptions, id: \.self) { t in
+                        let active = filterTag == t
+                        Button {
+                            RadarHaptics.selection()
+                            filterTag = t
+                        } label: {
+                            Text(t).font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                .padding(.horizontal, 12).padding(.vertical, 6.5)
+                                .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                        }
+                    }
+                }
+            }
+
+            HStack {
+                FluidSegmentedBar(
+                    options: [(0, "趋势分"), (1, "20日强"), (2, "RSI低"), (3, "夏普高")],
+                    selection: $sortMode
+                )
+                FilterTriggerButton(title: "筛选", activeCount: (catFilter != "全部" ? 1 : 0) + (minScore > 0 ? 1 : 0)) {
+                    showFilterSheet = true
+                }
+            }
+
+            ActiveFilterChipsBar(
+                chips: [
+                    catFilter != "全部" ? ActiveFilterChip(id: "c", label: "类别: \(catFilter)") { catFilter = "全部" } : nil,
+                    minScore > 0 ? ActiveFilterChip(id: "s", label: "趋势分 ≥ \(Int(minScore))") { minScore = 0 } : nil
+                ].compactMap { $0 }
+            ) { filterTag = "全部"; catFilter = "全部"; minScore = 0 }
+
+            Text("快照筛选 \(rows.count) 项 · \(store.data?.quant?.updated ?? "日期缺失") · 点入查看日线分析")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
+
+            if rows.isEmpty {
+                RadarEmptyStateView(
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "没有符合条件的量化信号",
+                    message: "当前标签或趋势分阈值下暂无命中资产，可重置筛选查看全部 39 项跨资产雷达。",
+                    primaryTitle: "重置信号筛选",
+                    primaryAction: { filterTag = "全部"; catFilter = "全部"; minScore = 0 }
+                )
+            } else {
+                LazyVStack(spacing: 9) {
+                    ForEach(rows) { r in
+                        Button {
+                            router.openSmartAsset(id: r.id)
+                        } label: {
+                            signalCard(r)
+                        }.buttonStyle(ScalePressStyle())
+                    }
+                }
+            }
+        }
         .sheet(isPresented: $showFilterSheet) {
             NavigationStack {
                 ScrollView(.vertical, showsIndicators: true) {
@@ -207,6 +228,91 @@ struct SignalScannerView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+private struct DailySignalList: View {
+    @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.radarTheme) private var theme
+    private struct Row: Identifiable {
+        let id, name, date: String
+        let score, change: Int
+        let atrPct: Double
+        let hasVolume: Bool
+    }
+    @State private var rows: [Row] = []
+    @State private var mode = 0
+    @State private var loading = true
+
+    private var ranked: [Row] {
+        switch mode {
+        case 1: return rows.sorted { $0.change > $1.change }
+        case 2: return rows.sorted { $0.score < $1.score }
+        case 3: return rows.sorted { $0.atrPct < $1.atrPct }
+        default: return rows.sorted { $0.score > $1.score }
+        }
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            FluidSegmentedBar(options: [(0, "强势"), (1, "升分快"), (2, "弱势"), (3, "低波动")], selection: $mode)
+            if loading {
+                ProgressView("正在计算本地日线…").font(.caption)
+            } else if rows.isEmpty {
+                Text("暂无可比较的日线，请切换到跨资产快照。").font(.subheadline)
+            } else {
+                Text("本地日线 \(rows.count) 项 · 偏多 \(rows.filter { $0.score >= 60 }.count) · 偏空 \(rows.filter { $0.score <= 40 }.count)")
+                    .font(.subheadline.bold()).foregroundStyle(theme.ink)
+                Text("对比 5 个交易日前的分数。各市场截止日期不同，进入详情后可联网补充行情。")
+                    .font(.caption).foregroundStyle(theme.inkMuted)
+                ForEach(ranked) { row in
+                    Button { router.push(.assetDetail(id: row.id)) } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(row.name).foregroundStyle(theme.ink)
+                                Spacer()
+                                Text("\(row.score) 分").foregroundStyle(row.score >= 60 ? theme.upRed : (row.score <= 40 ? theme.downGreen : theme.inkSecondary))
+                            }.font(.subheadline.bold())
+                            HStack {
+                                Text(row.date)
+                                Spacer()
+                                Text("5 日 \(Fmt.signed(Double(row.change), digits: 0)) 分")
+                                Text("ATR \(Fmt.num(row.atrPct))%")
+                            }.font(.caption).foregroundStyle(theme.inkSecondary)
+                            if !row.hasVolume { Text("量价未计分").font(.caption2).foregroundStyle(theme.inkMuted) }
+                            Divider()
+                        }.monospacedDigit().contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        .task(id: store.data?.generatedAt) {
+            let snapshot = store.data?.ohlcv ?? [:]
+            let names = MarketStore.catalog.map { ($0.id, $0.title) }
+            loading = true
+            let job = Task.detached(priority: .utility) { () -> [Row] in
+                var result: [Row] = []
+                for (id, title) in names {
+                    if Task.isCancelled { break }
+                    guard let code = FullHistoryKlineLoader.offlineSymbol(for: id) else { continue }
+                    let local = UniverseDB.shared.fetchKlineBars(symbol: code, limit: 25000)
+                    let bars = FullHistoryKlineLoader.mergeBars(local, snapshot[id] ?? []).researchBars()
+                    guard bars.count >= QuantResearch.minimum + 5, let last = bars.last else { continue }
+                    let study = QuantResearch(clean: bars, wilder: bars.wilder())
+                    guard let now = study.readings[bars.count-1], let prev = study.readings[bars.count-6] else { continue }
+                    result.append(Row(id: id, name: title, date: last.dateStr,
+                        score: now.score, change: now.score - prev.score,
+                        atrPct: now.wilder.atr / last.close * 100, hasVolume: now.mfi != nil))
+                }
+                return result
+            }
+            let result = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+            guard !Task.isCancelled else { return }
+            rows = result
+            loading = false
+        }
+    }
+}
+
 
 // MARK: - 2. 指数估值智能定投实验室（4大策略 × 真实ETF复权行情 × XIRR年化 × 止盈再平衡）
 
@@ -386,7 +492,8 @@ struct DCASimulatorView: View {
         isLoadingBars = true
         let sym = selectedKlineSymbol
         let local = await Task.detached(priority: .userInitiated) {
-            UniverseDB.shared.fetchKlineBars(symbol: sym, limit: 25000)
+            let mapped = FullHistoryKlineLoader.tencentSymbol(forCatalogId: sym)?.sym ?? sym
+            return UniverseDB.shared.fetchKlineBars(symbol: mapped, limit: 25000)
         }.value
         guard !Task.isCancelled else { return }
         let fetched = await FullHistoryKlineLoader.shared.loadDaily(symbol: sym, existingBars: local)
@@ -424,6 +531,10 @@ struct DCASimulatorView: View {
 
         var normShares = 0.0, normInv = 0.0
         var smartShares = 0.0, smartInv = 0.0, smartCash = 0.0
+        // 时间加权单位净值（消除后续追加本金对最大回撤的稀释/扭曲）
+        var normUnits = 0.0, normUnitNav = 1.0
+        var smartUnits = 0.0, smartUnitNav = 1.0
+        var peSignalPeriods = 0, priceFallbackPeriods = 0
         var lowInv = 0.0, midInv = 0.0, highInv = 0.0
         var tpEvents = 0
         var normWins = 0, smartWins = 0
@@ -445,10 +556,11 @@ struct DCASimulatorView: View {
             let px = pt.price
             let daysSinceStart = max(0.0, pt.date.timeIntervalSince(startDate) / 86400.0)
 
-            // 1) 无未来函数估值温度（优先 PE+PB 扩展窗口分位，无估值历史时采用价格相对年线偏离+扩展窗口分位）
+            // 1) 无未来函数估值温度（优先 PE+PB 扩展窗口分位，无估值历史时采用价格相对年线偏离+扩展窗口分位，并计数透明披露）
             let tempPct: Double
             let peVal = allPEHistory[globalIdx] ?? 0
             if peVal > 0 {
+                peSignalPeriods += 1
                 let peHistSlice = allPEHistory[0...globalIdx].compactMap { $0 }
                 let pePct = Double(peHistSlice.filter { $0 <= peVal }.count) / Double(max(1, peHistSlice.count)) * 100.0
                 if let curPb = allPBHistory[globalIdx], curPb > 0 {
@@ -463,19 +575,23 @@ struct DCASimulatorView: View {
                     tempPct = pePct
                 }
             } else {
-                // 使用过去3年窗口价格分位 + 年线偏离映射温度（无PE数据标的也完全可用）
+                priceFallbackPeriods += 1
+                // 使用过去3年窗口价格分位（无PE数据标的也可用，但在结果页明确标示为价格分位近似）
                 let winStart = max(0, globalIdx - maWindow * 3)
                 let slicePx = allPrices[winStart...globalIdx]
                 tempPct = Double(slicePx.filter { $0 <= px }.count) / Double(max(1, slicePx.count)) * 100.0
             }
 
-            // 2) 现金池计提 2.2% 年化货基收益
+            // 2) 现金池计提 2.2% 年化货基收益，并在追加资金前结算当前单位净值
             if smartCash > 0 { smartCash *= pow(1.022, (daysSinceStart - previousDays) / 365.0) }
             previousDays = daysSinceStart
+            if normUnits > 0 { normUnitNav = (normShares * px) / normUnits }
+            if smartUnits > 0 { smartUnitNav = (smartShares * px + smartCash) / smartUnits }
 
-            // 3) 普通等额定投
+            // 3) 普通等额定投（按当期单位净值折算新增份额）
             normInv += perPeriodAmount
             normShares += perPeriodAmount / px
+            normUnits += perPeriodAmount / max(normUnitNav, 1e-6)
             normCF.append((daysSinceStart, -perPeriodAmount))
 
             // 4) 四大智能定投策略决策
@@ -549,13 +665,14 @@ struct DCASimulatorView: View {
             if amt > 0 {
                 smartInv += amt
                 smartShares += amt / px
+                smartUnits += amt / max(smartUnitNav, 1e-6)
                 smartCF.append((daysSinceStart, -amt))
                 if tempPct < 30 { lowInv += amt }
                 else if tempPct < 70 { midInv += amt }
                 else { highInv += amt }
             }
 
-            // 5) 净值与回撤记录
+            // 5) 收益曲线与时间加权单位净值最大回撤（剥离现金流入干扰）
             let nVal = normShares * px
             let sVal = smartShares * px + smartCash
             let nRet = normInv > 0 ? (nVal / normInv - 1.0) * 100.0 : 0
@@ -564,8 +681,8 @@ struct DCASimulatorView: View {
             if nRet > 0 { normWins += 1 }
             if sRet > 0 { smartWins += 1 }
 
-            let nNav = 1.0 + nRet / 100.0
-            let sNav = 1.0 + sRet / 100.0
+            let nNav = normUnits > 0 ? (nVal / normUnits) : 1.0
+            let sNav = smartUnits > 0 ? (sVal / smartUnits) : 1.0
             let lNav = px / startPrice
             if nNav > normPeakNav { normPeakNav = nNav }
             if sNav > smartPeakNav { smartPeakNav = sNav }
@@ -606,7 +723,15 @@ struct DCASimulatorView: View {
         }
 
         let rangeText = "\(fullPoints[startIndex].dateStr) → \(lastPt.dateStr)"
-        let priceLabel = "历史收盘价 (\(selectedKlineSymbol.uppercased()))"
+        let sigTag: String
+        if peSignalPeriods == activeCount {
+            sigTag = "真实历史PE分位(\(peSignalPeriods)期)"
+        } else if peSignalPeriods > 0 {
+            sigTag = "PE分位\(peSignalPeriods)期 + 价格分位近似\(priceFallbackPeriods)期"
+        } else {
+            sigTag = "缺历史PE·用价格分位近似(\(priceFallbackPeriods)期)"
+        }
+        let priceLabel = "\(selectedKlineSymbol.uppercased()) · \(sigTag) · 单位净值回撤"
 
         return DCAResult(
             periods: activeCount,

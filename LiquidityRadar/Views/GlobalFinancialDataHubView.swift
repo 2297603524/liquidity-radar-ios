@@ -22,21 +22,24 @@ struct GlobalFinancialDataHubView: View {
     @State private var liveLHB: [LHBStockItem] = []
     @State private var liveBlock: [BlockTradeItem] = []
     @State private var liveBanks: [CentralBankItem] = []
+    @State private var futAll: [UniverseAssetItem] = []
+    @State private var cryptoAll: [UniverseAssetItem] = []
     @State private var isLoadingInst: Bool = false
 
     private let futCats = ["全部", "中国利率债", "股指期货", "贵金属", "有色金属", "黑色系", "能源化工", "新能源材料", "农产品", "全球航运", "外汇基准"]
 
     private var centralBanks: [CentralBankItem] {
-        let all = liveBanks.isEmpty ? UniverseDB.shared.fetchCentralBanks() : liveBanks
+        let all = liveBanks
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return all }
         return all.filter { $0.region.lowercased().contains(q) || $0.bankName.lowercased().contains(q) || $0.stance.lowercased().contains(q) }
     }
 
     private var futItems: [UniverseAssetItem] {
-        let all = UniverseDB.shared.queryUniverseAssets(market: "FUT", query: query, sortBy: "trend")
-        guard futCat != "全部" else { return all }
-        return all.filter {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let qFiltered = q.isEmpty ? futAll : futAll.filter { $0.name.lowercased().contains(q) || $0.symbol.lowercased().contains(q) || $0.sector.lowercased().contains(q) }
+        guard futCat != "全部" else { return qFiltered }
+        return qFiltered.filter {
             $0.sector.contains(futCat)
             || (futCat == "能源化工" && ($0.sector.contains("能源") || $0.sector.contains("建材")))
             || (futCat == "有色金属" && $0.sector.contains("工业金属"))
@@ -44,18 +47,20 @@ struct GlobalFinancialDataHubView: View {
     }
 
     private var cryptoItems: [UniverseAssetItem] {
-        UniverseDB.shared.queryUniverseAssets(market: "CRYPTO", query: query, sortBy: "trend")
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return cryptoAll }
+        return cryptoAll.filter { $0.name.lowercased().contains(q) || $0.symbol.lowercased().contains(q) || $0.sector.lowercased().contains(q) }
     }
 
     private var lhbList: [LHBStockItem] {
-        let base = liveLHB.isEmpty ? UniverseDB.shared.fetchAShareLHB() : liveLHB
+        let base = liveLHB
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return base }
         return base.filter { $0.name.lowercased().contains(q) || $0.code.contains(q) || $0.reason.lowercased().contains(q) }
     }
 
     private var blockList: [BlockTradeItem] {
-        let base = liveBlock.isEmpty ? UniverseDB.shared.fetchAShareBlockTrades() : liveBlock
+        let base = liveBlock
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return base }
         return base.filter { $0.name.lowercased().contains(q) || $0.code.contains(q) }
@@ -128,11 +133,23 @@ struct GlobalFinancialDataHubView: View {
             if !didInit { didInit = true; tab = initialTab }
         }
         .task {
-            if liveLHB.isEmpty { await refreshLHB() }
-            if liveBanks.isEmpty {
-                let b = await AShareF10Engine.fetchLiveCentralBanks()
-                if !b.isEmpty { liveBanks = b }
-            }
+            let offline = await Task.detached(priority: .userInitiated) {
+                (UniverseDB.shared.fetchCentralBanks(),
+                 UniverseDB.shared.queryUniverseAssets(market: "FUT", query: "", sortBy: "trend"),
+                 UniverseDB.shared.queryUniverseAssets(market: "CRYPTO", query: "", sortBy: "trend"),
+                 UniverseDB.shared.fetchAShareLHB(),
+                 UniverseDB.shared.fetchAShareBlockTrades())
+            }.value
+            guard !Task.isCancelled else { return }
+            if liveBanks.isEmpty { liveBanks = offline.0 }
+            futAll = offline.1
+            cryptoAll = offline.2
+            if liveLHB.isEmpty { liveLHB = offline.3 }
+            if liveBlock.isEmpty { liveBlock = offline.4 }
+
+            await refreshLHB()
+            let b = await AShareF10Engine.fetchLiveCentralBanks()
+            if !b.isEmpty { liveBanks = b }
         }
     }
 

@@ -21,7 +21,9 @@ final class UniversalPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        true
+        guard let nav = navigationController, nav.viewControllers.count > 1 else { return false }
+        let locX = gestureRecognizer.location(in: nav.view).x
+        return locX <= 28
     }
 }
 
@@ -33,7 +35,7 @@ private struct InteractivePopGestureEnabler: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: PopEnablerVC, context: Context) {
-        uiViewController.ensurePopGestureEnabled()
+        // 避免每次 SwiftUI 状态更新重复遍历设置 gesture delegate
     }
 
     final class PopEnablerVC: UIViewController {
@@ -49,10 +51,13 @@ private struct InteractivePopGestureEnabler: UIViewControllerRepresentable {
 
         func ensurePopGestureEnabled() {
             guard let nav = navigationController else { return }
-            nav.interactivePopGestureRecognizer?.isEnabled = true
-            let existing = objc_getAssociatedObject(nav, &popDelegateAssocKey) as? UniversalPopGestureDelegate
-            if let d = existing {
-                nav.interactivePopGestureRecognizer?.delegate = d
+            if nav.interactivePopGestureRecognizer?.isEnabled != true {
+                nav.interactivePopGestureRecognizer?.isEnabled = true
+            }
+            if let existing = objc_getAssociatedObject(nav, &popDelegateAssocKey) as? UniversalPopGestureDelegate {
+                if nav.interactivePopGestureRecognizer?.delegate !== existing {
+                    nav.interactivePopGestureRecognizer?.delegate = existing
+                }
             } else {
                 let d = UniversalPopGestureDelegate(navigationController: nav)
                 objc_setAssociatedObject(nav, &popDelegateAssocKey, d, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -62,7 +67,7 @@ private struct InteractivePopGestureEnabler: UIViewControllerRepresentable {
     }
 }
 
-/// 模态弹窗 / 全屏页左边缘滑动返回 + 可选下拉关闭修饰器（不阻塞内部垂直滚动）
+/// 模态弹窗 / 全屏页左边缘滑动返回 + 可选顶部下拉关闭修饰器（仅挂载 22pt 边缘热区，0 拦截内部 ScrollView 垂直滑动与点击）
 struct ModalSwipeBackDismissModifier: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     var allowPullDown: Bool = false
@@ -74,38 +79,62 @@ struct ModalSwipeBackDismissModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .offset(x: dragOffsetX, y: dragOffsetY)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 16, coordinateSpace: .local)
-                    .onChanged { value in
-                        let startX = value.startLocation.x
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if startX <= 30 && dx > 12 && abs(dx) > abs(dy) * 1.35 {
-                            dragOffsetX = min(dx * 0.65, 160)
-                        } else if allowPullDown && value.startLocation.y <= 90 && dy > 16 && abs(dy) > abs(dx) * 1.4 {
-                            dragOffsetY = min(dy * 0.65, 180)
-                        }
-                    }
-                    .onEnded { value in
-                        let startX = value.startLocation.x
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        let vx = value.predictedEndTranslation.width
-                        let vy = value.predictedEndTranslation.height
-
-                        let triggeredEdge = (startX <= 30) && (dx > 75 || vx > 150) && (abs(dx) > abs(dy) * 1.2)
-                        let triggeredDown = allowPullDown && (value.startLocation.y <= 90) && (dy > 90 || vy > 180) && (abs(dy) > abs(dx) * 1.2)
-
-                        if triggeredEdge || triggeredDown {
-                            RadarHaptics.light()
-                            if let cb = onDismiss { cb() } else { dismiss() }
-                        }
-                        withAnimation(RadarMotion.snappy) {
-                            dragOffsetX = 0
-                            dragOffsetY = 0
-                        }
-                    }
-            )
+            .overlay(alignment: .leading) {
+                Color.clear
+                    .frame(width: 22)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+                            .onChanged { value in
+                                let dx = value.translation.width
+                                let dy = value.translation.height
+                                if dx > 10 && abs(dx) > abs(dy) * 1.25 {
+                                    dragOffsetX = min(dx * 0.65, 160)
+                                }
+                            }
+                            .onEnded { value in
+                                let dx = value.translation.width
+                                let dy = value.translation.height
+                                let vx = value.predictedEndTranslation.width
+                                if (dx > 70 || vx > 140) && abs(dx) > abs(dy) * 1.15 {
+                                    RadarHaptics.light()
+                                    if let cb = onDismiss { cb() } else { dismiss() }
+                                }
+                                withAnimation(RadarMotion.snappy) {
+                                    dragOffsetX = 0
+                                }
+                            }
+                    )
+            }
+            .overlay(alignment: .top) {
+                if allowPullDown {
+                    Color.clear
+                        .frame(height: 54)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 16, coordinateSpace: .global)
+                                .onChanged { value in
+                                    let dy = value.translation.height
+                                    let dx = value.translation.width
+                                    if dy > 14 && abs(dy) > abs(dx) * 1.3 {
+                                        dragOffsetY = min(dy * 0.65, 180)
+                                    }
+                                }
+                                .onEnded { value in
+                                    let dy = value.translation.height
+                                    let dx = value.translation.width
+                                    let vy = value.predictedEndTranslation.height
+                                    if (dy > 85 || vy > 170) && abs(dy) > abs(dx) * 1.2 {
+                                        RadarHaptics.light()
+                                        if let cb = onDismiss { cb() } else { dismiss() }
+                                    }
+                                    withAnimation(RadarMotion.snappy) {
+                                        dragOffsetY = 0
+                                    }
+                                }
+                        )
+                }
+            }
     }
 }
 

@@ -133,7 +133,7 @@ struct CapitalView: View {
                     }
                 }
 
-                VStack(spacing: 10) {
+                LazyVStack(spacing: 10) {
                     ForEach(Array(activeRows.enumerated()), id: \.element.id) { _, r in
                         let col = r.netYi >= 0 ? theme.upRed : theme.downGreen
                         Button {
@@ -205,7 +205,7 @@ struct CapitalView: View {
                     FluidSegmentedBar(options: [(0, "净流入20"), (1, "净流出20")], selection: $stockDir).frame(width: 146)
                 }
 
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(stockRows.enumerated()), id: \.element.id) { idx, s in
                         let col = s.netYi >= 0 ? theme.upRed : theme.downGreen
                         Button {
@@ -413,7 +413,7 @@ struct CapitalView: View {
             }
         }
 
-        VStack(spacing: 0) {
+        LazyVStack(spacing: 0) {
             ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, fund in
                 let latest = fund.series.last?.value
                 let chg20: Double? = (fund.series.count >= 21 ? latest.map { $0 - fund.series[fund.series.count - 21].value } : nil)
@@ -529,7 +529,7 @@ struct CapitalView: View {
             }
         }.radarCard(padding: 13)
 
-        VStack(spacing: 10) {
+        LazyVStack(spacing: 10) {
             ForEach(sortedRows) { row in
                 Button {
                     router.presentSheet(.drillDown(.fundIndustry(row: row, totalMv: pack.totalMv, reportDate: pack.date, allRows: pack.rows)))

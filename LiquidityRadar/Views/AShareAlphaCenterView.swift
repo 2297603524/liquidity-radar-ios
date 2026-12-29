@@ -28,13 +28,13 @@ struct AShareAlphaCenterView: View {
     }
 
     private let strategies = ["全部", "机构抱团", "绩优高增", "红利价值", "筹码集中", "盈利拐点", "多头突破", "超跌掘金", "现金奶牛", "高危排雷"]
-    private let cfGrades = ["顶级现金奶牛", "优质稳健盈利", "纸面利润预警", "盈利承压亏损", "全部"]
+    private let cfGrades = ["顶级现金奶牛", "优质稳健盈利", "纸面利润预警", "盈利承压亏损", "现金流待披露", "全部"]
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 13) {
                 FluidSegmentedBar(
-                    options: [(0, "量化选股"), (1, "129行业"), (2, "机构重仓"), (3, "现金杜邦")],
+                    options: [(0, "量化选股"), (1, "129行业"), (2, "北向研报"), (3, "现金杜邦")],
                     selection: $tab
                 )
 
@@ -195,9 +195,11 @@ struct AShareAlphaCenterView: View {
                             HStack(spacing: 6) {
                                 Text(r.trendState).font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.accent)
                                 Text("·").foregroundStyle(theme.inkMuted)
-                                Text(r.riskFlags == 0 ? "全绿无雷" : r.riskSummary)
+                                let riskLabel = r.riskSummary.isEmpty ? "样本未覆盖(待核查)" : r.riskSummary
+                                let riskColor: Color = r.riskFlags > 0 ? theme.rawRed : (riskLabel.contains("未覆盖") ? theme.inkMuted : theme.rawGreen)
+                                Text(riskLabel)
                                     .font(.system(size: 10.5, weight: r.riskFlags > 0 ? .bold : .regular))
-                                    .foregroundStyle(r.riskFlags > 0 ? theme.rawRed : theme.rawGreen)
+                                    .foregroundStyle(riskColor)
                                     .lineLimit(1)
                             }
                         }
@@ -222,9 +224,9 @@ struct AShareAlphaCenterView: View {
 
             HStack(spacing: 6) {
                 miniStat("PE/PB", "\(r.pe > 0 ? Fmt.num(r.pe, digits: 1) : "亏")/\(Fmt.num(r.pb, digits: 1))", theme.ink)
-                miniStat("3年ROE", "\(Fmt.num(r.roe3yAvg, digits: 1))%", r.roe3yAvg >= 12 ? theme.upRed : theme.inkSecondary)
+                miniStat("年报ROE", "\(Fmt.num(r.roe3yAvg, digits: 1))%", r.roe3yAvg >= 12 ? theme.upRed : theme.inkSecondary)
                 miniStat("盈利加速", Fmt.signed(r.profitAccel, digits: 0, suffix: "pct"), r.profitAccel >= 10 ? theme.upRed : theme.inkSecondary)
-                miniStat("OCF/净利", "\(Fmt.num(r.ocfToProfit, digits: 0))%", r.ocfToProfit >= 100 ? theme.rawGreen : theme.inkSecondary)
+                miniStat("OCF/EPS", r.ocfToProfit != 0 ? "\(Fmt.num(r.ocfToProfit, digits: 0))%" : "—", r.ocfToProfit >= 100 ? theme.rawGreen : theme.inkSecondary)
                 miniStat("一致空间", r.upsidePct != 0 ? Fmt.signed(r.upsidePct, digits: 0, suffix: "%") : "—", r.upsidePct > 15 ? theme.upRed : theme.inkMuted)
             }
         }
@@ -308,26 +310,26 @@ struct AShareAlphaCenterView: View {
         }
     }
 
-    // MARK: Tab 2 — 公募/机构重仓持股 Top 500 追踪榜
+    // MARK: Tab 2 — 北向真实重仓与券商研报覆盖（分口径透明披露，严禁市值比例估算填充）
 
     @ViewBuilder
     private var instHoldingsSection: some View {
         let rows = instRows
-        Text("机构与北向核心重仓 Top \(rows.count) · 按覆盖机构家数与持仓市值排序")
+        Text("真实披露口径：北向沪深股通持仓 × 券商一致预期覆盖 Top \(rows.count)（不含估算数据）")
             .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
         LazyVStack(spacing: 9) {
             ForEach(rows) { r in
                 let watchItem = UniversalWatchItem(
                     kind: .stock, key: r.symbol, title: r.name,
-                    subtitle: "机构重仓 \(r.code) · \(r.orgCount)家覆盖",
+                    subtitle: "北向重仓 \(r.code) · 研报覆盖 \(r.orgCount) 家",
                     market: "CN", currency: "¥", extraCode: r.code
                 )
                 HStack(spacing: 8) {
                     Button {
                         router.push(.universeStockDetail(
                             symbol: r.symbol, title: r.name,
-                            subtitle: "机构重仓 \(r.code) · 持仓市值 \(Fmt.num(r.holdMvYi, digits: 1))亿",
+                            subtitle: "北向重仓 \(r.code) · 持仓 \(Fmt.num(r.holdMvYi, digits: 1))亿",
                             market: "CN", currency: "¥", price: 0, pct: 0
                         ))
                     } label: {
@@ -336,20 +338,22 @@ struct AShareAlphaCenterView: View {
                                 HStack(spacing: 5) {
                                     Text(r.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                                     Text(r.code).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                                    Text("\(r.orgCount)家机构")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(theme.purple)
-                                        .padding(.horizontal, 6).padding(.vertical, 1.5)
-                                        .background(Capsule().fill(theme.purple.opacity(0.14)))
+                                    if r.orgCount > 0 {
+                                        Text("\(r.orgCount)家研报")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(theme.purple)
+                                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                                            .background(Capsule().fill(theme.purple.opacity(0.14)))
+                                    }
                                 }
-                                Text("占流通 \(Fmt.num(r.floatRatioPct, digits: 1))% · 筹码趋向 \(Fmt.signed(r.qoqChgPct, digits: 1, suffix: "%")) · 报告期 \(r.reportDate)")
+                                Text("北向占流通 \(Fmt.num(r.floatRatioPct, digits: 2))% · 买入评级 \(r.fundCount) 家 · 日期 \(r.reportDate.isEmpty ? "待披露" : r.reportDate)")
                                     .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text("\(Fmt.num(r.holdMvYi, digits: 1))亿")
                                     .font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
-                                Text("买入 \(r.fundCount) 家").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
+                                Text("北向持仓").font(.system(size: 10)).foregroundStyle(theme.inkMuted)
                             }
                         }
                         .contentShape(Rectangle())
@@ -427,7 +431,8 @@ struct AShareAlphaCenterView: View {
                     }
 
                     HStack(spacing: 6) {
-                        miniStat("OCF/净利", "\(Fmt.num(r.ocfToProfit, digits: 0))%", r.ocfToProfit >= 100 ? theme.rawGreen : (r.ocfToProfit < 40 ? theme.rawRed : theme.ink))
+                        let ocfValid = r.ocfToProfit != 0 && !r.qualityGrade.contains("亏损") && !r.qualityGrade.contains("待披露")
+                        miniStat("OCF/EPS", ocfValid ? "\(Fmt.num(r.ocfToProfit, digits: 0))%" : "—", ocfValid ? (r.ocfToProfit >= 100 ? theme.rawGreen : (r.ocfToProfit < 40 ? theme.rawRed : theme.ink)) : theme.inkMuted)
                         miniStat("净利率", "\(Fmt.num(r.netMargin, digits: 1))%", theme.ink)
                         miniStat("资产周转", "\(Fmt.num(r.assetTurnover, digits: 2))x", theme.blue)
                         miniStat("权益乘数", "\(Fmt.num(r.equityMultiplier, digits: 2))x", r.equityMultiplier > 4 ? theme.orange : theme.inkSecondary)

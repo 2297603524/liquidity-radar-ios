@@ -78,9 +78,12 @@ def fetch_sina_tail(sym: str):
         if isinstance(arr, list) and arr:
             out = []
             for r in arr:
+                o = fval(r.get("open"))
+                h = fval(r.get("high"))
+                l = fval(r.get("low"))
                 c = fval(r.get("close"))
-                if c > 0:
-                    out.append((sym, str(r.get("day"))[:10], fval(r.get("open")), fval(r.get("high")), fval(r.get("low")), c, fval(r.get("volume"))))
+                if l > 0 and h >= l and l <= o <= h and l <= c <= h:
+                    out.append((sym, str(r.get("day"))[:10], o, h, l, c, fval(r.get("volume"))))
             return out
     except Exception:
         pass
@@ -169,8 +172,65 @@ def main():
         cur.executemany("INSERT OR REPLACE INTO kline_daily VALUES (?,?,?,?,?,?,?)", buf)
     if stock_px_updates:
         cur.executemany("UPDATE stocks_cn SET price=?, pct=?, open=?, high=?, low=?, prev_close=? WHERE symbol=?", stock_px_updates)
+        cur.executemany("UPDATE a_share_quant_factors SET price=?, pct=? WHERE symbol=?", [(p, pc, sym) for p, pc, _, _, _, _, sym in stock_px_updates])
     if fund_px_updates:
         cur.executemany("UPDATE funds_cn SET price=?, pct=? WHERE symbol=?", fund_px_updates)
+    con.commit()
+
+    # 2.5 Refresh a_share_margin_top + a_share_cbonds conversion terms (strictly validated)
+    mg_rows = fetch_em(
+        "RPTA_WEB_RZRQ_GGMX",
+        "SCODE,SECNAME,DATE,SPJ,ZDF,RZYE,RZJME,RQYL",
+        "DATE,RZYE", "-1,-1", size=400, max_pages=2
+    )
+    if mg_rows:
+        mg_batch = []
+        seen_mg = set()
+        for r in mg_rows:
+            c = str(r.get("SCODE") or "").strip()
+            dt = str(r.get("DATE") or "")[:10]
+            if not c or not dt or c in seen_mg:
+                continue
+            seen_mg.add(c)
+            mg_batch.append((
+                c, cn_symbol(c), str(r.get("SECNAME") or ""), dt,
+                fval(r.get("SPJ")), fval(r.get("ZDF")),
+                round(fval(r.get("RZYE")) / 1e8, 2),
+                round(fval(r.get("RZJME")) / 1e4, 1),
+                round(fval(r.get("RQYL")) / 1e4, 1)
+            ))
+        if len(mg_batch) >= 50:
+            cur.execute("DELETE FROM a_share_margin_top")
+            cur.executemany("INSERT OR REPLACE INTO a_share_margin_top VALUES (?,?,?,?,?,?,?,?,?)", mg_batch)
+
+    cb_terms = fetch_em(
+        "RPT_BOND_CB_LIST",
+        "SECURITY_CODE,CONVERT_STOCK_CODE,SECURITY_SHORT_NAME,RATING,TRANSFER_PRICE,TRANSFER_VALUE,ACTUAL_ISSUE_SCALE,EXPIRE_DATE",
+        "LISTING_DATE", "-1", size=500, max_pages=2
+    )
+    if cb_terms:
+        px_map = {r[0]: float(r[1] or 0.0) for r in cur.execute("SELECT code, price FROM stocks_cn")}
+        cb_existing = {r[0]: r for r in cur.execute("SELECT code, price FROM a_share_cbonds")}
+        for r in cb_terms:
+            code = str(r.get("SECURITY_CODE") or "").strip()
+            if code not in cb_existing:
+                continue
+            bpx = float(cb_existing[code][1] or 0.0)
+            cpx = fval(r.get("TRANSFER_PRICE"))
+            scode = str(r.get("CONVERT_STOCK_CODE") or "").strip()
+            sname = str(r.get("SECURITY_SHORT_NAME") or "").strip()
+            rating = str(r.get("RATING") or "--").strip()
+            exp_dt = str(r.get("EXPIRE_DATE") or "")[:10]
+            if cpx > 0.01 and bpx > 0:
+                spx = px_map.get(scode, 0.0)
+                cval = round((100.0 / cpx) * spx, 2) if spx > 0 else round(fval(r.get("TRANSFER_VALUE")), 2)
+                if cval > 0.01:
+                    prem = round((bpx / cval - 1.0) * 100.0, 2)
+                    dl = round(bpx + prem, 2)
+                    cur.execute(
+                        "UPDATE a_share_cbonds SET stock_code=?, stock_symbol=?, stock_name=?, rating=?, conv_price=?, conv_value=?, premium_pct=?, double_low=?, expire_date=? WHERE code=?",
+                        (scode, cn_symbol(scode) if scode else "", sname, rating, round(cpx, 2), cval, prem, dl, exp_dt, code)
+                    )
     con.commit()
 
     # 3. Rolling upsert for LHB & Block Trade (keep latest 500 rows, never wipe 90% history)

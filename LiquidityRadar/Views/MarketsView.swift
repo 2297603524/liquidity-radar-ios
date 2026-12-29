@@ -31,6 +31,7 @@ struct MarketsView: View {
                         )
 
                         if segment == 0 {
+                            proLabBanners
                             FluidSegmentedBar(
                                 options: [(0, "全部 28"), (1, "宽基 13"), (2, "行业 10"), (3, "港美 5")],
                                 selection: $indexClassFilter
@@ -220,7 +221,7 @@ struct MarketsView: View {
         let items = ids.compactMap { store.asset(for: $0) }
         VStack(alignment: .leading, spacing: 9) {
             SectionHeaderRow(title: title, trailing: "点入 K线/MACD/RSI")
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { idx, asset in
                     watchlistRow(asset: asset, showStar: store.isWatched(asset.id))
                     if idx < items.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }
@@ -279,7 +280,7 @@ struct MarketsView: View {
             }
             Button {
                 RadarHaptics.light()
-                router.presentModal(.alertCenter)
+                router.presentSheet(.createAlert(assetId: asset.id))
             } label: {
                 Label("设价格预警", systemImage: "bell.badge.fill")
             }

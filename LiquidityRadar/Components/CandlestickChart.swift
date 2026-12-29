@@ -56,47 +56,66 @@ struct CandlestickChartView: View {
     @State private var lastHapticDate: String = ""
     @Namespace private var subNS
 
-    private var resolvedWeekly: [OHLCVBar] {
-        weeklyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: true) : weeklyBars
+    private struct KlineRenderCache {
+        var usedPeriod: KlinePeriod = .daily
+        var autoAggregated: Bool = false
+        var source: [OHLCVBar] = []
+        var visibleBars: [OHLCVBar] = []
+        var ma5Pts: [TimePoint] = []
+        var ma20Pts: [TimePoint] = []
+        var ma60Pts: [TimePoint] = []
+        var bollPts: [BollingerPoint] = []
+        var macdVisible: [MACDPoint] = []
+        var rsiVisible: [TimePoint] = []
+        var kdjVisible: [KDJPoint] = []
+        var macdByDate: [String: MACDPoint] = [:]
+        var rsiByDate: [String: TimePoint] = [:]
+        var kdjByDate: [String: KDJPoint] = [:]
+        var sourceIndexByDate: [String: Int] = [:]
+        var priceDomain: ClosedRange<Double> = 0...1
+        var hasVolume: Bool = false
+        var earliest: String = ""
+        var latest: String = ""
     }
 
-    private var resolvedMonthly: [OHLCVBar] {
-        monthlyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: false) : monthlyBars
+    @State private var cache = KlineRenderCache()
+
+    private var cacheSignature: String {
+        "\(bars.count)|\(bars.last?.dateStr ?? "")|\(Int(((bars.last?.close ?? 0) * 1000).rounded()))|\(weeklyBars.count)|\(monthlyBars.count)|\(period.rawValue)|\(window.rawValue)|\(showMA5)|\(showMA20)|\(showMA60)|\(showBoll)"
     }
 
-    /// 实际绘制使用的周期源（当选择 5年/10年/上市全部 且日K超320根时，自动切换周K/月K聚合以保证120Hz清晰蜡烛）
-    private var effectivePeriodAndSource: (used: KlinePeriod, autoAggregated: Bool, source: [OHLCVBar]) {
+    private func rebuildKlineCache() {
+        let resolvedW = weeklyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: true) : weeklyBars
+        let resolvedM = monthlyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: false) : monthlyBars
+
+        let usedPeriod: KlinePeriod
+        let autoAgg: Bool
+        let src: [OHLCVBar]
         switch period {
         case .monthly:
-            return (.monthly, false, resolvedMonthly)
+            usedPeriod = .monthly; autoAgg = false; src = resolvedM
         case .weekly:
-            let w = resolvedWeekly
-            if window == .all && w.count > 420 && !resolvedMonthly.isEmpty {
-                return (.monthly, true, resolvedMonthly)
+            if window == .all && resolvedW.count > 420 && !resolvedM.isEmpty {
+                usedPeriod = .monthly; autoAgg = true; src = resolvedM
+            } else {
+                usedPeriod = .weekly; autoAgg = false; src = resolvedW
             }
-            return (.weekly, false, w)
         case .daily:
             if window == .all || window == .y10 {
-                if resolvedMonthly.count >= 24 && (resolvedWeekly.count > 360 || bars.count > 1200) {
-                    return (.monthly, true, resolvedMonthly)
+                if resolvedM.count >= 24 && (resolvedW.count > 360 || bars.count > 1200) {
+                    usedPeriod = .monthly; autoAgg = true; src = resolvedM
+                } else if !resolvedW.isEmpty {
+                    usedPeriod = .weekly; autoAgg = true; src = resolvedW
+                } else {
+                    usedPeriod = .daily; autoAgg = false; src = bars
                 }
-                if !resolvedWeekly.isEmpty {
-                    return (.weekly, true, resolvedWeekly)
-                }
-            } else if window == .y5 || window == .y3 {
-                if !resolvedWeekly.isEmpty && bars.count > 400 {
-                    return (.weekly, true, resolvedWeekly)
-                }
+            } else if (window == .y5 || window == .y3) && !resolvedW.isEmpty && bars.count > 400 {
+                usedPeriod = .weekly; autoAgg = true; src = resolvedW
+            } else {
+                usedPeriod = .daily; autoAgg = false; src = bars
             }
-            return (.daily, false, bars)
         }
-    }
 
-    private var activeSource: [OHLCVBar] { effectivePeriodAndSource.source }
-
-    private var visibleBars: [OHLCVBar] {
-        let src = activeSource
-        guard !src.isEmpty else { return [] }
         let sliced: [OHLCVBar]
         if let days = window.approxDays, let lastDate = src.last?.date {
             let cut = lastDate.addingTimeInterval(-Double(days) * 86400.0)
@@ -105,76 +124,116 @@ struct CandlestickChartView: View {
         } else {
             sliced = src
         }
-        // 保护 120Hz 渲染上限（最多绘制 360 根蜡烛）
-        if sliced.count <= 360 { return sliced }
-        let step = Double(sliced.count - 1) / 359.0
-        var out: [OHLCVBar] = []
-        out.reserveCapacity(360)
-        for i in 0..<360 {
-            let idx = min(sliced.count - 1, Int((Double(i) * step).rounded()))
-            if out.last?.dateStr != sliced[idx].dateStr { out.append(sliced[idx]) }
+
+        // 120Hz 渲染上限：最多绘制 180 根蜡烛（在 iPhone 屏幕宽度下最锐利且帧率恒定满帧）
+        let vis: [OHLCVBar]
+        if sliced.count <= 180 {
+            vis = sliced
+        } else {
+            let step = Double(sliced.count - 1) / 179.0
+            var out: [OHLCVBar] = []
+            out.reserveCapacity(180)
+            for i in 0..<180 {
+                let idx = min(sliced.count - 1, Int((Double(i) * step).rounded()))
+                if out.last?.dateStr != sliced[idx].dateStr { out.append(sliced[idx]) }
+            }
+            if let last = sliced.last, out.last?.dateStr != last.dateStr { out.append(last) }
+            vis = out
         }
-        if let last = sliced.last, out.last?.dateStr != last.dateStr { out.append(last) }
-        return out
-    }
 
-    private var activeBar: OHLCVBar? { scrubbed ?? visibleBars.last }
-    private var closePts: [TimePoint] { activeSource.closePoints() }
+        let startDate = vis.first?.date
+        let closePts = src.closePoints()
+        let ma5 = (showMA5 && startDate != nil) ? closePts.movingAverage(window: 5).filter { $0.date >= (startDate ?? Date.distantFuture) }.renderSampled(maxPoints: 140) : []
+        let ma20 = (showMA20 && startDate != nil) ? closePts.movingAverage(window: 20).filter { $0.date >= (startDate ?? Date.distantFuture) }.renderSampled(maxPoints: 140) : []
+        let ma60 = (showMA60 && startDate != nil) ? closePts.movingAverage(window: 60).filter { $0.date >= (startDate ?? Date.distantFuture) }.renderSampled(maxPoints: 140) : []
+        let boll: [BollingerPoint] = {
+            guard showBoll, let sd = startDate else { return [] }
+            let sub = closePts.bollingerBands(window: 20, k: 2.0).filter { $0.date >= sd }
+            if sub.count <= 120 { return sub }
+            let step = Double(sub.count - 1) / 119.0
+            return (0..<120).map { sub[min(sub.count - 1, Int((Double($0) * step).rounded()))] }
+        }()
 
-    private var ma5Pts: [TimePoint] {
-        guard showMA5, let start = visibleBars.first?.date else { return [] }
-        return closePts.movingAverage(window: 5).filter { $0.date >= start }
-    }
+        let macdAll = startDate.map { sd in src.macdSeries().filter { $0.date >= sd } } ?? []
+        let rsiAll = startDate.map { sd in src.rsiSeries(period: 14).filter { $0.date >= sd } } ?? []
+        let kdjAll = startDate.map { sd in src.kdjSeries(period: 9).filter { $0.date >= sd } } ?? []
 
-    private var ma20Pts: [TimePoint] {
-        guard showMA20, let start = visibleBars.first?.date else { return [] }
-        return closePts.movingAverage(window: 20).filter { $0.date >= start }
-    }
+        // 对齐副图上限至 150 点，避免副图成为渲染瓶颈
+        func capArray<T>(_ arr: [T], maxN: Int) -> [T] {
+            guard arr.count > maxN else { return arr }
+            let step = Double(arr.count - 1) / Double(maxN - 1)
+            return (0..<maxN).map { arr[min(arr.count - 1, Int((Double($0) * step).rounded()))] }
+        }
+        let macdVis = capArray(macdAll, maxN: 140)
+        let rsiVis = rsiAll.renderSampled(maxPoints: 140)
+        let kdjVis = capArray(kdjAll, maxN: 140)
 
-    private var ma60Pts: [TimePoint] {
-        guard showMA60, let start = visibleBars.first?.date else { return [] }
-        return closePts.movingAverage(window: 60).filter { $0.date >= start }
-    }
+        var macdMap: [String: MACDPoint] = [:]
+        macdMap.reserveCapacity(macdAll.count)
+        for m in macdAll { macdMap[m.dateStr] = m }
 
-    private var bollPts: [BollingerPoint] {
-        guard showBoll, let start = visibleBars.first?.date else { return [] }
-        return closePts.bollingerBands(window: 20, k: 2.0).filter { $0.date >= start }
-    }
+        var rsiMap: [String: TimePoint] = [:]
+        rsiMap.reserveCapacity(rsiAll.count)
+        for r in rsiAll { rsiMap[r.dateStr] = r }
 
-    private var macdVisible: [MACDPoint] {
-        guard let start = visibleBars.first?.date else { return [] }
-        return activeSource.macdSeries().filter { $0.date >= start }
-    }
+        var kdjMap: [String: KDJPoint] = [:]
+        kdjMap.reserveCapacity(kdjAll.count)
+        for k in kdjAll { kdjMap[k.dateStr] = k }
 
-    private var rsiVisible: [TimePoint] {
-        guard let start = visibleBars.first?.date else { return [] }
-        return activeSource.rsiSeries(period: 14).filter { $0.date >= start }
-    }
+        var idxMap: [String: Int] = [:]
+        idxMap.reserveCapacity(src.count)
+        for (i, b) in src.enumerated() { idxMap[b.dateStr] = i }
 
-    private var kdjVisible: [KDJPoint] {
-        guard let start = visibleBars.first?.date else { return [] }
-        return activeSource.kdjSeries(period: 9).filter { $0.date >= start }
-    }
-
-    private var hasVolume: Bool { visibleBars.contains { $0.volume > 0 } }
-
-    private var priceDomain: ClosedRange<Double> {
-        var lo = visibleBars.map(\.low).min() ?? 0
-        var hi = visibleBars.map(\.high).max() ?? 1
-        if !bollPts.isEmpty {
-            lo = min(lo, bollPts.map(\.lower).min() ?? lo)
-            hi = max(hi, bollPts.map(\.upper).max() ?? hi)
+        var lo = vis.map(\.low).min() ?? 0
+        var hi = vis.map(\.high).max() ?? 1
+        if !boll.isEmpty {
+            lo = min(lo, boll.map(\.lower).min() ?? lo)
+            hi = max(hi, boll.map(\.upper).max() ?? hi)
         }
         let pad = max((hi - lo) * 0.08, abs(hi) * 0.005, 0.01)
-        return (lo - pad)...(hi + pad)
+
+        cache = KlineRenderCache(
+            usedPeriod: usedPeriod,
+            autoAggregated: autoAgg,
+            source: src,
+            visibleBars: vis,
+            ma5Pts: ma5,
+            ma20Pts: ma20,
+            ma60Pts: ma60,
+            bollPts: boll,
+            macdVisible: macdVis,
+            rsiVisible: rsiVis,
+            kdjVisible: kdjVis,
+            macdByDate: macdMap,
+            rsiByDate: rsiMap,
+            kdjByDate: kdjMap,
+            sourceIndexByDate: idxMap,
+            priceDomain: (lo - pad)...(hi + pad),
+            hasVolume: vis.contains { $0.volume > 0 },
+            earliest: resolvedM.first?.dateStr ?? resolvedW.first?.dateStr ?? bars.first?.dateStr ?? "",
+            latest: bars.last?.dateStr ?? resolvedW.last?.dateStr ?? ""
+        )
     }
+
+    private var activeSource: [OHLCVBar] { cache.source }
+    private var visibleBars: [OHLCVBar] { cache.visibleBars }
+    private var activeBar: OHLCVBar? { scrubbed ?? visibleBars.last }
+    private var ma5Pts: [TimePoint] { cache.ma5Pts }
+    private var ma20Pts: [TimePoint] { cache.ma20Pts }
+    private var ma60Pts: [TimePoint] { cache.ma60Pts }
+    private var bollPts: [BollingerPoint] { cache.bollPts }
+    private var macdVisible: [MACDPoint] { cache.macdVisible }
+    private var rsiVisible: [TimePoint] { cache.rsiVisible }
+    private var kdjVisible: [KDJPoint] { cache.kdjVisible }
+    private var hasVolume: Bool { cache.hasVolume }
+    private var priceDomain: ClosedRange<Double> { cache.priceDomain }
 
     private var candleWidth: CGFloat {
         let cnt = visibleBars.count
         if cnt <= 45 { return 6.0 }
-        if cnt <= 95 { return 3.4 }
-        if cnt <= 180 { return 2.1 }
-        return 1.35
+        if cnt <= 95 { return 3.6 }
+        if cnt <= 140 { return 2.4 }
+        return 1.8
     }
 
     private func pctChangeForActive(_ bar: OHLCVBar) -> Double? {
@@ -186,10 +245,22 @@ struct CandlestickChartView: View {
         return (bar.close / prev - 1.0) * 100.0
     }
 
+    private func nearestBar(to target: Date, in list: [OHLCVBar]) -> OHLCVBar? {
+        guard !list.isEmpty else { return nil }
+        var lo = 0, hi = list.count - 1
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if list[mid].date < target { lo = mid + 1 } else { hi = mid }
+        }
+        if lo > 0 && abs(list[lo - 1].date.timeIntervalSince(target)) < abs(list[lo].date.timeIntervalSince(target)) {
+            return list[lo - 1]
+        }
+        return list[lo]
+    }
+
     var body: some View {
-        let eff = effectivePeriodAndSource
-        let earliest = resolvedMonthly.first?.dateStr ?? resolvedWeekly.first?.dateStr ?? bars.first?.dateStr ?? ""
-        let latest = bars.last?.dateStr ?? resolvedWeekly.last?.dateStr ?? ""
+        let earliest = cache.earliest
+        let latest = cache.latest
 
         VStack(alignment: .leading, spacing: 10) {
             // 0. 日K / 周K / 月K 周期栏 + 全历史跨度徽章
@@ -238,9 +309,9 @@ struct CandlestickChartView: View {
                         ohlcChip("高", Fmt.num(b.high, digits: digits), theme.upRed)
                         ohlcChip("低", Fmt.num(b.low, digits: digits), theme.downGreen)
                         if b.volume > 0 { ohlcChip("量", formatVol(b.volume)) }
-                        if eff.autoAggregated {
+                        if cache.autoAggregated {
                             Spacer()
-                            Text("自动\(eff.used.rawValue)聚合")
+                            Text("自动\(cache.usedPeriod.rawValue)聚合")
                                 .font(.system(size: 9.5, weight: .bold))
                                 .foregroundStyle(theme.blue)
                         }
@@ -299,15 +370,6 @@ struct CandlestickChartView: View {
                     LineMark(x: .value("D", pt.date), y: .value("MA60", pt.value), series: .value("S", "MA60"))
                         .lineStyle(StrokeStyle(lineWidth: 1.25)).foregroundStyle(theme.purple)
                 }
-
-                if let sel = scrubbed {
-                    RuleMark(x: .value("选中", sel.date))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        .foregroundStyle(theme.accent)
-                    RuleMark(y: .value("收盘", sel.close))
-                        .lineStyle(StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
-                        .foregroundStyle(theme.inkMuted.opacity(0.6))
-                }
             }
             .chartYScale(domain: priceDomain)
             .chartXAxis {
@@ -323,32 +385,52 @@ struct CandlestickChartView: View {
             }
             .chartOverlay { proxy in
                 GeometryReader { geo in
-                    ChartScrubOverlay(
-                        onBegin: { _ in
-                            isScrubbing = true
-                            RadarHaptics.medium()
-                        },
-                        onChange: { loc in
+                    ZStack {
+                        if let sel = scrubbed {
                             let plot = geo[proxy.plotAreaFrame]
-                            let x = min(max(loc.x - plot.origin.x, 0), plot.width)
-                            if let d: Date = proxy.value(atX: x) {
-                                let vis = visibleBars
-                                if let best = vis.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
+                            if let px = proxy.position(forX: sel.date),
+                               let py = proxy.position(forY: sel.close) {
+                                let sx = plot.origin.x + px
+                                let sy = plot.origin.y + py
+                                Canvas { ctx, _ in
+                                    var vLine = Path()
+                                    vLine.move(to: CGPoint(x: sx, y: plot.minY))
+                                    vLine.addLine(to: CGPoint(x: sx, y: plot.maxY))
+                                    ctx.stroke(vLine, with: .color(theme.accent), style: StrokeStyle(lineWidth: 1.0, dash: [3, 3]))
+
+                                    var hLine = Path()
+                                    hLine.move(to: CGPoint(x: plot.minX, y: sy))
+                                    hLine.addLine(to: CGPoint(x: plot.maxX, y: sy))
+                                    ctx.stroke(hLine, with: .color(theme.inkMuted.opacity(0.6)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+                                }
+                                .allowsHitTesting(false)
+                            }
+                        }
+
+                        ChartScrubOverlay(
+                            onBegin: { _ in
+                                isScrubbing = true
+                                RadarHaptics.medium()
+                            },
+                            onChange: { loc in
+                                let plot = geo[proxy.plotAreaFrame]
+                                let x = min(max(loc.x - plot.origin.x, 0), plot.width)
+                                if let d: Date = proxy.value(atX: x),
+                                   let best = nearestBar(to: d, in: visibleBars) {
                                     if best.dateStr != lastHapticDate {
                                         lastHapticDate = best.dateStr
                                         RadarHaptics.selection()
                                     }
                                     scrubbed = best
-                                    scrubIdxInSource = activeSource.firstIndex(where: { $0.dateStr == best.dateStr })
+                                    scrubIdxInSource = cache.sourceIndexByDate[best.dateStr]
                                 }
-                            }
-                        },
-                        onEnd: { isScrubbing = false; scrubbed = nil; scrubIdxInSource = nil; lastHapticDate = "" }
-                    )
+                            },
+                            onEnd: { isScrubbing = false; scrubbed = nil; scrubIdxInSource = nil; lastHapticDate = "" }
+                        )
+                    }
                 }
             }
             .frame(height: 225)
-            .chartReveal(trigger: "\(period.rawValue)_\(window.rawValue)")
 
             // 4. 同步副图指标（VOL / MACD / RSI-14 / KDJ）
             VStack(alignment: .leading, spacing: 6) {
@@ -362,9 +444,6 @@ struct CandlestickChartView: View {
                 }
                 subIndicatorChart
                     .frame(height: 92)
-                    .id(subPanel)
-                    .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .center)))
-                    .animation(RadarMotion.snappy, value: subPanel)
             }
             .padding(10)
             .liquidGlassInset(cornerRadius: 14)
@@ -375,20 +454,28 @@ struct CandlestickChartView: View {
                 selection: $window
             )
         }
-        .onChange(of: window) { _ in scrubbed = nil; isScrubbing = false }
-        .onChange(of: period) { _ in scrubbed = nil; isScrubbing = false }
+        .onAppear {
+            if cache.visibleBars.isEmpty && !bars.isEmpty {
+                rebuildKlineCache()
+            }
+        }
+        .onChange(of: cacheSignature) { _ in
+            rebuildKlineCache()
+        }
+        .onChange(of: window) { _ in scrubbed = nil; scrubIdxInSource = nil; isScrubbing = false }
+        .onChange(of: period) { _ in scrubbed = nil; scrubIdxInSource = nil; isScrubbing = false }
     }
 
     @ViewBuilder
     private var subReadoutText: some View {
-        if subPanel == 1, let m = (scrubbed.flatMap { sb in macdVisible.first { $0.dateStr == sb.dateStr } } ?? macdVisible.last) {
+        if subPanel == 1, let m = (scrubbed.flatMap { cache.macdByDate[$0.dateStr] } ?? macdVisible.last) {
             Text("DIF \(Fmt.num(m.dif, digits: 2))  DEA \(Fmt.num(m.dea, digits: 2))")
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkSecondary).lineLimit(1)
-        } else if subPanel == 2, let r = (scrubbed.flatMap { sb in rsiVisible.first { $0.dateStr == sb.dateStr } } ?? rsiVisible.last) {
+        } else if subPanel == 2, let r = (scrubbed.flatMap { cache.rsiByDate[$0.dateStr] } ?? rsiVisible.last) {
             let col = r.value >= 70 ? theme.rawRed : (r.value <= 30 ? theme.rawGreen : theme.purple)
             Text("RSI(14) \(Fmt.num(r.value, digits: 1))")
                 .font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(col)
-        } else if subPanel == 3, let k = (scrubbed.flatMap { sb in kdjVisible.first { $0.dateStr == sb.dateStr } } ?? kdjVisible.last) {
+        } else if subPanel == 3, let k = (scrubbed.flatMap { cache.kdjByDate[$0.dateStr] } ?? kdjVisible.last) {
             Text("K \(Fmt.num(k.k, digits: 0)) D \(Fmt.num(k.d, digits: 0)) J \(Fmt.num(k.j, digits: 0))")
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkSecondary)
         } else if subPanel == 0, let b = activeBar {
@@ -482,7 +569,6 @@ struct CandlestickChartView: View {
                         Capsule()
                             .fill(theme.accent)
                             .matchedGeometryEffect(id: "kSubPill", in: subNS)
-                            .shadow(color: theme.accent.opacity(0.32), radius: 5, x: 0, y: 1)
                     } else {
                         Capsule().fill(theme.cardSecondary)
                     }

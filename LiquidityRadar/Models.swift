@@ -633,100 +633,8 @@ extension Array where Element == OHLCVBar {
         return out
     }
 
-    func atrValue(period: Int = 14) -> Double {
-        guard count >= 2 else { return (last?.close ?? 0) * 0.025 }
-        let n = count
-        var trs: [Double] = []
-        trs.reserveCapacity(n - 1)
-        for i in 1..<n {
-            let h = self[i].high, l = self[i].low, pc = self[i - 1].close
-            trs.append(Swift.max(h - l, Swift.max(abs(h - pc), abs(l - pc))))
-        }
-        let p = Swift.min(period, trs.count)
-        guard p > 0 else { return 0 }
-        var atr = trs.prefix(p).reduce(0, +) / Double(p)
-        for i in p..<trs.count {
-            atr = (atr * Double(p - 1) + trs[i]) / Double(p)
-        }
-        return atr
-    }
-
-    func adxSeries(period: Int = 14) -> (adx: Double, plusDI: Double, minusDI: Double) {
-        guard count > period * 2 else { return (20.0, 20.0, 20.0) }
-        var trList: [Double] = []
-        var plusDM: [Double] = []
-        var minusDM: [Double] = []
-        for i in 1..<count {
-            let upMove = self[i].high - self[i - 1].high
-            let downMove = self[i - 1].low - self[i].low
-            let pDM = (upMove > downMove && upMove > 0) ? upMove : 0.0
-            let mDM = (downMove > upMove && downMove > 0) ? downMove : 0.0
-            let tr = Swift.max(self[i].high - self[i].low, Swift.max(abs(self[i].high - self[i - 1].close), abs(self[i].low - self[i - 1].close)))
-            trList.append(tr); plusDM.append(pDM); minusDM.append(mDM)
-        }
-        var smTR = trList.prefix(period).reduce(0, +)
-        var smPlus = plusDM.prefix(period).reduce(0, +)
-        var smMinus = minusDM.prefix(period).reduce(0, +)
-        var dxValues: [Double] = []
-        var lastPDI = 20.0, lastMDI = 20.0
-        for i in period..<trList.count {
-            smTR = smTR - (smTR / Double(period)) + trList[i]
-            smPlus = smPlus - (smPlus / Double(period)) + plusDM[i]
-            smMinus = smMinus - (smMinus / Double(period)) + minusDM[i]
-            let pDI = smTR > 1e-9 ? (100.0 * smPlus / smTR) : 0.0
-            let mDI = smTR > 1e-9 ? (100.0 * smMinus / smTR) : 0.0
-            let denom = pDI + mDI
-            let dx = denom > 1e-9 ? (100.0 * abs(pDI - mDI) / denom) : 0.0
-            dxValues.append(dx)
-            lastPDI = pDI; lastMDI = mDI
-        }
-        guard dxValues.count >= period else { return (dxValues.last ?? 20.0, lastPDI, lastMDI) }
-        var adx = dxValues.prefix(period).reduce(0, +) / Double(period)
-        for i in period..<dxValues.count {
-            adx = (adx * Double(period - 1) + dxValues[i]) / Double(period)
-        }
-        return (adx, lastPDI, lastMDI)
-    }
-
-    func mfiValue(period: Int = 14) -> Double {
-        guard count > period else { return 50.0 }
-        let slice = Array(suffix(period + 1))
-        var posFlow = 0.0, negFlow = 0.0
-        for i in 1..<slice.count {
-            let tpCur = (slice[i].high + slice[i].low + slice[i].close) / 3.0
-            let tpPrev = (slice[i - 1].high + slice[i - 1].low + slice[i - 1].close) / 3.0
-            let vol = Swift.max(slice[i].volume, 0)
-            let mf = tpCur * vol
-            if tpCur > tpPrev { posFlow += mf }
-            else if tpCur < tpPrev { negFlow += mf }
-        }
-        if posFlow + negFlow <= 1e-9 { return 50.0 }
-        if negFlow <= 1e-9 { return 95.0 }
-        let ratio = posFlow / negFlow
-        return 100.0 - (100.0 / (1.0 + ratio))
-    }
-
-    func obvTrendSlope(window: Int = 20) -> (slopeNorm: Double, confirmsPrice: Bool) {
-        guard count >= window + 2 else { return (0, true) }
-        let tail = Array(suffix(window + 1))
-        var obv: [Double] = [0.0]
-        for i in 1..<tail.count {
-            let prev = obv[i - 1]
-            let v = Swift.max(tail[i].volume, 0)
-            if tail[i].close > tail[i - 1].close { obv.append(prev + v) }
-            else if tail[i].close < tail[i - 1].close { obv.append(prev - v) }
-            else { obv.append(prev) }
-        }
-        let avgVol = Swift.max(1.0, tail.map(\.volume).reduce(0, +) / Double(tail.count))
-        let obvChg = (obv.last ?? 0) - (obv.first ?? 0)
-        let norm = obvChg / (avgVol * Double(window))
-        let priceUp = (tail.last?.close ?? 0) >= (tail.first?.close ?? 0)
-        let confirms = (priceUp && norm >= -0.05) || (!priceUp && norm <= 0.05)
-        return (norm, confirms)
-    }
-
-    func bollingerStats(window: Int = 20, k: Double = 2.0) -> (percentB: Double, bandwidthPct: Double, isSqueeze: Bool) {
-        guard window > 0, count >= window else { return (0.5, 10.0, false) }
+    func bollingerStats(window: Int = 20, k: Double = 2.0) -> (percentB: Double, bandwidthPct: Double) {
+        guard window > 0, count >= window else { return (0.5, 0) }
         let tail: [Double] = suffix(window).map { $0.close }
         let denom = Double(window)
         let mean: Double = tail.reduce(0.0, +) / denom
@@ -742,7 +650,7 @@ extension Array where Element == OHLCVBar {
         let bandWidth: Double = upper - lower
         let pctB: Double = bandWidth > 1e-9 ? ((cur - lower) / bandWidth) : 0.5
         let bw: Double = mean > 1e-9 ? (bandWidth / mean * 100.0) : 10.0
-        return (pctB, bw, bw <= 6.5)
+        return (pctB, bw)
     }
 
     func linearRegressionTrend(window: Int = 20) -> (slopePctPerDay: Double, rSquared: Double) {
@@ -765,60 +673,7 @@ extension Array where Element == OHLCVBar {
         return ((slope / meanY) * 100.0, r2)
     }
 
-    func detectDivergence() -> String? {
-        guard count >= 45 else { return nil }
-        let tail = Array(suffix(Swift.min(60, count)))
-        let rsis = tail.rsiSeries(period: 14)
-        guard rsis.count >= 25 else { return nil }
-        let rsiMap = Dictionary(rsis.map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, new in new })
-        let mid = tail.count / 2
-        let left = Array(tail[0..<mid])
-        let right = Array(tail[mid..<tail.count])
-        guard let lh = left.max(by: { $0.high < $1.high }),
-              let rh = right.max(by: { $0.high < $1.high }),
-              let ll = left.min(by: { $0.low < $1.low }),
-              let rl = right.min(by: { $0.low < $1.low }) else { return nil }
-        if rh.high > lh.high * 1.015,
-           let r1 = rsiMap[lh.dateStr], let r2 = rsiMap[rh.dateStr],
-           r1 >= 62, r2 < r1 - 5.0 {
-            return "RSI 顶背离预警（价格新高但动能走弱）"
-        }
-        if rl.low < ll.low * 0.985,
-           let r1 = rsiMap[ll.dateStr], let r2 = rsiMap[rl.dateStr],
-           r1 <= 38, r2 > r1 + 5.0 {
-            return "RSI 底背离信号（价格新低但动能企稳回升）"
-        }
-        return nil
-    }
 
-    func detectCandlestickPattern() -> String? {
-        guard count >= 22 else { return nil }
-        let cur = self[count - 1]
-        let prev = self[count - 2]
-        let body = abs(cur.close - cur.open)
-        let range = Swift.max(cur.high - cur.low, 1e-6)
-        let lowerShadow = Swift.min(cur.open, cur.close) - cur.low
-        let upperShadow = cur.high - Swift.max(cur.open, cur.close)
-        let avgVol = suffix(20).map(\.volume).reduce(0, +) / 20.0
-        let high20 = self[(count - 21)..<(count - 1)].map(\.high).max() ?? cur.high
-
-        if cur.close > high20 && cur.volume > avgVol * 1.35 && cur.isUp {
-            return "放量突破 20 日新高"
-        }
-        if cur.isUp && !prev.isUp && cur.close > prev.open && cur.open <= prev.close && body > abs(prev.close - prev.open) * 1.1 {
-            return "看涨吞没反转"
-        }
-        if !cur.isUp && prev.isUp && cur.close < prev.open && cur.open >= prev.close && body > abs(prev.close - prev.open) * 1.1 {
-            return "看跌吞没警示"
-        }
-        if lowerShadow > body * 2.1 && upperShadow < range * 0.22 && body / range < 0.35 {
-            return "长下影锤子线承接"
-        }
-        if upperShadow > body * 2.1 && lowerShadow < range * 0.22 && body / range < 0.35 {
-            return "长上影流星线遇阻"
-        }
-        return nil
-    }
 }
 
 struct CNEconomyPack: Codable {

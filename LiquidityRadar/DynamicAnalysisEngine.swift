@@ -36,26 +36,17 @@ struct StockRiskSnapshot {
 }
 
 struct StockDynamicReport {
+    let technical: QuantTechDiagnosis?
     let totalScore: Int
     let stance: String
     let stanceTone: Int // 1=多, 0=中, -1=空
     let dimensions: [AnalysisDimension]
-    let supportPrice: Double
-    let resistancePrice: Double
-    let ma20: Double
-    let ma60: Double
-    let rsi14: Double
-    let macdSignal: String
     let forwardPE: Double?
     let targetUpsidePct: Double?
     let highlights: [String]
     let riskBadges: [RiskAlertBadge]
     let executiveVerdict: String
     let updatedTag: String
-    // v11.0 机构级深度增强字段（ATR动态止损 / 行业相对估值 / 杜邦现金流 / 盈利加速度 / 建议仓位）
-    var stopLossPrice: Double = 0
-    var volRatio5d: Double = 1.0
-    var suggestedMaxPosPct: Int = 10
     var industryRelativeText: String? = nil
     var dupontCashflowText: String? = nil
     var profitAccelText: String? = nil
@@ -110,40 +101,31 @@ struct IndexDriverReport {
     let factors: [IndexDriverFactor]
 }
 
-struct QuantTechFactor: Identifiable, Hashable {
+struct QuantTechFactor: Identifiable {
     let id: String
-    let name: String
     let reading: String
-    let score: Int      // 0...100
-    let signal: String
-    let tone: Int       // 1=多, 0=中, -1=空
+    let score: Int
+    let weight: Double
+    var impact: Double { Double(score - 50) * weight }
 }
 
-/// 机构级自适应量化技术面诊断报告（ADX 状态机 + EMA 均线束 + MACD + Wilder RSI/KDJ + OBV/MFI + 线性回归 R² + 背离形态 + ATR 止损）
 struct QuantTechDiagnosis {
-    let score: Int
-    let regimeLabel: String     // 强趋势多头 / 强趋势空头 / 震荡箱体 / 布林挤压变盘
-    let signalTag: String
-    let tone: Int               // 1 / 0 / -1
-    let adx14: Double
-    let plusDI: Double
-    let minusDI: Double
-    let rsi14: Double
-    let mfi14: Double
-    let macdHist: Double
-    let atr14: Double
-    let atrPct: Double
-    let bollPctB: Double
-    let bollSqueeze: Bool
-    let regSlopePct: Double
-    let regR2: Double
-    let pivotSupport: Double
-    let pivotResistance: Double
-    let stopLossPrice: Double
-    let divergenceAlert: String?
-    let candlePattern: String?
+    let bars: [OHLCVBar]
+    let date: String
+    let count: Int
+    let rejected: Int
+    let price: Double
+    let point: TechnicalReading
+    let regime: String
+    let bandwidthRank: Double?
     let factors: [QuantTechFactor]
-    let playbook: String
+    let history: SignalHistory
+    let returns: [Double?]
+    let summary: String
+    var riskLine: Double? {
+        let line = price - 2 * point.wilder.atr
+        return line > 0 && line < price ? line : nil
+    }
 }
 
 struct ValuationDynamicReport {
@@ -259,186 +241,47 @@ extension UniverseDB {
 
 enum DynamicAnalysisEngine {
 
-    // MARK: 0. 机构级自适应多因子量化技术面诊断引擎（ADX 趋势/震荡状态机）
-    static func computeInstitutionalTech(bars: [OHLCVBar], livePrice: Double? = nil) -> QuantTechDiagnosis? {
-        guard bars.count >= 25 else { return nil }
-        let px = (livePrice ?? 0) > 0 ? (livePrice ?? bars[bars.count - 1].close) : bars[bars.count - 1].close
-        guard px > 0 else { return nil }
+    // Day bars only. A live tick without contemporaneous high/low/volume cannot replace a bar.
+    static func computeInstitutionalTech(bars raw: [OHLCVBar]) -> QuantTechDiagnosis? {
+        technicalReport(clean: raw.researchBars(), sourceCount: raw.count)
+    }
 
-        let e5 = bars.emaSeries(period: 5).last ?? px
-        let e10 = bars.emaSeries(period: 10).last ?? px
-        let e20 = bars.emaSeries(period: 20).last ?? px
-        let e60 = bars.emaSeries(period: 60).last ?? e20
-        let e120 = bars.emaSeries(period: min(120, bars.count)).last ?? e60
-
-        let (adx, pDI, mDI) = bars.adxSeries(period: 14)
-        let atr = bars.atrValue(period: 14)
-        let atrPct = (atr / px) * 100.0
-        let rsi14 = bars.rsiSeries(period: 14).last?.value ?? 50.0
-        let kdjLast = bars.kdjSeries(period: 9).last
-        let macdList = bars.macdSeries()
-        let macdCur = macdList.last
-        let macdPrev = macdList.count >= 2 ? macdList[macdList.count - 2] : macdCur
-        let macdHist = macdCur?.hist ?? 0
-        let mfi14 = bars.mfiValue(period: 14)
-        let obv = bars.obvTrendSlope(window: 20)
-        let boll = bars.bollingerStats(window: 20, k: 2.0)
-        let reg = bars.linearRegressionTrend(window: 20)
-        let divAlert = bars.detectDivergence()
-        let pattern = bars.detectCandlestickPattern()
-
-        // 1) EMA 均线束排列评分
-        var emaScore = 50
-        if px > e5 { emaScore += 6 } else { emaScore -= 6 }
-        if px > e20 { emaScore += 12 } else { emaScore -= 12 }
-        if px > e60 { emaScore += 12 } else { emaScore -= 10 }
-        if e5 > e10 && e10 > e20 { emaScore += 10 }
-        else if e5 < e10 && e10 < e20 { emaScore -= 10 }
-        if e20 > e60 && e60 >= e120 * 0.99 { emaScore += 8 }
-        else if e20 < e60 && e60 < e120 { emaScore -= 8 }
-        emaScore = min(max(emaScore, 8), 96)
-
-        // 2) ADX 趋势状态识别 + 方向得分
-        let isTrending = adx >= 25.0
-        let isRanging = adx < 20.0
-        var trendDirScore = 50
-        if pDI > mDI {
-            trendDirScore += Int(min(38.0, (pDI - mDI) * 1.4 + (isTrending ? 10.0 : 0.0)))
-        } else {
-            trendDirScore -= Int(min(38.0, (mDI - pDI) * 1.4 + (isTrending ? 10.0 : 0.0)))
-        }
-        if reg.rSquared >= 0.55 {
-            trendDirScore += reg.slopePctPerDay > 0 ? 8 : -8
-        }
-        trendDirScore = min(max(trendDirScore, 8), 96)
-
-        // 3) MACD 动量与加速得分
-        var macdScore = 50
-        if let cur = macdCur {
-            if cur.dif > cur.dea { macdScore += 18 } else { macdScore -= 18 }
-            if cur.dif > 0 { macdScore += 10 } else { macdScore -= 8 }
-            if let prev = macdPrev {
-                if cur.hist > prev.hist { macdScore += 12 } else { macdScore -= 10 }
-                if cur.hist > 0 && prev.hist <= 0 { macdScore += 10 }
-                if cur.hist < 0 && prev.hist >= 0 { macdScore -= 10 }
-            }
-        }
-        macdScore = min(max(macdScore, 8), 96)
-
-        // 4) 震荡指标均值回归得分（趋势市降权，震荡市主权）
-        var oscScore = 50
-        if isRanging {
-            if rsi14 <= 32 { oscScore += 28 }
-            else if rsi14 <= 42 { oscScore += 14 }
-            else if rsi14 >= 72 { oscScore -= 26 }
-            else if rsi14 >= 62 { oscScore -= 12 }
-            if boll.percentB <= 0.15 { oscScore += 16 }
-            else if boll.percentB >= 0.88 { oscScore -= 16 }
-        } else {
-            // 趋势市：RSI 50-72 属于健康强势，只有 >82 才警惕短线过热
-            if rsi14 >= 50 && rsi14 <= 75 { oscScore += 14 }
-            else if rsi14 > 82 { oscScore -= 12 }
-            else if rsi14 < 30 { oscScore += 16 }
-            else if rsi14 < 45 { oscScore -= 12 }
-        }
-        if let kdj = kdjLast {
-            if kdj.j < 15 { oscScore += 8 }
-            else if kdj.j > 95 && isRanging { oscScore -= 8 }
-        }
-        oscScore = min(max(oscScore, 8), 96)
-
-        // 5) OBV + MFI 量价资金确认得分
-        var volScore = 50
-        if mfi14 >= 55 && mfi14 <= 80 { volScore += 14 }
-        else if mfi14 <= 25 { volScore += 16 }
-        else if mfi14 >= 85 { volScore -= 10 }
-        else if mfi14 < 42 { volScore -= 12 }
-        if obv.slopeNorm > 0.08 { volScore += 16 }
-        else if obv.slopeNorm < -0.08 { volScore -= 16 }
-        if !obv.confirmsPrice { volScore -= 8 }
-        volScore = min(max(volScore, 10), 96)
-
-        // 6) 背离与 K 线形态加成
-        var structScore = 52
-        if let d = divAlert {
-            structScore += d.contains("底背离") ? 24 : -24
-        }
-        if let p = pattern {
-            if p.contains("突破") || p.contains("看涨") || p.contains("锤子") { structScore += 16 }
-            else if p.contains("看跌") || p.contains("流星") { structScore -= 16 }
-        }
-        structScore = min(max(structScore, 12), 96)
-
-        // 自适应市场状态加权合成（核心机构算法！）
-        let compositeRaw: Double
-        if isTrending {
-            compositeRaw = Double(emaScore) * 0.30 + Double(trendDirScore) * 0.25 + Double(macdScore) * 0.20 + Double(volScore) * 0.15 + Double(oscScore) * 0.05 + Double(structScore) * 0.05
-        } else if isRanging {
-            compositeRaw = Double(oscScore) * 0.32 + Double(structScore) * 0.20 + Double(volScore) * 0.18 + Double(emaScore) * 0.15 + Double(macdScore) * 0.15
-        } else {
-            compositeRaw = Double(emaScore) * 0.24 + Double(macdScore) * 0.22 + Double(trendDirScore) * 0.18 + Double(volScore) * 0.16 + Double(oscScore) * 0.12 + Double(structScore) * 0.08
-        }
-        let score = min(max(Int(compositeRaw.rounded()), 10), 96)
-
-        let regimeLabel: String = {
-            if boll.isSqueeze { return "布林收口变盘挤压" }
-            if isTrending { return pDI >= mDI ? "强趋势多头 (ADX \(Fmt.num(adx, digits: 0)))" : "强趋势空头 (ADX \(Fmt.num(adx, digits: 0)))" }
-            if isRanging { return "箱体震荡市 (ADX \(Fmt.num(adx, digits: 0)))" }
-            return "趋势酝酿期 (ADX \(Fmt.num(adx, digits: 0)))"
-        }()
-
-        let (sigTag, tone): (String, Int) = {
-            if score >= 74 { return ("机构多头共振", 1) }
-            if score >= 60 { return ("趋势偏多占优", 1) }
-            if score <= 30 { return ("空头破位防守", -1) }
-            if score <= 42 { return ("弱势承压观察", -1) }
-            return ("多空平衡震荡", 0)
-        }()
-
-        // Pivot 枢轴支撑/压力 + 2×ATR 动态止损
-        let recent20 = bars.suffix(min(20, bars.count))
-        let recent60 = bars.suffix(min(60, bars.count))
-        let hi20 = recent20.map(\.high).max() ?? px * 1.05
-        let lo20 = recent20.map(\.low).min() ?? px * 0.95
-        let pivot = (hi20 + lo20 + px) / 3.0
-        let pivotSup = min(lo20, max(px * 0.88, 2.0 * pivot - hi20))
-        let pivotRes = max(recent60.map(\.high).max() ?? hi20, 2.0 * pivot - lo20)
-        let stopLoss = max(px * 0.85, min(pivotSup * 0.99, px - 2.0 * atr))
-
-        let factors: [QuantTechFactor] = [
-            QuantTechFactor(id: "ema", name: "EMA 均线束", reading: px > e20 ? "站上EMA20" : "弱于EMA20", score: emaScore, signal: e5 > e20 && e20 > e60 ? "多头排列" : (e5 < e20 && e20 < e60 ? "空头排列" : "均线缠绕"), tone: emaScore >= 60 ? 1 : (emaScore <= 40 ? -1 : 0)),
-            QuantTechFactor(id: "adx", name: "ADX 趋势强度", reading: "ADX \(Fmt.num(adx, digits: 1)) · R² \(Fmt.num(reg.rSquared, digits: 2))", score: trendDirScore, signal: pDI >= mDI ? "+DI主导" : "-DI主导", tone: trendDirScore >= 60 ? 1 : (trendDirScore <= 40 ? -1 : 0)),
-            QuantTechFactor(id: "macd", name: "MACD 动量", reading: "柱 \(Fmt.signed(macdHist, digits: 2))", score: macdScore, signal: macdHist > 0 ? "多头红柱" : "空头绿柱", tone: macdScore >= 60 ? 1 : (macdScore <= 40 ? -1 : 0)),
-            QuantTechFactor(id: "osc", name: "RSI / 布林%B", reading: "RSI \(Fmt.num(rsi14, digits: 1)) · %B \(Fmt.num(boll.percentB * 100, digits: 0))%", score: oscScore, signal: rsi14 <= 32 ? "超卖区" : (rsi14 >= 72 ? "偏热区" : "中性区"), tone: oscScore >= 60 ? 1 : (oscScore <= 40 ? -1 : 0)),
-            QuantTechFactor(id: "vol", name: "OBV / MFI 量价", reading: "MFI \(Fmt.num(mfi14, digits: 0))", score: volScore, signal: obv.confirmsPrice ? "量价配合" : "量价背离", tone: volScore >= 60 ? 1 : (volScore <= 40 ? -1 : 0)),
-            QuantTechFactor(id: "pat", name: "背离与形态", reading: divAlert ?? pattern ?? "常态结构", score: structScore, signal: structScore >= 65 ? "看涨共振" : (structScore <= 40 ? "顶部警惕" : "无异动"), tone: structScore >= 60 ? 1 : (structScore <= 42 ? -1 : 0))
+    private static func technicalReport(clean bars: [OHLCVBar], sourceCount: Int) -> QuantTechDiagnosis? {
+        guard bars.count >= QuantResearch.minimum, let last = bars.last else { return nil }
+        let research = QuantResearch(clean: bars, wilder: bars.wilder())
+        guard let p = research.readings[bars.count-1], let adx = p.wilder.adx else { return nil }
+        let regime = adx <= 18 ? "区间震荡" : (adx >= 30 ? "趋势主导" : "趋势过渡")
+        let widths = research.readings.dropLast().suffix(252).compactMap { $0?.bandwidth }
+        let rank: Double? = widths.count >= 60
+            ? 100 * Double(widths.filter { $0 <= p.bandwidth }.count) / Double(widths.count) : nil
+        let price = last.close
+        let names = ["EMA 均线", "方向与强度", "MACD 动量", "RSI 与布林", "量价确认", "背离与形态"]
+        let precision = price < 10 ? 4 : 2
+        let events = [p.divergence, p.pattern].compactMap { $0 }.joined(separator: " · ")
+        let volume = p.mfi == nil ? "近 20 日量能不全或无方向资金流，已排除"
+            : "MFI \(Fmt.num(p.mfi, digits: 1)) · OBV 净量比 \(Fmt.signed(100*p.obv, digits: 1, suffix: "%"))"
+        let readings = [
+            "EMA20 \(Fmt.num(p.ema20, digits: precision)) · 乖离 \(Fmt.signed((price/p.ema20-1)*100, digits: 1, suffix: "%"))",
+            "+DI \(Fmt.num(p.wilder.plus, digits: 1)) · −DI \(Fmt.num(p.wilder.minus, digits: 1)) · R² \(Fmt.num(p.r2))",
+            "柱值 \(Fmt.signed(p.hist, digits: precision)) · 12 / 26 / 9",
+            "RSI \(Fmt.num(p.rsi, digits: 1)) · %B \(Fmt.num(p.percentB*100, digits: 1))%",
+            volume, events.isEmpty ? "暂无已确认背离或典型形态" : events
         ]
-
-        let playbook: String = {
-            if boll.isSqueeze {
-                return "布林带宽度收窄至 \(Fmt.num(boll.bandwidthPct, digits: 1))% 进入变盘临界，重点观察放量突破 \(Fmt.num(hi20, digits: 2)) 或跌破 \(Fmt.num(lo20, digits: 2)) 的方向选择。"
-            }
-            if isTrending && pDI > mDI && score >= 62 {
-                return "强趋势多头市（ADX \(Fmt.num(adx, digits: 1))，R² \(Fmt.num(reg.rSquared, digits: 2))）：顺势持有为主，回踩 EMA20（\(Fmt.num(e20, digits: 2))）低吸，2×ATR 动态保护止损位 \(Fmt.num(stopLoss, digits: 2))。"
-            }
-            if isRanging {
-                return "震荡箱体市（ADX \(Fmt.num(adx, digits: 1)) < 20）：切忌追涨杀跌，围绕支撑 \(Fmt.num(pivotSup, digits: 2)) 与压力 \(Fmt.num(pivotRes, digits: 2)) 高抛低吸，破 \(Fmt.num(stopLoss, digits: 2)) 防守。"
-            }
-            if score <= 40 {
-                return "空头结构承压：等待放量重返 EMA20（\(Fmt.num(e20, digits: 2))）或底背离确认后再左侧试探，严控仓位防跌破 \(Fmt.num(stopLoss, digits: 2))。"
-            }
-            return "多空拉锯均衡：结合 2×ATR 止损位 \(Fmt.num(stopLoss, digits: 2)) 与支撑 \(Fmt.num(pivotSup, digits: 2)) 分批应对，上行压力关注 \(Fmt.num(pivotRes, digits: 2))。"
-        }()
-
-        return QuantTechDiagnosis(
-            score: score, regimeLabel: regimeLabel, signalTag: sigTag, tone: tone,
-            adx14: adx, plusDI: pDI, minusDI: mDI, rsi14: rsi14, mfi14: mfi14,
-            macdHist: macdHist, atr14: atr, atrPct: atrPct,
-            bollPctB: boll.percentB, bollSqueeze: boll.isSqueeze,
-            regSlopePct: reg.slopePctPerDay, regR2: reg.rSquared,
-            pivotSupport: pivotSup, pivotResistance: pivotRes, stopLossPrice: stopLoss,
-            divergenceAlert: divAlert, candlePattern: pattern, factors: factors, playbook: playbook
-        )
+        let factors = names.indices.map {
+            QuantTechFactor(id: names[$0], reading: readings[$0], score: p.scores[$0], weight: p.weights[$0])
+        }
+        let aligned = (price > p.ema20 && p.wilder.plus > p.wilder.minus)
+            || (price < p.ema20 && p.wilder.plus < p.wilder.minus)
+        let location = price > p.priorHigh ? "收盘突破前 20 日高点" :
+            (price < p.priorLow ? "收盘跌破前 20 日低点" : "收盘仍在前 20 日区间内")
+        let summary = location + "，" + (aligned ? "EMA20 与 DI 方向一致。" : "EMA20 与 DI 尚未形成一致方向。")
+        let returns: [Double?] = [5, 20, 60].map { days in
+            guard bars.count > days else { return nil }
+            return (price / bars[bars.count-1-days].close - 1) * 100
+        }
+        return QuantTechDiagnosis(bars: bars, date: last.dateStr, count: bars.count, rejected: sourceCount - bars.count,
+            price: price, point: p, regime: regime, bandwidthRank: rank, factors: factors,
+            history: research.history(bucket: p.bucket), returns: returns, summary: summary)
     }
 
     // MARK: 1. 个股 5 维动态量化 + 基本面 + 排雷诊股（适用于全部 7,859 只 A股/港股/美股/ETF/期货/加密）
@@ -448,73 +291,24 @@ enum DynamicAnalysisEngine {
         market: String,
         livePrice: Double,
         livePct: Double,
-        bars: [OHLCVBar],
+        bars raw: [OHLCVBar],
         isCNStock: Bool,
         profile: CNStockRichProfile?,
         f10: CNStockF10Bundle?,
         consensus: AShareConsensusItem?,
         risk: StockRiskSnapshot?
     ) -> StockDynamicReport {
+        let bars = raw.researchBars()
         let px = livePrice > 0 ? livePrice : (bars.last?.close ?? 0)
         let closes = bars.map(\.close)
-        let n = closes.count
-
-        // 1) 技术面动态演算（MA5 / MA20 / MA60 / RSI14 / MACD / 支撑压力位）
-        func avgLast(_ k: Int) -> Double {
-            guard n >= k, k > 0 else { return px }
-            return closes.suffix(k).reduce(0, +) / Double(k)
-        }
-        let ma5 = avgLast(min(5, max(1, n)))
-        let ma20 = avgLast(min(20, max(1, n)))
-        let ma60 = avgLast(min(60, max(1, n)))
-        let rsi14 = computeRSI(closes, period: 14)
-        let macdHist = computeMACDHist(closes)
-        let macdPrev = closes.count > 2 ? computeMACDHist(Array(closes.dropLast())) : macdHist
-        let macdSignal: String = {
-            if macdHist > 0 && macdPrev <= 0 { return "MACD 金叉" }
-            if macdHist < 0 && macdPrev >= 0 { return "MACD 死叉" }
-            if macdHist > 0 && macdHist > macdPrev { return "红柱放大" }
-            if macdHist > 0 { return "红柱收敛" }
-            if macdHist < 0 && macdHist > macdPrev { return "绿柱缩短" }
-            return "空头绿柱"
-        }()
-
-        let recent20 = bars.suffix(min(20, n))
-        let recent60 = bars.suffix(min(60, n))
-        let support = recent20.map(\.low).min() ?? (px * 0.94)
-        let resistance = recent60.map(\.high).max() ?? (px * 1.08)
-        let ret20 = (n >= 21 && closes[n - 21] > 0) ? ((px / closes[n - 21] - 1.0) * 100.0) : livePct
-
-        let instTech = computeInstitutionalTech(bars: bars, livePrice: px)
-        var techScore = instTech?.score ?? 50
-        if instTech == nil {
-            if px > ma20 { techScore += 14 } else { techScore -= 12 }
-            if px > ma60 { techScore += 12 } else { techScore -= 10 }
-            if ma5 > ma20 && ma20 > ma60 { techScore += 10 }
-            else if ma5 < ma20 && ma20 < ma60 { techScore -= 10 }
-            if macdHist > 0 { techScore += 8 } else { techScore -= 6 }
-            if rsi14 < 30 { techScore += 8 }
-            else if rsi14 > 78 { techScore -= 8 }
-            techScore = min(max(techScore, 10), 96)
-        }
-
-        let techDesc: String = {
-            if let it = instTech {
-                return "\(it.regimeLabel) · \(macdSignal) · MFI \(Fmt.num(it.mfi14, digits: 0))"
-            }
-            if px > ma20 && px > ma60 { return "多头站上MA20/60 · \(macdSignal) · RSI \(Fmt.num(rsi14, digits: 0))" }
-            if px < ma20 && px < ma60 { return "均线压制运行 · \(macdSignal) · RSI \(Fmt.num(rsi14, digits: 0))" }
-            return "均线区间震荡 · \(macdSignal) · 近20日\(Fmt.signed(ret20, digits: 1, suffix: "%"))"
-        }()
-
+        let instTech = technicalReport(clean: bars, sourceCount: raw.count)
+        let rsi14 = instTech?.point.rsi ?? 50
+        let macdSignal = instTech.map { $0.point.hist > 0 ? "MACD 正柱" : ($0.point.hist < 0 ? "MACD 负柱" : "MACD 持平") } ?? "MACD 待预热"
+        let techScore = instTech?.point.score ?? 50
+        let techDesc = instTech.map { "\($0.regime) · \(macdSignal) · RSI \(Fmt.num(rsi14, digits: 1))" }
+            ?? "有效日线不足 60 根，暂不评分"
         var highlights: [String] = []
-        if px > ma20 && ma20 > ma60 {
-            highlights.append("技术面呈多头排列（现价站稳 MA20 \(Fmt.num(ma20, digits: 2)) 与 MA60 \(Fmt.num(ma60, digits: 2)) 之上），\(macdSignal)。")
-        } else if rsi14 <= 32 {
-            highlights.append("RSI(14) 回落至 \(Fmt.num(rsi14, digits: 1)) 超卖区间，临近 20 日支撑位 \(Fmt.num(support, digits: 2))，左侧反弹性价比显现。")
-        } else {
-            highlights.append("最新近 20 日涨跌 \(Fmt.signed(ret20, digits: 1, suffix: "%"))，\(macdSignal)，短期支撑 \(Fmt.num(support, digits: 2)) / 压力 \(Fmt.num(resistance, digits: 2))。")
-        }
+        if let diag = instTech { highlights.append(diag.summary) }
 
         // 2) 盘口与资金面动态演算
         var flowScore = 52
@@ -669,19 +463,19 @@ enum DynamicAnalysisEngine {
             if let pl = risk?.pledgeRatio, pl >= 25 {
                 safetyScore -= (pl >= 50 ? 35 : 18)
                 riskBadges.append(RiskAlertBadge(id: "pl", label: "高质押 \(Fmt.num(pl, digits: 1))%", detail: "股权质押比例偏高，警惕平仓与流动性风险", isDanger: true))
-            } else {
+            } else if risk?.pledgeRatio != nil {
                 riskBadges.append(RiskAlertBadge(id: "pl", label: "质押安全", detail: "未触发高比例股权质押预警", isDanger: false))
             }
             if let gw = risk?.goodwillRatio, gw >= 20 {
                 safetyScore -= (gw >= 35 ? 28 : 14)
                 riskBadges.append(RiskAlertBadge(id: "gw", label: "商誉占净资产 \(Fmt.num(gw, digits: 1))%", detail: "商誉占比偏高，年报季警惕减值冲击", isDanger: true))
-            } else {
+            } else if risk?.goodwillRatio != nil {
                 riskBadges.append(RiskAlertBadge(id: "gw", label: "商誉无雷", detail: "商誉占净资产比例处于安全区间", isDanger: false))
             }
             if let ul = risk?.unlockRatio, ul >= 3.0 {
                 safetyScore -= (ul >= 15 ? 25 : 12)
                 riskBadges.append(RiskAlertBadge(id: "ul", label: "解禁 \(Fmt.num(ul, digits: 1))%", detail: "\(risk?.unlockDate ?? "近期") 解禁 \(Fmt.num(risk?.unlockMvYi, digits: 1)) 亿，注意供给冲击", isDanger: true))
-            } else {
+            } else if risk?.unlockRatio != nil {
                 riskBadges.append(RiskAlertBadge(id: "ul", label: "近期无大解禁", detail: "近期无限售股大额解禁压力", isDanger: false))
             }
             if let ft = risk?.forecastType, !ft.isEmpty {
@@ -693,10 +487,8 @@ enum DynamicAnalysisEngine {
                     safetyScore = min(96, safetyScore + 6)
                     riskBadges.append(RiskAlertBadge(id: "ef", label: "业绩\(ft)", detail: "最新业绩预告向好（上限 \(Fmt.signed(risk?.forecastAmpUpper, digits: 0, suffix: "%"))）", isDanger: false))
                 }
-            } else {
-                riskBadges.append(RiskAlertBadge(id: "ef", label: "业绩平稳", detail: "未触发业绩预减或首亏预警", isDanger: false))
             }
-        } else {
+        } else if instTech != nil {
             let maxDD = computeMaxDrawdown(Array(closes.suffix(250)))
             let highDD = maxDD < -30
             if highDD { safetyScore -= 22 }
@@ -706,76 +498,45 @@ enum DynamicAnalysisEngine {
         safetyScore = min(max(safetyScore, 15), 96)
 
         // 综合六维加权评分
-        let total = isCNStock
-            ? Int((Double(techScore) * 0.20 + Double(flowScore) * 0.16 + Double(fundScore) * 0.22 + Double(growthScore) * 0.15 + Double(chipScore) * 0.13 + Double(safetyScore) * 0.14).rounded())
-            : Int((Double(techScore) * 0.45 + Double(flowScore) * 0.20 + Double(fundScore) * 0.15 + Double(safetyScore) * 0.20).rounded())
+        var components: [(Int, Double)] = isCNStock
+            ? [(flowScore, 16), (fundScore, 22), (growthScore, 15), (chipScore, 13), (safetyScore, 14)]
+            : [(flowScore, 20), (fundScore, 15), (safetyScore, 20)]
+        if instTech != nil { components.append((techScore, isCNStock ? 20 : 45)) }
+        let weighted = components.reduce(0.0) { $0 + Double($1.0) * $1.1 }
+        let sumWeights = components.reduce(0.0) { $0 + $1.1 }
+        let total = Int((weighted / sumWeights).rounded())
 
         let (stance, tone): (String, Int) = {
-            if total >= 76 { return ("六维共振强势", 1) }
+            if total >= 76 { return ("综合偏强", 1) }
             if total >= 63 { return ("景气偏多格局", 1) }
             if total >= 48 { return ("震荡均衡观察", 0) }
             if total >= 36 { return ("弱势谨慎防守", -1) }
             return ("高危回避区间", -1)
         }()
 
-        // 14日 ATR 自适应动态止损位 & 建议仓位上限
-        let atr14: Double = {
-            let tail = Array(bars.suffix(min(15, bars.count)))
-            guard tail.count >= 2 else { return px * 0.03 }
-            var trs: [Double] = []
-            for i in 1..<tail.count {
-                let h = tail[i].high, l = tail[i].low, pc = tail[i - 1].close
-                trs.append(max(h - l, max(abs(h - pc), abs(l - pc))))
-            }
-            return trs.isEmpty ? px * 0.03 : (trs.reduce(0, +) / Double(trs.count))
-        }()
-        let stopLoss = max(px * 0.85, min(support * 0.985, px - 2.0 * atr14))
-        let volRatio = qf?.volRatio5d ?? 1.0
         let dangerCount = riskBadges.filter(\.isDanger).count
-        let maxPos: Int = {
-            if dangerCount >= 2 || total < 40 { return 0 }
-            if total >= 75 && dangerCount == 0 { return 15 }
-            if total >= 62 && dangerCount <= 1 { return 10 }
-            return 5
-        }()
-
-        let playbook: String = {
-            if dangerCount >= 2 || total < 40 {
-                return "风控优先：触发 \(dangerCount) 项硬核排雷或综合评分偏弱，建议规避抄底，反弹至压力位 \(Fmt.num(resistance, digits: 2)) 逢高减仓。"
-            }
-            if px > ma20 && macdHist > 0 {
-                return "右侧趋势跟踪：回踩 MA20（\(Fmt.num(ma20, digits: 2))）附近分批承接，以 \(Fmt.num(stopLoss, digits: 2))（ATR 动态防线）为保护止损，波段目标看前高 \(Fmt.num(resistance, digits: 2))；单股仓位上限 ≤\(maxPos)%。"
-            }
-            if rsi14 <= 34 {
-                return "左侧超跌博弈：临近支撑带 \(Fmt.num(support, digits: 2)) 可小仓试探（≤\(maxPos)%），等待放量站回 MA20（\(Fmt.num(ma20, digits: 2))）再右侧加仓，跌破 \(Fmt.num(stopLoss, digits: 2)) 严格止损。"
-            }
-            return "箱体高抛低吸：区间下沿 \(Fmt.num(support, digits: 2)) 低吸、上沿 \(Fmt.num(resistance, digits: 2)) 分批兑现，严守 \(Fmt.num(stopLoss, digits: 2)) 风控线与 ≤\(maxPos)% 仓位纪律。"
-        }()
-
-        let verdict = "\(name) 实时六维量化综合 \(total)/100（\(stance)）。"
-            + "技术面 \(px > ma20 ? "站稳" : "承压于") MA20（\(Fmt.num(ma20, digits: 2))），\(macdSignal)，5日量比 \(Fmt.num(volRatio, digits: 2))x；"
-            + (isCNStock
-               ? (dangerCount == 0 ? "质押/商誉/解禁/业绩四大排雷全绿通过，\(fundSummary)。" : "监测到 \(dangerCount) 项排雷预警，操作上严守 ATR 止损位 \(Fmt.num(stopLoss, digits: 2)) 并控制仓位。")
-               : "跨资产流动性与波动率指标已实时纳入评估，建议结合宏观周期分批配置。")
-
+        let playbook = dangerCount > 0 ? "已触发 \(dangerCount) 项风险提示，详见下方明细。" : ""
+        let verdict = "\(name) 综合评分 \(total)/100。"
+            + (instTech.map { "日线截至 \($0.date)，\(techDesc)。" } ?? techDesc)
+            + (isCNStock ? fundSummary : "")
         var dims = [
-            AnalysisDimension(id: "tech", title: "趋势与量价动能", score: techScore, summary: techDesc),
             AnalysisDimension(id: "flow", title: "盘口与主力资金", score: flowScore, summary: flowSummary),
             AnalysisDimension(id: "fund", title: "盈利与行业估值", score: fundScore, summary: fundSummary)
         ]
+        if instTech != nil {
+            dims.insert(AnalysisDimension(id: "tech", title: "趋势与量价动能", score: techScore, summary: techDesc), at: 0)
+        }
         if isCNStock {
             dims.append(AnalysisDimension(id: "grow", title: "成长与盈利加速", score: growthScore, summary: growthSummary))
         }
         dims.append(AnalysisDimension(id: "chip", title: "筹码与机构抱团", score: chipScore, summary: chipSummary))
-        dims.append(AnalysisDimension(id: "safe", title: "排雷与安全边际", score: safetyScore, summary: dangerCount == 0 ? "核心排雷项全绿通过" : "触发 \(dangerCount) 项风险提示"))
+        dims.append(AnalysisDimension(id: "safe", title: "排雷与安全边际", score: safetyScore, summary: riskBadges.isEmpty ? "暂无可用排雷数据" : dangerCount == 0 ? "已获取的数据中未触发预警" : "触发 \(dangerCount) 项风险提示"))
 
         return StockDynamicReport(
-            totalScore: total, stance: stance, stanceTone: tone, dimensions: dims,
-            supportPrice: support, resistancePrice: resistance, ma20: ma20, ma60: ma60,
-            rsi14: rsi14, macdSignal: macdSignal, forwardPE: forwardPE, targetUpsidePct: targetUpsidePct,
+            technical: instTech, totalScore: total, stance: stance, stanceTone: tone, dimensions: dims,
+            forwardPE: forwardPE, targetUpsidePct: targetUpsidePct,
             highlights: highlights, riskBadges: riskBadges, executiveVerdict: verdict,
-            updatedTag: bars.last?.dateStr ?? "实时",
-            stopLossPrice: stopLoss, volRatio5d: volRatio, suggestedMaxPosPct: maxPos,
+            updatedTag: bars.last?.dateStr ?? "日线缺失",
             industryRelativeText: industryRelativeText, dupontCashflowText: dupontCashflowText,
             profitAccelText: profitAccelText, actionPlaybook: playbook
         )
@@ -795,7 +556,7 @@ enum DynamicAnalysisEngine {
         let ma250 = n >= 250 ? vals.suffix(250).reduce(0, +) / 250.0 : ma60
         let ma60Dev = abs(ma60) > 1e-6 ? ((last - ma60) / abs(ma60) * 100.0) : 0
         let ma250Dev = abs(ma250) > 1e-6 ? ((last - ma250) / abs(ma250) * 100.0) : 0
-        let rsi14 = computeRSI(vals, period: 14)
+        let rsi14 = ohlcv.rsiSeries().last?.value ?? computeRSI(vals, period: 14)
         let hi52 = vals.suffix(min(252, n)).max() ?? last
         let dd52 = hi52 > 0 ? ((last / hi52 - 1.0) * 100.0) : 0
         let ret20 = (n >= 21 && abs(vals[n - 21]) > 1e-6) ? ((last / vals[n - 21] - 1.0) * 100.0) : 0
@@ -1081,7 +842,7 @@ enum DynamicAnalysisEngine {
 
     private static func computeRSI(_ values: [Double], period: Int = 14) -> Double {
         guard values.count > period else { return 50.0 }
-        let slice = Array(values.suffix(min(values.count, 90)))
+        let slice = values
         var gains = 0.0, losses = 0.0
         for i in 1...period {
             let d = slice[i] - slice[i - 1]
@@ -1094,23 +855,8 @@ enum DynamicAnalysisEngine {
             avgG = (avgG * Double(period - 1) + max(d, 0)) / Double(period)
             avgL = (avgL * Double(period - 1) + max(-d, 0)) / Double(period)
         }
-        if avgL <= 1e-9 { return 95.0 }
+        if avgL < 1e-9 { return avgG > 0 ? 100 : 50 }
         return 100.0 - 100.0 / (1.0 + avgG / avgL)
-    }
-
-    private static func computeMACDHist(_ values: [Double]) -> Double {
-        guard values.count >= 28 else { return 0 }
-        let slice = Array(values.suffix(min(values.count, 120)))
-        var ema12 = slice[0], ema26 = slice[0], dea = 0.0
-        let k12 = 2.0 / 13.0, k26 = 2.0 / 27.0, k9 = 2.0 / 10.0
-        var lastDif = 0.0
-        for v in slice {
-            ema12 = v * k12 + ema12 * (1.0 - k12)
-            ema26 = v * k26 + ema26 * (1.0 - k26)
-            lastDif = ema12 - ema26
-            dea = lastDif * k9 + dea * (1.0 - k9)
-        }
-        return (lastDif - dea) * 2.0
     }
 
     private static func computeMaxDrawdown(_ values: [Double]) -> Double {

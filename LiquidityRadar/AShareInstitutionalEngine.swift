@@ -21,6 +21,28 @@ struct AShareCBondItem: Identifiable, Hashable {
     let doubleLow: Double
     let issueYi: Double
     let expireDate: String
+
+    var hasValidTerms: Bool {
+        convPrice > 0.01 && convValue > 0.01 && premiumPct > -900.0 && doubleLow < 900.0
+    }
+
+    func isExpired(referenceDate: String) -> Bool {
+        !expireDate.isEmpty && expireDate.count >= 10 && expireDate < referenceDate
+    }
+}
+
+struct DBQualityAudit {
+    let totalCBonds: Int
+    let validCBonds: Int
+    let expiredCBonds: Int
+    let totalInstRows: Int
+    let fabricatedInstRows: Int
+    let anomalousKlineBars: Int
+    let riskCoveredStocks: Int
+    let riskUncoveredStocks: Int
+    let invalidCashflowRows: Int
+    let marginLatestDate: String
+    let remediatedAt: String
 }
 
 struct AShareOrgSurveyItem: Identifiable, Hashable {
@@ -120,10 +142,10 @@ extension UniverseDB {
         guard let db = db else { return [] }
         let order: String
         switch sortBy {
-        case "premAsc": order = "premium_pct ASC"
+        case "premAsc": order = "CASE WHEN conv_price > 0 AND conv_value > 0 AND premium_pct > -900 THEN 0 ELSE 1 END ASC, premium_pct ASC"
         case "pctDesc": order = "chg_pct DESC"
         case "amtDesc": order = "amount_yi DESC"
-        default:        order = "double_low ASC"
+        default:        order = "CASE WHEN conv_price > 0 AND conv_value > 0 AND double_low < 900 THEN 0 ELSE 1 END ASC, double_low ASC"
         }
         var out: [AShareCBondItem] = []
         var stmt: OpaquePointer?
@@ -342,13 +364,26 @@ enum AShareDeepLiveEngine {
         return rows
     }
 
-    // 1. 实时可转债活跃榜（新浪实时价 + GB18030 转码 + 离线转股条款叠加）
+    // 1. 实时可转债活跃榜（新浪实时价 + 东财实时转股条款双源校验，无有效转股价绝不拼装虚假溢价率）
     static func fetchLiveCBonds() async -> [AShareCBondItem] {
         guard let u = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeDataSimple?page=1&num=120&sort=amount&asc=0&node=hskzz_z") else { return [] }
         var r = URLRequest(url: u)
         r.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         r.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-        guard let (data, _) = try? await session.data(for: r) else { return [] }
+
+        async let sinaTask: Data? = try? await session.data(for: r).0
+        async let emTermsTask = getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_BOND_CB_LIST&columns=SECURITY_CODE,CONVERT_STOCK_CODE,SECURITY_SHORT_NAME,RATING,TRANSFER_PRICE,TRANSFER_VALUE,TRANSFER_PREMIUM_RATIO,ACTUAL_ISSUE_SCALE,EXPIRE_DATE&pageSize=500&sortColumns=LISTING_DATE&sortTypes=-1")
+
+        guard let data = await sinaTask else { return [] }
+        let emRows = await emTermsTask
+        var emMap: [String: [String: Any]] = [:]
+        emMap.reserveCapacity(emRows.count)
+        for row in emRows {
+            if let c = row["SECURITY_CODE"] as? String, !c.isEmpty {
+                emMap[c] = row
+            }
+        }
+
         // GC-018: 新浪接口可能返回 GBK/GB18030 字节，优先 UTF-8 失败时回退 GB18030 转码后再解析 JSON
         let gbkEnc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
         let utf8Data: Data
@@ -366,23 +401,40 @@ enum AShareDeepLiveEngine {
             let px = num(row["trade"])
             guard px > 0 else { return nil }
             let base = offlineMap[code]
-            var cval = base?.convValue ?? 0
-            // 若具备转股价且离线库有正股快照，尝试以正股价格校验转股价值
-            if let b = base, b.convPrice > 0, !b.stockCode.isEmpty,
-               let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: b.stockCode), snap.price > 0 {
-                cval = ((100.0 / b.convPrice) * snap.price * 100.0).rounded() / 100.0
+            let em = emMap[code]
+            let stockCode = (em?["CONVERT_STOCK_CODE"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? base?.stockCode ?? ""
+            let stockName = (em?["SECURITY_SHORT_NAME"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? base?.stockName ?? ""
+            let stockSymbol = stockCode.isEmpty ? (base?.stockSymbol ?? "") : cnSymbol(stockCode)
+            let emConvPx = num(em?["TRANSFER_PRICE"])
+            let convPrice = emConvPx > 0.01 ? emConvPx : (base?.convPrice ?? 0)
+            let emRating = (em?["RATING"] as? String) ?? ""
+            let rating = !emRating.isEmpty ? emRating : ((base?.rating.isEmpty == false) ? (base?.rating ?? "--") : "--")
+            let emExpire = String(((em?["EXPIRE_DATE"] as? String) ?? "").prefix(10))
+            let expireDate = !emExpire.isEmpty ? emExpire : (base?.expireDate ?? "")
+            let emIssue = num(em?["ACTUAL_ISSUE_SCALE"])
+            let issueYi = emIssue > 0 ? emIssue : (base?.issueYi ?? 0)
+
+            // 严格要求 convPrice > 0 且存在对应正股实时/同日快照价或东财实时转股价值，否则标记条款缺失（绝不沿用旧值或伪造100%）
+            var cval: Double = 0
+            if convPrice > 0.01 {
+                let emCval = num(em?["TRANSFER_VALUE"])
+                if emCval > 0.01 {
+                    cval = emCval
+                } else if !stockCode.isEmpty,
+                          let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: stockCode),
+                          snap.price > 0 {
+                    cval = ((100.0 / convPrice) * snap.price * 100.0).rounded() / 100.0
+                }
             }
-            let hasValidConv = cval > 0
-            let prem = hasValidConv ? (((px / cval - 1.0) * 100.0) * 100.0).rounded() / 100.0 : (base?.premiumPct ?? 0)
-            // GC-018: 缺失转股价值的新债不制造虚假低双低（置 999 排在双低榜末尾），未知评级显示 "--"
-            let dlow = hasValidConv ? (px + prem) : 999.0
-            let rating = (base?.rating.isEmpty == false) ? (base?.rating ?? "--") : "--"
+            let hasValidConv = convPrice > 0.01 && cval > 0.01
+            let prem = hasValidConv ? (((px / cval - 1.0) * 100.0) * 100.0).rounded() / 100.0 : -999.0
+            let dlow = hasValidConv ? ((px + prem) * 100.0).rounded() / 100.0 : 999.0
             return AShareCBondItem(
                 code: code, symbol: (row["symbol"] as? String) ?? cnSymbol(code), name: name,
                 price: px, chgPct: num(row["changepercent"]), amountYi: num(row["amount"]) / 1e8,
-                stockCode: base?.stockCode ?? "", stockSymbol: base?.stockSymbol ?? "", stockName: base?.stockName ?? "",
-                rating: rating, convPrice: base?.convPrice ?? 0, convValue: cval,
-                premiumPct: prem, doubleLow: dlow, issueYi: base?.issueYi ?? 0, expireDate: base?.expireDate ?? ""
+                stockCode: stockCode, stockSymbol: stockSymbol, stockName: stockName,
+                rating: rating, convPrice: convPrice, convValue: cval,
+                premiumPct: prem, doubleLow: dlow, issueYi: issueYi, expireDate: expireDate
             )
         }
     }
@@ -826,5 +878,45 @@ extension UniverseDB {
         }
         sqlite3_finalize(stmt)
         return out
+    }
+
+    /// 端侧真实数据质量体检（检测可转债条款缺失、异常OHLC、风险覆盖率、假估值比例与离线表时效）
+    func fetchDataQualityAudit() -> DBQualityAudit {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else {
+            return DBQualityAudit(totalCBonds: 0, validCBonds: 0, expiredCBonds: 0, totalInstRows: 0, fabricatedInstRows: 0, anomalousKlineBars: 0, riskCoveredStocks: 0, riskUncoveredStocks: 0, invalidCashflowRows: 0, marginLatestDate: "", remediatedAt: "")
+        }
+        func scalarInt(_ sql: String) -> Int {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
+            return Int(sqlite3_column_int(stmt, 0))
+        }
+        func scalarText(_ sql: String) -> String {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return "" }
+            return colText(stmt, 0)
+        }
+        let today = {
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date())
+        }()
+        let totalCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds")
+        let validCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds WHERE conv_price > 0.01 AND conv_value > 0.01 AND double_low < 900")
+        let expiredCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds WHERE expire_date != '' AND expire_date < '\(today)'")
+        let totalInst = scalarInt("SELECT COUNT(*) FROM a_share_inst_holdings")
+        let fabInst = scalarInt("SELECT COUNT(*) FROM a_share_inst_holdings WHERE ABS(float_ratio_pct - 8.5) < 0.001")
+        let anomKline = scalarInt("SELECT COUNT(*) FROM kline_daily WHERE open < low OR open > high OR close < low OR close > high OR low <= 0 OR high < low")
+        let riskUncov = scalarInt("SELECT COUNT(*) FROM a_share_quant_factors WHERE risk_summary LIKE '%未覆盖%'")
+        let totalQuant = scalarInt("SELECT COUNT(*) FROM a_share_quant_factors")
+        let badCF = scalarInt("SELECT COUNT(*) FROM a_share_cashflow_quality WHERE (ocf_per_share < 0 AND ABS(ocf_to_profit - 120) < 0.1) OR (ocf_per_share = 0 AND ABS(ocf_to_profit + 40) < 0.1)")
+        let marginDt = scalarText("SELECT MAX(trade_date) FROM a_share_margin_top")
+        let remAt = scalarText("SELECT v FROM meta WHERE k = 'db_remediated_at' LIMIT 1")
+        return DBQualityAudit(
+            totalCBonds: totalCB, validCBonds: validCB, expiredCBonds: expiredCB,
+            totalInstRows: totalInst, fabricatedInstRows: fabInst, anomalousKlineBars: anomKline,
+            riskCoveredStocks: max(0, totalQuant - riskUncov), riskUncoveredStocks: riskUncov,
+            invalidCashflowRows: badCF, marginLatestDate: marginDt, remediatedAt: remAt
+        )
     }
 }

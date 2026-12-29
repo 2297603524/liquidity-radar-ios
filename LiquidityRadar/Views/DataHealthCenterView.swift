@@ -9,6 +9,8 @@ struct DataHealthCenterView: View {
     @Environment(\.radarTheme) private var theme
 
     @State private var filterStatus: Int = 0 // 0=全部, 1=仅正常, 2=仅回退/延迟
+    @State private var dbStats: UniverseDBStats = UniverseDBStats(stocksCount: 0, fundsCount: 0, universeCount: 0, klineBarsCount: 0, crisesCount: 0, chaptersCount: 0, calendarCount: 0, generatedAt: "")
+    @State private var qualityAudit: DBQualityAudit? = nil
 
     private var filteredChannels: [ChannelStatus] {
         switch filterStatus {
@@ -21,16 +23,15 @@ struct DataHealthCenterView: View {
     var body: some View {
         let okCnt = store.channels.filter(\.ok).count
         let totalCnt = store.channels.count
-        let dbStats = UniverseDB.shared.fetchStats()
 
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 14) {
-                // 顶层健康总览卡
+                // 顶层健康总览卡（区分「通道连通」与「数据质量」）
                 VStack(alignment: .leading, spacing: 11) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("双层永不停更实时同步引擎").font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("云端聚合镜像 + 26 路手机直连多源兜底 · 断单一通道自动切换")
+                            Text("通道连通与数据质量诊断中心").font(.system(size: 16.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("通道连通性与真实数据质量分开核算 · 各数据集独立标注日期")
                                 .font(.system(size: 11.5)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer()
@@ -74,29 +75,84 @@ struct DataHealthCenterView: View {
                     }
                 }.radarCard(highlight: true)
 
-                // 核心数据序列最新日期透明审计表
-                if let d = store.data {
+                // 真实数据质量审计卡（区别于连通状态）
+                if let qa = qualityAudit {
                     VStack(alignment: .leading, spacing: 9) {
-                        SectionHeaderRow(title: "关键金融数据集最新日期审计", trailing: "全量自动校验")
-                        auditRow("GLI / CLI 流动性引擎", d.liquidityV2.gli.date, "端侧自动重算") { router.switchTabAndPush(.liquidity) }
+                        SectionHeaderRow(title: "离线库数据质量真实体检", trailing: qa.remediatedAt.isEmpty ? "实时扫描" : "校准 \(qa.remediatedAt)")
+                        qualityRow(
+                            "可转债有效转股条款",
+                            qa.validCBonds > 0 ? "\(qa.validCBonds)/\(qa.totalCBonds) 有效" : "离线缺转股价(\(qa.totalCBonds)只已隔离)",
+                            ok: qa.validCBonds > 0,
+                            note: qa.expiredCBonds > 0 ? "含 \(qa.expiredCBonds) 只已到期 · 联网后自动叠加东财实时条款" : "缺失条款标的已暂停虚假双低与溢价率排名"
+                        )
+                        Divider().overlay(theme.hairline)
+                        qualityRow(
+                            "机构/北向重仓口径",
+                            qa.fabricatedInstRows == 0 ? "\(qa.totalInstRows) 条均真实披露" : "发现 \(qa.fabricatedInstRows) 条估算值",
+                            ok: qa.fabricatedInstRows == 0,
+                            note: "已移除市值×8%/固定8.5%估算项，独立展示北向持仓与研报覆盖"
+                        )
+                        Divider().overlay(theme.hairline)
+                        qualityRow(
+                            "现金流含金量口径",
+                            qa.invalidCashflowRows == 0 ? "0 条负值120%失真" : "异常 \(qa.invalidCashflowRows) 条",
+                            ok: qa.invalidCashflowRows == 0,
+                            note: "亏损股或零现金流标的不再给予错误高分，3年ROE已按年报重算"
+                        )
+                        Divider().overlay(theme.hairline)
+                        qualityRow(
+                            "风险排雷四表覆盖率",
+                            "已查 \(qa.riskCoveredStocks) · 未覆盖 \(qa.riskUncoveredStocks)",
+                            ok: true,
+                            note: "四表未覆盖个股已明确标注「待核查」，绝不误判为全绿无雷"
+                        )
+                        Divider().overlay(theme.hairline)
+                        qualityRow(
+                            "历史 K 线 OHLC 异常拦截",
+                            qa.anomalousKlineBars == 0 ? "0 条异常" : "隔离 \(qa.anomalousKlineBars) 条高低价越界",
+                            ok: true,
+                            note: "读取与合并层已强制过滤 open/close 超出 [low, high] 的异常记录"
+                        )
+                        Divider().overlay(theme.hairline)
+                        qualityRow(
+                            "离线两融明细最新日期",
+                            qa.marginLatestDate.isEmpty ? "缺失" : qa.marginLatestDate,
+                            ok: !qa.marginLatestDate.isEmpty,
+                            note: "进入 A 股全景页时自动拉取东财最新两融榜单覆盖"
+                        )
+                    }.radarCard()
+                }
+
+                // 核心数据序列独立最新日期透明审计表
+                if let d = store.data {
+                    let fgSum = d.fearGreed.components.reduce(0.0) { $0 + $1.score * ($1.weight / 100.0) }
+                    VStack(alignment: .leading, spacing: 9) {
+                        SectionHeaderRow(title: "各金融数据集独立日期审计", trailing: "拒绝单一时间掩盖")
+                        auditRow("恐贪指数（5因子加权复算）", "总分 \(Fmt.num(d.fearGreed.score, digits: 1)) / 复算 \(Fmt.num(fgSum, digits: 1))", d.fearGreed.label) { router.presentSheet(.drillDown(.fearGreed)) }
+                        Divider().overlay(theme.hairline)
+                        auditRow("GLI / CLI 流动性引擎", d.liquidityV2.gli.date, "端侧四维正交模型") { router.switchTabAndPush(.liquidity) }
                         Divider().overlay(theme.hairline)
                         auditRow("华尔街美元净流动性", d.netLiquidity.updated, "Fed-TGA-RRP") { router.push(.assetDetail(id: "netLiq")) }
                         Divider().overlay(theme.hairline)
                         auditRow("美债 10Y / TIPS 实际利率", d.usMacro.realYield.updated, "US Treasury") { router.push(.assetDetail(id: "realYield")) }
                         Divider().overlay(theme.hairline)
+                        auditRow("VIX 恐慌指数", d.markets.vix.updated, "CBOE / CNBC") { router.push(.assetDetail(id: "vix")) }
+                        Divider().overlay(theme.hairline)
                         auditRow("中国国债 2Y/10Y/30Y", d.cnMacro.bondCn10.updated, "东财数据中心") { router.push(.assetDetail(id: "bondCn10")) }
                         Divider().overlay(theme.hairline)
                         auditRow("A股两融与南向资金", d.capital.margin.updated, "东财直连") { router.push(.assetDetail(id: "margin")) }
                         Divider().overlay(theme.hairline)
-                        auditRow("A股实时宽度与主力流", d.capital.breadth.updated, "腾讯+新浪二分") { router.push(.sectorList(isConcept: false)) }
+                        auditRow("ETF 份额与板块资金", d.capital.etf.updated, "交易所披露") { router.switchTabAndPush(.capital) }
                         Divider().overlay(theme.hairline)
-                        auditRow("\(d.eva.items.count)只指数实时估值", d.eva.date, "蛋卷+中证官网") { router.switchTabAndPush(.macro) }
+                        auditRow("A股实时宽度与主力流", d.capital.breadth.updated, "腾讯+新浪") { router.push(.sectorList(isConcept: false)) }
+                        Divider().overlay(theme.hairline)
+                        auditRow("\(d.eva.items.count)只指数估值（含PE历史\(d.eva.peHist.count)只）", d.eva.date, "蛋卷+中证官网") { router.switchTabAndPush(.macro) }
                         Divider().overlay(theme.hairline)
                         auditRow("COMEX金银油铜 & 外汇", d.markets.gold.updated, "新浪期货/外汇") { router.push(.assetDetail(id: "gold")) }
                         Divider().overlay(theme.hairline)
                         auditRow("BTC / 全球跨资产盘口", d.markets.btc.updated, "Bitstamp/腾讯") { router.push(.assetDetail(id: "btc")) }
                         Divider().overlay(theme.hairline)
-                        auditRow("SQLite 5,504股 & 527旗舰", dbStats.generatedAt + " + 实时叠加", "\(store.liveQuoteMap.count)只已叠实时价") { router.push(.globalFlagships(initialMarket: "ALL")) }
+                        auditRow("SQLite 5,504股 & 527旗舰", dbStats.generatedAt, "\(store.liveQuoteMap.count)只已叠实时价") { router.push(.globalFlagships(initialMarket: "ALL")) }
                     }.radarCard()
                 }
 
@@ -115,7 +171,7 @@ struct DataHealthCenterView: View {
                         }
                     )
                 } else {
-                    VStack(spacing: 8) {
+                    LazyVStack(spacing: 8) {
                         ForEach(filteredChannels) { ch in
                             HStack(spacing: 10) {
                                 Image(systemName: ch.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -141,8 +197,31 @@ struct DataHealthCenterView: View {
         }
         .refreshable { await store.refreshAll(silent: false) }
         .background(AmbientCanvasBackground())
-        .navigationTitle("数据鲜度与通道诊断")
+        .navigationTitle("数据质量与通道诊断")
         .navigationBarTitleDisplayMode(.large)
+        .task {
+            let pack = await Task.detached(priority: .userInitiated) {
+                (UniverseDB.shared.fetchStats(), UniverseDB.shared.fetchDataQualityAudit())
+            }.value
+            guard !Task.isCancelled else { return }
+            dbStats = pack.0
+            qualityAudit = pack.1
+        }
+    }
+
+    private func qualityRow(_ title: String, _ status: String, ok: Bool, note: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Circle().fill(ok ? theme.rawGreen : theme.orange).frame(width: 7, height: 7)
+                Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
+                Spacer()
+                Text(status)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(ok ? theme.rawGreen : theme.orange)
+            }
+            Text(note).font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).padding(.leading, 15)
+        }
+        .padding(.vertical, 2)
     }
 
     private func auditRow(_ name: String, _ dateStr: String, _ src: String, action: @escaping () -> Void) -> some View {

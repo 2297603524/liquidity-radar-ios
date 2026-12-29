@@ -182,6 +182,26 @@ final class UniverseDB {
     let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private(set) var isUsingHotUpdatedDB: Bool = false
 
+    // 高频只读小表内存缓存（热更或重置数据库时自动失效，彻底消除重复磁盘 I/O 与锁竞争）
+    private var cachedStats: UniverseDBStats? = nil
+    private var cachedCrises: [CrisisCaseItem]? = nil
+    private var cachedChapters: [PlaybookChapter]? = nil
+    private var cachedCalendar: [MacroCalendarEvent]? = nil
+    private var cachedCentralBanks: [CentralBankItem]? = nil
+
+    private func invalidateReadCaches() {
+        cachedStats = nil
+        cachedCrises = nil
+        cachedChapters = nil
+        cachedCalendar = nil
+        cachedCentralBanks = nil
+    }
+
+    private func applyReadOnlyPragmas(to ptr: OpaquePointer?) {
+        guard let ptr = ptr else { return }
+        sqlite3_exec(ptr, "PRAGMA mmap_size = 67108864; PRAGMA cache_size = -16384; PRAGMA temp_store = MEMORY;", nil, nil, nil)
+    }
+
     private var hotDBURL: URL {
         // GC-029: Store large downloadable DB in Application Support & exclude from iCloud backup
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -242,6 +262,7 @@ final class UniverseDB {
             sqlite3_close(ptr)
             db = nil
         }
+        invalidateReadCaches()
         isUsingHotUpdatedDB = false
 
         let fm = FileManager.default
@@ -257,6 +278,7 @@ final class UniverseDB {
             if hotIsNewer {
                 var ptr: OpaquePointer?
                 if sqlite3_open_v2(hotDBURL.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
+                    applyReadOnlyPragmas(to: ptr)
                     db = ptr
                     isUsingHotUpdatedDB = true
                     return
@@ -273,6 +295,7 @@ final class UniverseDB {
         guard let url = bundleURL else { return }
         var ptr: OpaquePointer?
         if sqlite3_open_v2(url.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
+            applyReadOnlyPragmas(to: ptr)
             db = ptr
         } else if let p = ptr {
             sqlite3_close(p)
@@ -412,6 +435,7 @@ final class UniverseDB {
 
     func fetchStats() -> UniverseDBStats {
         lock.lock(); defer { lock.unlock() }
+        if let hit = cachedStats { return hit }
         var map: [String: String] = [:]
         guard let db = db else {
             return UniverseDBStats(stocksCount: 0, fundsCount: 0, universeCount: 0, klineBarsCount: 0, crisesCount: 0, chaptersCount: 0, calendarCount: 0, generatedAt: "")
@@ -423,7 +447,7 @@ final class UniverseDB {
             }
         }
         sqlite3_finalize(stmt)
-        return UniverseDBStats(
+        let stats = UniverseDBStats(
             stocksCount: Int(map["stocks_cn_count"] ?? "0") ?? 0,
             fundsCount: Int(map["funds_cn_count"] ?? "0") ?? 0,
             universeCount: Int(map["universe_count"] ?? "0") ?? 0,
@@ -433,6 +457,8 @@ final class UniverseDB {
             calendarCount: Int(map["calendar_count"] ?? "0") ?? 0,
             generatedAt: map["generated_at"] ?? ""
         )
+        cachedStats = stats
+        return stats
     }
 
     func queryCNStocks(query: String, preset: ScreenerPreset, sort: ScreenerSort, limit: Int = 120) -> [CNStockItem] {
@@ -578,7 +604,7 @@ final class UniverseDB {
     func fetchKlineBars(symbol: String, limit: Int = 2500) -> [OHLCVBar] {
         lock.lock(); defer { lock.unlock() }
         guard let db = db else { return [] }
-        let sql = "SELECT dt, open, high, low, close, volume FROM (SELECT dt, open, high, low, close, volume FROM kline_daily WHERE symbol = ? AND low > 0 AND high >= low AND open > 0 AND close > 0 ORDER BY dt DESC LIMIT ?) ORDER BY dt ASC"
+        let sql = "SELECT dt, open, high, low, close, volume FROM (SELECT dt, open, high, low, close, volume FROM kline_daily WHERE symbol = ? AND low > 0 AND high >= low AND open >= low AND open <= high AND close >= low AND close <= high ORDER BY dt DESC LIMIT ?) ORDER BY dt ASC"
         var stmt: OpaquePointer?
         var out: [OHLCVBar] = []
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
@@ -601,6 +627,7 @@ final class UniverseDB {
 
     func fetchCrises() -> [CrisisCaseItem] {
         lock.lock(); defer { lock.unlock() }
+        if let hit = cachedCrises { return hit }
         guard let db = db else { return [] }
         var stmt: OpaquePointer?
         var out: [CrisisCaseItem] = []
@@ -615,11 +642,13 @@ final class UniverseDB {
             }
         }
         sqlite3_finalize(stmt)
+        if !out.isEmpty { cachedCrises = out }
         return out
     }
 
     func fetchResearchChapters() -> [PlaybookChapter] {
         lock.lock(); defer { lock.unlock() }
+        if let hit = cachedChapters { return hit }
         guard let db = db else { return [] }
         var stmt: OpaquePointer?
         var out: [PlaybookChapter] = []
@@ -632,11 +661,13 @@ final class UniverseDB {
             }
         }
         sqlite3_finalize(stmt)
+        if !out.isEmpty { cachedChapters = out }
         return out
     }
 
     func fetchMacroCalendar() -> [MacroCalendarEvent] {
         lock.lock(); defer { lock.unlock() }
+        if let hit = cachedCalendar { return hit }
         guard let db = db else { return [] }
         var stmt: OpaquePointer?
         var out: [MacroCalendarEvent] = []
@@ -650,6 +681,7 @@ final class UniverseDB {
             }
         }
         sqlite3_finalize(stmt)
+        if !out.isEmpty { cachedCalendar = out }
         return out
     }
 
@@ -776,6 +808,7 @@ final class UniverseDB {
 
     func fetchCentralBanks() -> [CentralBankItem] {
         lock.lock(); defer { lock.unlock() }
+        if let hit = cachedCentralBanks { return hit }
         guard let db = db else { return [] }
         var out: [CentralBankItem] = []
         var stmt: OpaquePointer?
@@ -789,6 +822,7 @@ final class UniverseDB {
             }
             sqlite3_finalize(stmt)
         }
+        if !out.isEmpty { cachedCentralBanks = out }
         return out
     }
 

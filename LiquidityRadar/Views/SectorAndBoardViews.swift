@@ -166,6 +166,8 @@ struct SectorDetailView: View {
     let isConcept: Bool
 
     @State private var memberSort: String = "composite" // composite / mktcap / growth / val
+    @State private var industryStat: AShareIndustryStatItem? = nil
+    @State private var realMembers: [AShareQuantFactorItem] = []
 
     private var allPeers: [TitanSectorRow] {
         guard let tf = store.data?.capital.titanFlow else { return [] }
@@ -174,18 +176,6 @@ struct SectorDetailView: View {
 
     private var row: TitanSectorRow? {
         allPeers.first { $0.code == sectorCode || $0.name == sectorName }
-    }
-
-    private var industryStat: AShareIndustryStatItem? {
-        UniverseDB.shared.fetchIndustryStat(industry: sectorName)
-    }
-
-    private var realMembers: [AShareQuantFactorItem] {
-        var found = UniverseDB.shared.fetchIndustryMembers(industry: sectorName, sortBy: memberSort, limit: 35)
-        if found.isEmpty, let lead = row?.leadStock, !lead.isEmpty {
-            found = UniverseDB.shared.queryQuantAlphaStocks(strategyTag: "全部", query: lead, sortBy: memberSort, limit: 15)
-        }
-        return found
     }
 
     var body: some View {
@@ -380,6 +370,22 @@ struct SectorDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(sectorName)
         .navigationBarTitleDisplayMode(.large)
+        .task(id: memberSort) {
+            let name = sectorName
+            let sort = memberSort
+            let lead = row?.leadStock ?? ""
+            let pack = await Task.detached(priority: .userInitiated) { () -> (AShareIndustryStatItem?, [AShareQuantFactorItem]) in
+                let st = UniverseDB.shared.fetchIndustryStat(industry: name)
+                var found = UniverseDB.shared.fetchIndustryMembers(industry: name, sortBy: sort, limit: 35)
+                if found.isEmpty, !lead.isEmpty {
+                    found = UniverseDB.shared.queryQuantAlphaStocks(strategyTag: "全部", query: lead, sortBy: sort, limit: 15)
+                }
+                return (st, found)
+            }.value
+            guard !Task.isCancelled else { return }
+            industryStat = pack.0
+            realMembers = pack.1
+        }
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 UniversalWatchStarButton(item: UniversalWatchItem(

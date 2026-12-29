@@ -55,10 +55,6 @@ jobs:
             echo 'import Foundation'
             sed -n '/^struct PortfolioPosition:/,/^}/p' Views/PortfolioLedgerView.swift
             sed -n '/^enum PinyinHelper {/,/^}/p' PinyinSearchEngine.swift
-            sed -n '/^enum QuantStrategyType:/,/^struct StrategyBacktestView:/p' Views/StrategyBacktestView.swift | sed '$d'
-            echo 'enum BacktestChecks {'
-            sed -n '/^    nonisolated private static func runBacktest(/,/^    }[[:space:]]*$/p' Views/StrategyBacktestView.swift | sed 's/nonisolated private static func/static func/'
-            echo '}'
           } > "$RUNNER_TEMP/Extracted.swift"
           cat > "$RUNNER_TEMP/main.swift" <<'SWIFT'
           import Foundation
@@ -82,7 +78,7 @@ jobs:
           let daily = [bar("2026-01-29", 10),bar("2026-01-30", 11),bar("2026-02-02", 12)]
           let bad = OHLCVBar(dateStr:"2026-01-29", open:0, high:0, low:0, close:27.58, volume:0)
           precondition(FullHistoryKlineLoader.mergeBars(daily,[bad]).first?.close == 10)
-          precondition(BacktestChecks.runBacktest(bars: daily, strategy: .ma20_120, horizon: .all, feeRate: 0, useATRStop: false) == nil)
+          precondition(BacktestEngine.runBacktest(bars: daily, strategy: .ma20_120, horizon: .all, feeRate: 0, useATRStop: false) == nil)
           let bundle = FullHistoryKlineLoader.combined(daily)
           let updated = FullHistoryKlineLoader.combined([bar("2026-02-02", 13),bar("2026-02-03", 14)], with: bundle)
           precondition(updated.daily.count == 4 && updated.daily[2].close == 13)
@@ -101,12 +97,13 @@ jobs:
               bars.append(bar(f.string(from:d),px))
           }
           for strategy in QuantStrategyType.allCases {
-              guard let r = BacktestChecks.runBacktest(bars: bars, strategy: strategy, horizon: .y1, feeRate: 0.0003, useATRStop: true) else { fatalError("No backtest") }
+              guard let r = BacktestEngine.runBacktest(bars: bars, strategy: strategy, horizon: .y1, feeRate: 0.0003, useATRStop: true) else { fatalError("No backtest") }
               precondition(r.totalBars == 252 && r.totalRet.isFinite && r.maxDd <= 0 && r.winRate >= 0 && r.winRate <= 100)
           }
-          print("PASS baseline, pinyin, backup, K-line, DCA and eight strategies")
+          verifyQuant(bars)
+          print("PASS baseline, pinyin, backup, K-line, DCA and nine strategies")
           SWIFT
-          swiftc Models.swift UserDataVault.swift FullHistoryKlineLoader.swift "$RUNNER_TEMP/Extracted.swift" "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/verify"
+          swiftc Models.swift QuantResearch.swift BacktestEngine.swift ../tests/QuantRegression.swift UserDataVault.swift FullHistoryKlineLoader.swift "$RUNNER_TEMP/Extracted.swift" "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/verify"
           "$RUNNER_TEMP/verify"
 
       - name: Generate Xcode project
@@ -159,7 +156,7 @@ jobs:
         with:
           tag_name: v11.0.${{ github.run_number }}
           name: "观潮 v11.0.${{ github.run_number }} 机构级宏观与全市场量化终端"
-          body: "观潮 v11.0.${{ github.run_number }} 更新。支持拼音首字母和全拼搜索，长按可取消自选，新增返回手势和玻璃透明度设置。扩展日、周、月 K 线，历史范围取决于标的和数据源。更新技术指标、指数关联基金、定投对比和八种策略回测。新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。修复自选恢复和异常行情处理，增强备份校验。建议覆盖安装前先导出数据。"
+          body: "观潮 v11.0.${{ github.run_number }} 更新。日线技术分析展示因子权重、贡献及历史同档表现，量化雷达增加本地日线排名。回测支持九种策略，新增滑点压力测试与分段对比。补充 28 个指数历史日线，优化行情图表、持仓账本、自选与数据质量检查。历史模拟不代表未来收益。IPA 未签名，覆盖安装前请先导出持仓、预警和自选。"
           files: |
             GuanChao-v11.0.${{ github.run_number }}.ipa
 
@@ -182,9 +179,9 @@ jobs:
           sz = int(os.environ["IPA_SIZE"])
           desc = (
               f"观潮 v{ver} 更新\n"
-              "1. 支持拼音首字母和全拼搜索，长按可取消自选，新增返回手势和玻璃透明度设置。\n"
-              "2. 扩展日、周、月 K 线，历史范围取决于标的和数据源。更新技术指标、指数关联基金、定投对比和八种策略回测。\n"
-              "3. 新增机构披露持仓与宽基 ETF 跟踪，优化财经快讯、持仓账本和预警。修复自选恢复和异常行情处理，增强备份校验。建议覆盖安装前先导出数据。"
+              "1. 日线技术分析可查看因子权重、贡献和同档信号的历史表现，新增本地日线排名。\n"
+              "2. 支持九种回测策略，加入滑点压力测试、分段对比和完整平仓统计。历史模拟不代表未来收益。\n"
+              "3. 补充 28 个指数历史日线，优化行情图表、持仓账本、自选与数据检查。覆盖安装前请先导出持仓、预警和自选。"
           )
           source = {
               "name": "观潮 · 官方专属软件源",

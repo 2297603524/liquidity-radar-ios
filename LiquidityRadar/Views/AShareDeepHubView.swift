@@ -26,6 +26,7 @@ struct AShareDeepHubView: View {
     @State private var liveNorth: [AShareNorthboundItem] = []
     @State private var livePledge: [ASharePledgeRiskItem] = []
     @State private var liveGoodwill: [AShareGoodwillRiskItem] = []
+    @State private var loadedOfflineTabs: Set<Int> = []
     @State private var refreshedTabs: Set<Int> = []
     @State private var isRefreshing: Bool = false
 
@@ -81,6 +82,7 @@ struct AShareDeepHubView: View {
             if !didInit { didInit = true; tab = initialTab }
         }
         .task(id: tab) {
+            await loadOfflineForTab(tab)
             await refreshTab(force: false)
         }
     }
@@ -160,6 +162,37 @@ struct AShareDeepHubView: View {
         router.push(.universeStockDetail(symbol: sym, title: name, subtitle: sub, market: "CN", currency: "¥", price: px, pct: pct))
     }
 
+    private func loadOfflineForTab(_ targetTab: Int) async {
+        guard !loadedOfflineTabs.contains(targetTab) else { return }
+        loadedOfflineTabs.insert(targetTab)
+        switch targetTab {
+        case 0:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareCBonds(sortBy: "doubleLow") }.value
+            if liveCB.isEmpty { liveCB = rows }
+        case 1:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareOrgSurveys() }.value
+            if liveSurvey.isEmpty { liveSurvey = rows }
+        case 2:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareConsensus(limit: 220) }.value
+            if liveConsensus.isEmpty { liveConsensus = rows }
+        case 3:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareBuybacks() }.value
+            if liveBuyback.isEmpty { liveBuyback = rows }
+        case 4:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareInsiderChg() }.value
+            if liveInsider.isEmpty { liveInsider = rows }
+        case 5:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareNorthbound() }.value
+            if liveNorth.isEmpty { liveNorth = rows }
+        case 6:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchASharePledgeRisk() }.value
+            if livePledge.isEmpty { livePledge = rows }
+        default:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareGoodwillRisk() }.value
+            if liveGoodwill.isEmpty { liveGoodwill = rows }
+        }
+    }
+
     private func refreshTab(force: Bool) async {
         if !force && refreshedTabs.contains(tab) { return }
         if isRefreshing { return }
@@ -202,10 +235,18 @@ struct AShareDeepHubView: View {
         if force { store.showToast("已实时更新最新机构数据") }
     }
 
-    // MARK: - 0. A 股可转债双低全库
+    // MARK: - 0. A 股可转债双低全库（严格校验转股条款与到期状态，缺失条款不参与虚假双低排序）
+
+    private static let todayDateString: String = {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date())
+    }()
 
     @ViewBuilder
     private var cbondsSection: some View {
+        let base = sortCB(liveCB)
+        let validCount = base.filter { $0.hasValidTerms && !$0.isExpired(referenceDate: Self.todayDateString) }.count
+        let list = qLow.isEmpty ? base : base.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) || $0.stockName.lowercased().contains(qLow) }
+
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 pill("双低值↑", cbSort == "doubleLow") { cbSort = "doubleLow" }
@@ -214,10 +255,23 @@ struct AShareDeepHubView: View {
                 pill("涨幅↓", cbSort == "pctDesc") { cbSort = "pctDesc" }
             }
         }
-        let base = liveCB.isEmpty ? UniverseDB.shared.fetchAShareCBonds(sortBy: cbSort) : sortCB(liveCB)
-        let list = qLow.isEmpty ? base : base.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) || $0.stockName.lowercased().contains(qLow) }
+
+        if validCount == 0 && !base.isEmpty {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13)).foregroundStyle(theme.orange).padding(.top, 1)
+                Text("当前离线库缺少有效转股价条款，已暂停虚假双低与溢价率排序（仅展示债价与成交额）。请下拉刷新直连东财实时转股条款。")
+                    .font(.system(size: 11.5)).foregroundStyle(theme.inkSecondary).lineSpacing(2.5)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.orange.opacity(0.12)))
+        }
+
         LazyVStack(spacing: 9) {
             ForEach(list) { b in
+                let expired = b.isExpired(referenceDate: Self.todayDateString)
+                let valid = b.hasValidTerms && !expired
                 Button {
                     if !b.stockSymbol.isEmpty {
                         openStock(b.stockSymbol, b.stockCode, b.stockName.isEmpty ? b.name : b.stockName, "正股 \(b.stockCode) · 关联转债 \(b.name)", 0, 0)
@@ -229,9 +283,12 @@ struct AShareDeepHubView: View {
                         HStack {
                             Text(b.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                             Text(b.code).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                            Text(b.rating).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.blue)
+                            Text(b.rating.isEmpty ? "--" : b.rating).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.blue)
                                 .padding(.horizontal, 6).padding(.vertical, 1.5).background(Capsule().fill(theme.blue.opacity(0.15)))
-                            if !b.stockName.isEmpty {
+                            if expired {
+                                Text("已到期").font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.rawRed)
+                                    .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.rawRed.opacity(0.15)))
+                            } else if !b.stockName.isEmpty {
                                 Text("正股 \(b.stockName)").font(.system(size: 10)).foregroundStyle(theme.inkSecondary).lineLimit(1)
                             }
                             Spacer()
@@ -239,13 +296,20 @@ struct AShareDeepHubView: View {
                             DeltaPill(text: Fmt.signed(b.chgPct, digits: 2, suffix: "%"), direction: b.chgPct >= 0 ? 1 : -1)
                         }
                         HStack(spacing: 10) {
-                            Text("双低 \(Fmt.num(b.doubleLow, digits: 1))").font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(b.doubleLow <= 130 ? theme.rawGreen : theme.accent)
-                            Text("溢价 \(Fmt.signed(b.premiumPct, digits: 1, suffix: "%"))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                            if valid {
+                                Text("双低 \(Fmt.num(b.doubleLow, digits: 1))").font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(b.doubleLow <= 130 ? theme.rawGreen : theme.accent)
+                                Text("溢价 \(Fmt.signed(b.premiumPct, digits: 1, suffix: "%"))").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                Text("转股价 \(Fmt.num(b.convPrice, digits: 2))").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                            } else {
+                                Text(expired ? "已到期归档" : "转股条款缺失")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(expired ? theme.rawRed : theme.orange)
+                            }
                             Text("成交 \(Fmt.num(b.amountYi, digits: 2))亿").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
                             Spacer()
                             if !b.expireDate.isEmpty {
-                                Text("到期 \(b.expireDate)").font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
+                                Text("到期 \(b.expireDate)").font(.system(size: 10, design: .monospaced)).foregroundStyle(expired ? theme.rawRed : theme.inkMuted)
                             }
                         }
                     }.radarCard(padding: 12)
@@ -255,11 +319,24 @@ struct AShareDeepHubView: View {
     }
 
     private func sortCB(_ arr: [AShareCBondItem]) -> [AShareCBondItem] {
+        let today = Self.todayDateString
         switch cbSort {
-        case "premAsc": return arr.sorted { $0.premiumPct < $1.premiumPct }
+        case "premAsc":
+            return arr.sorted { a, b in
+                let av = a.hasValidTerms && !a.isExpired(referenceDate: today)
+                let bv = b.hasValidTerms && !b.isExpired(referenceDate: today)
+                if av != bv { return av }
+                return av ? (a.premiumPct < b.premiumPct) : (a.amountYi > b.amountYi)
+            }
         case "pctDesc": return arr.sorted { $0.chgPct > $1.chgPct }
         case "amtDesc": return arr.sorted { $0.amountYi > $1.amountYi }
-        default:        return arr.sorted { $0.doubleLow < $1.doubleLow }
+        default:
+            return arr.sorted { a, b in
+                let av = a.hasValidTerms && !a.isExpired(referenceDate: today)
+                let bv = b.hasValidTerms && !b.isExpired(referenceDate: today)
+                if av != bv { return av }
+                return av ? (a.doubleLow < b.doubleLow) : (a.amountYi > b.amountYi)
+            }
         }
     }
 
@@ -267,7 +344,7 @@ struct AShareDeepHubView: View {
 
     @ViewBuilder
     private var surveySection: some View {
-        let base = liveSurvey.isEmpty ? UniverseDB.shared.fetchAShareOrgSurveys() : liveSurvey
+        let base = liveSurvey
         let list = qLow.isEmpty ? base : base.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) || $0.sampleOrg.lowercased().contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -296,7 +373,7 @@ struct AShareDeepHubView: View {
 
     @ViewBuilder
     private var consensusSection: some View {
-        let base = liveConsensus.isEmpty ? UniverseDB.shared.fetchAShareConsensus(limit: 220) : liveConsensus
+        let base = liveConsensus
         let list = qLow.isEmpty ? base : base.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) || $0.industry.lowercased().contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -332,7 +409,7 @@ struct AShareDeepHubView: View {
 
     @ViewBuilder
     private var buybackSection: some View {
-        let base = liveBuyback.isEmpty ? UniverseDB.shared.fetchAShareBuybacks() : liveBuyback
+        let base = liveBuyback
         let list = qLow.isEmpty ? base : base.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -367,7 +444,7 @@ struct AShareDeepHubView: View {
             pill("仅看增持", insiderFilter == 1) { insiderFilter = 1 }
             pill("仅看减持", insiderFilter == 2) { insiderFilter = 2 }
         }
-        let base = liveInsider.isEmpty ? UniverseDB.shared.fetchAShareInsiderChg() : liveInsider
+        let base = liveInsider
         let list = base.filter {
             (insiderFilter == 0 || (insiderFilter == 1 ? $0.changeWanShares > 0 : $0.changeWanShares < 0)) &&
             (qLow.isEmpty || $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) || $0.personName.lowercased().contains(qLow))
@@ -403,7 +480,7 @@ struct AShareDeepHubView: View {
 
     @ViewBuilder
     private var northboundSection: some View {
-        let base = liveNorth.isEmpty ? UniverseDB.shared.fetchAShareNorthbound() : liveNorth
+        let base = liveNorth
         let list = qLow.isEmpty ? base : base.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -432,7 +509,7 @@ struct AShareDeepHubView: View {
 
     @ViewBuilder
     private var pledgeSection: some View {
-        let base = livePledge.isEmpty ? UniverseDB.shared.fetchASharePledgeRisk() : livePledge
+        let base = livePledge
         let list = qLow.isEmpty ? base : base.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) || $0.industry.lowercased().contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -465,7 +542,7 @@ struct AShareDeepHubView: View {
 
     @ViewBuilder
     private var goodwillSection: some View {
-        let base = liveGoodwill.isEmpty ? UniverseDB.shared.fetchAShareGoodwillRisk() : liveGoodwill
+        let base = liveGoodwill
         let list = qLow.isEmpty ? base : base.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in

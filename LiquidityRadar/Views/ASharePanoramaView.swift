@@ -21,7 +21,7 @@ struct ASharePanoramaView: View {
     @State private var forecastFilter: String = "全部"
     @State private var holderConcOnly: Bool = true
 
-    // 7 大全市场榜单实时直连状态（打开自动拉取最新 + 离线 SQLite 0ms 兜底）
+    // 7 大全市场榜单实时直连状态（后台异步先载入离线 SQLite，再无缝刷新最新，0 主线程查库）
     @State private var liveZT: [AShareZTPoolItem] = []
     @State private var liveZB: [AShareZTPoolItem] = []
     @State private var liveDT: [AShareZTPoolItem] = []
@@ -33,6 +33,7 @@ struct ASharePanoramaView: View {
     @State private var liveDividends: [AShareDividendItem] = []
     @State private var liveUnlock: [AShareUnlockItem] = []
     @State private var liveIPO: [AShareIPOItem] = []
+    @State private var loadedOfflineTabs: Set<Int> = []
     @State private var refreshedTabs: Set<Int> = []
     @State private var isRefreshing: Bool = false
 
@@ -48,9 +49,9 @@ struct ASharePanoramaView: View {
 
     private var qLow: String { query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
-    private var ztItems: [AShareZTPoolItem] { liveZT.isEmpty ? UniverseDB.shared.fetchAShareZTPool(poolType: "ZT") : liveZT }
-    private var zbItems: [AShareZTPoolItem] { liveZB.isEmpty ? UniverseDB.shared.fetchAShareZTPool(poolType: "ZB") : liveZB }
-    private var dtItems: [AShareZTPoolItem] { liveDT.isEmpty ? UniverseDB.shared.fetchAShareZTPool(poolType: "DT") : liveDT }
+    private var ztItems: [AShareZTPoolItem] { liveZT }
+    private var zbItems: [AShareZTPoolItem] { liveZB }
+    private var dtItems: [AShareZTPoolItem] { liveDT }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -72,6 +73,7 @@ struct ASharePanoramaView: View {
             if !didInit { didInit = true; tab = initialTab }
         }
         .task(id: tab) {
+            await loadOfflineForTab(tab)
             await refreshCurrentTab(force: false)
         }
     }
@@ -151,6 +153,48 @@ struct ASharePanoramaView: View {
             symbol: symbol, title: name, subtitle: subtitle,
             market: "CN", currency: "¥", price: price, pct: pct
         ))
+    }
+
+    private func loadOfflineForTab(_ targetTab: Int) async {
+        guard !loadedOfflineTabs.contains(targetTab) else { return }
+        loadedOfflineTabs.insert(targetTab)
+        switch targetTab {
+        case 0:
+            let pack = await Task.detached(priority: .userInitiated) {
+                (UniverseDB.shared.fetchAShareZTPool(poolType: "ZT"),
+                 UniverseDB.shared.fetchAShareZTPool(poolType: "ZB"),
+                 UniverseDB.shared.fetchAShareZTPool(poolType: "DT"))
+            }.value
+            if liveZT.isEmpty { liveZT = pack.0 }
+            if liveZB.isEmpty { liveZB = pack.1 }
+            if liveDT.isEmpty { liveDT = pack.2 }
+        case 1:
+            let pack = await Task.detached(priority: .userInitiated) {
+                (UniverseDB.shared.fetchAShareMarginTop(byBalance: false),
+                 UniverseDB.shared.fetchAShareMarginTop(byBalance: true))
+            }.value
+            if liveMarginNet.isEmpty { liveMarginNet = pack.0 }
+            if liveMarginBal.isEmpty { liveMarginBal = pack.1 }
+        case 2:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareEarningsForecast() }.value
+            if liveForecast.isEmpty { liveForecast = rows }
+        case 3:
+            let pack = await Task.detached(priority: .userInitiated) {
+                (UniverseDB.shared.fetchAShareHolderChg(concentratedOnly: true),
+                 UniverseDB.shared.fetchAShareHolderChg(concentratedOnly: false))
+            }.value
+            if liveHolderConc.isEmpty { liveHolderConc = pack.0 }
+            if liveHolderDisp.isEmpty { liveHolderDisp = pack.1 }
+        case 4:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareDividends() }.value
+            if liveDividends.isEmpty { liveDividends = rows }
+        case 5:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareUnlock() }.value
+            if liveUnlock.isEmpty { liveUnlock = rows }
+        default:
+            let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareIPO() }.value
+            if liveIPO.isEmpty { liveIPO = rows }
+        }
     }
 
     private func refreshCurrentTab(force: Bool) async {
@@ -276,9 +320,7 @@ struct ASharePanoramaView: View {
             filterPill("融资净买入↓", active: !marginByBal) { marginByBal = false }
             filterPill("融资总余额↓", active: marginByBal) { marginByBal = true }
         }
-        let all = marginByBal
-            ? (liveMarginBal.isEmpty ? UniverseDB.shared.fetchAShareMarginTop(byBalance: true) : liveMarginBal)
-            : (liveMarginNet.isEmpty ? UniverseDB.shared.fetchAShareMarginTop(byBalance: false) : liveMarginNet)
+        let all = marginByBal ? liveMarginBal : liveMarginNet
         let list = qLow.isEmpty ? all : all.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -319,7 +361,7 @@ struct ASharePanoramaView: View {
                 }
             }
         }
-        let all = liveForecast.isEmpty ? UniverseDB.shared.fetchAShareEarningsForecast() : liveForecast
+        let all = liveForecast
         let list = all.filter {
             (forecastFilter == "全部" || $0.predictType.contains(forecastFilter)) &&
             (qLow.isEmpty || $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) || $0.content.lowercased().contains(qLow))
@@ -368,9 +410,7 @@ struct ASharePanoramaView: View {
             filterPill("筹码大幅集中（户数锐减）", active: holderConcOnly) { holderConcOnly = true }
             filterPill("筹码派发（户数激增）", active: !holderConcOnly) { holderConcOnly = false }
         }
-        let all = holderConcOnly
-            ? (liveHolderConc.isEmpty ? UniverseDB.shared.fetchAShareHolderChg(concentratedOnly: true) : liveHolderConc)
-            : (liveHolderDisp.isEmpty ? UniverseDB.shared.fetchAShareHolderChg(concentratedOnly: false) : liveHolderDisp)
+        let all = holderConcOnly ? liveHolderConc : liveHolderDisp
         let list = qLow.isEmpty ? all : all.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -403,7 +443,7 @@ struct ASharePanoramaView: View {
 
     @ViewBuilder
     private var dividendSection: some View {
-        let all = liveDividends.isEmpty ? UniverseDB.shared.fetchAShareDividends() : liveDividends
+        let all = liveDividends
         let list = qLow.isEmpty ? all : all.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) || $0.planText.lowercased().contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -431,7 +471,7 @@ struct ASharePanoramaView: View {
 
     @ViewBuilder
     private var unlockSection: some View {
-        let all = liveUnlock.isEmpty ? UniverseDB.shared.fetchAShareUnlock() : liveUnlock
+        let all = liveUnlock
         let list = qLow.isEmpty ? all : all.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -464,7 +504,7 @@ struct ASharePanoramaView: View {
 
     @ViewBuilder
     private var ipoSection: some View {
-        let all = liveIPO.isEmpty ? UniverseDB.shared.fetchAShareIPO() : liveIPO
+        let all = liveIPO
         let list = qLow.isEmpty ? all : all.filter { $0.name.lowercased().contains(qLow) || $0.code.contains(qLow) }
         LazyVStack(spacing: 9) {
             ForEach(list) { r in
@@ -499,7 +539,6 @@ struct ASharePanoramaView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 10)).foregroundStyle(theme.inkMuted)
             Text(val).font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(col)
-                .contentTransition(.numericText())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .radarCard(padding: 9)

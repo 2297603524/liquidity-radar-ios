@@ -20,7 +20,7 @@ struct StockDynamicAnalysisCard: View {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles.rectangle.stack.fill")
                         .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.accent)
-                    Text("实时动态综合诊股").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("综合诊股").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                 }
                 Spacer()
                 HStack(spacing: 6) {
@@ -28,7 +28,6 @@ struct StockDynamicAnalysisCard: View {
                         .padding(.horizontal, 7.5).padding(.vertical, 3).background(Capsule().fill(toneColor.opacity(0.16)))
                     Text("\(report.totalScore)分")
                         .font(.system(size: 17, weight: .heavy, design: .monospaced)).foregroundStyle(toneColor)
-                        .contentTransition(.numericText())
                 }
             }
 
@@ -36,20 +35,9 @@ struct StockDynamicAnalysisCard: View {
             Text(report.executiveVerdict)
                 .font(.system(size: 12.5)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary)
 
-            // 关键价位与 ATR 动态止损/仓位条
-            HStack(spacing: 6) {
-                levelPill("动态支撑", "\(currency)\(Fmt.num(report.supportPrice, digits: digits))", theme.rawGreen)
-                if report.stopLossPrice > 0 {
-                    levelPill("ATR止损线", "\(currency)\(Fmt.num(report.stopLossPrice, digits: digits))", theme.orange)
-                } else {
-                    levelPill("MA20线", "\(currency)\(Fmt.num(report.ma20, digits: digits))", theme.blue)
-                }
-                levelPill("动态压力", "\(currency)\(Fmt.num(report.resistancePrice, digits: digits))", theme.rawRed)
-                if let up = report.targetUpsidePct {
-                    levelPill("一致空间", Fmt.signed(up, digits: 1, suffix: "%"), up >= 0 ? theme.upRed : theme.downGreen)
-                } else {
-                    levelPill("建议仓位", report.suggestedMaxPosPct > 0 ? "≤\(report.suggestedMaxPosPct)%" : "观望", theme.accent)
-                }
+            if let up = report.targetUpsidePct {
+                Text("一致预期空间 \(Fmt.signed(up, digits: 1, suffix: "%"))")
+                    .font(.caption).foregroundStyle(theme.inkSecondary)
             }
 
             // 行业相对估值 + 杜邦现金流含金量 + 实战操作剧本
@@ -102,7 +90,7 @@ struct StockDynamicAnalysisCard: View {
                 withAnimation(RadarMotion.snappy) { expanded.toggle() }
             } label: {
                 HStack {
-                    Text("六维实时量化拆解与多空要点").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.accent)
+                    Text("评分拆解与多空要点").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.accent)
                     Spacer()
                     Text("数据基准 \(report.updatedTag)").font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.accent)
@@ -140,15 +128,7 @@ struct StockDynamicAnalysisCard: View {
         }.radarCard(padding: 13, highlight: true)
     }
 
-    private func levelPill(_ title: String, _ val: String, _ col: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.system(size: 9.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
-            Text(val).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(col).lineLimit(1).minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8).padding(.vertical, 7)
-        .liquidGlassInset(cornerRadius: 10)
-    }
+
 }
 
 // MARK: - 2. 指数与跨资产宏观联动动态研判卡（100% 液态玻璃）
@@ -167,7 +147,7 @@ struct IndexDynamicAnalysisCard: View {
                 HStack(spacing: 6) {
                     Image(systemName: "waveform.path.ecg.rectangle.fill")
                         .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.accent)
-                    Text("实时宏观联动动态研判").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("宏观联动分析").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                 }
                 Spacer()
                 Text("\(report.regimeLabel) · \(report.macroScore)分")
@@ -199,7 +179,7 @@ struct IndexDynamicAnalysisCard: View {
 
             if !report.tailwinds.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("实时顺风驱动因子 (\(report.tailwinds.count))").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.upRed)
+                    Text("顺风驱动因子 (\(report.tailwinds.count))").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.upRed)
                     ForEach(report.tailwinds, id: \.self) { t in
                         HStack(alignment: .top, spacing: 6) {
                             Image(systemName: "arrow.up.right.circle.fill").font(.system(size: 10.5)).foregroundStyle(theme.upRed).padding(.top, 2)
@@ -212,7 +192,7 @@ struct IndexDynamicAnalysisCard: View {
 
             if !report.headwinds.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("实时逆风约束因子 (\(report.headwinds.count))").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.downGreen)
+                    Text("逆风约束因子 (\(report.headwinds.count))").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.downGreen)
                     ForEach(report.headwinds, id: \.self) { h in
                         HStack(alignment: .top, spacing: 6) {
                             Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10.5)).foregroundStyle(theme.downGreen).padding(.top, 2)
@@ -403,121 +383,123 @@ struct IndexDriverAttributionCard: View {
     }
 }
 
-// MARK: - 5. 机构级自适应量化技术面诊断卡（ADX 状态机 + 6 因子评分 + 背离形态 + 2×ATR 动态止损）
+// MARK: - 日线技术分析
 
 struct QuantTechDiagnosisCard: View {
     @Environment(\.radarTheme) private var theme
     let diag: QuantTechDiagnosis
     let unit: String
     let digits: Int
+    let symbol: String
+    let name: String
+    @State private var showResearch = false
+    @State private var showMethod = false
+    @State private var showFactors = true
 
-    private var toneCol: Color {
-        diag.tone > 0 ? theme.upRed : (diag.tone < 0 ? theme.downGreen : theme.accent)
+    private var point: TechnicalReading { diag.point }
+    private var tint: Color { color(point.bucket) }
+    private func color(_ sign: Int) -> Color {
+        sign > 0 ? theme.upRed : (sign < 0 ? theme.downGreen : theme.inkSecondary)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "cpu.fill")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(theme.accent)
-                    Text("机构级自适应技术面算法")
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(theme.ink)
-                }
+                Label("日线技术分析", systemImage: "waveform.path.ecg")
+                    .font(.headline).foregroundStyle(theme.ink)
                 Spacer()
-                Text("\(diag.signalTag) · \(diag.score)分")
-                    .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(toneCol)
-                    .padding(.horizontal, 8.5).padding(.vertical, 3.5)
-                    .background(Capsule().fill(toneCol.opacity(0.15)))
+                Text("\(point.bucket > 0 ? "偏多" : (point.bucket < 0 ? "偏空" : "中性"))  \(point.score) 分")
+                    .font(.subheadline.bold()).monospacedDigit().foregroundStyle(tint)
             }
-
+            Text("历史日线 · \(diag.date) · \(diag.count) 根 · 收盘 \(Fmt.num(diag.price, digits: digits))\(unit)")
+                .font(.caption).foregroundStyle(theme.inkMuted)
+            ProgressBarSlim(ratio: Double(point.score) / 100, color: tint).frame(height: 5)
+            Text("\(diag.regime)   ADX \(Fmt.num(point.wilder.adx, digits: 1))   ATR \(Fmt.num(point.wilder.atr / diag.price * 100))%")
+                .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(theme.ink)
             HStack(spacing: 6) {
-                Text(diag.regimeLabel)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(theme.blue)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(theme.blue.opacity(0.14)))
-                Text("ATR波动 \(Fmt.num(diag.atrPct, digits: 2))%")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(theme.inkMuted)
-                Spacer()
-                Text("+DI \(Fmt.num(diag.plusDI, digits: 0)) / -DI \(Fmt.num(diag.minusDI, digits: 0))")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(diag.plusDI >= diag.minusDI ? theme.upRed : theme.downGreen)
+                metric("前 20 日低", Fmt.num(point.priorLow, digits: digits))
+                metric("收盘 − 2 ATR", Fmt.num(diag.riskLine, digits: digits))
+                metric("前 20 日高", Fmt.num(point.priorHigh, digits: digits))
             }
-
-            ProgressBarSlim(ratio: Double(diag.score) / 100.0, color: toneCol).frame(height: 5)
-
-            // 关键价位（Pivot 支撑 / 2×ATR 止损 / Pivot 压力）
             HStack(spacing: 6) {
-                pricePill("Pivot 支撑", Fmt.num(diag.pivotSupport, digits: digits) + unit, theme.rawGreen)
-                pricePill("2×ATR 止损", Fmt.num(diag.stopLossPrice, digits: digits) + unit, theme.orange)
-                pricePill("Pivot 压力", Fmt.num(diag.pivotResistance, digits: digits) + unit, theme.rawRed)
+                metric("5 日涨跌", Fmt.signed(diag.returns[0], digits: 1, suffix: "%"))
+                metric("20 日涨跌", Fmt.signed(diag.returns[1], digits: 1, suffix: "%"))
+                metric("60 日涨跌", Fmt.signed(diag.returns[2], digits: 1, suffix: "%"))
             }
-
-            // 背离 / K 线形态高亮警示
-            if diag.divergenceAlert != nil || diag.candlePattern != nil {
-                HStack(spacing: 6) {
-                    if let d = diag.divergenceAlert {
-                        let isBull = d.contains("底背离")
-                        Text("⚡ \(d)")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(isBull ? theme.rawGreen : theme.rawRed)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 8).fill((isBull ? theme.rawGreen : theme.rawRed).opacity(0.14)))
-                    }
-                    if let p = diag.candlePattern {
-                        Text("🕯 \(p)")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(theme.accent)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(theme.accent.opacity(0.14)))
-                    }
-                }
+            Text(diag.summary).font(.subheadline).foregroundStyle(theme.inkSecondary)
+            if let rank = diag.bandwidthRank {
+                Text("布林带宽 \(Fmt.num(point.bandwidth))% · 历史分位 \(Fmt.num(rank, digits: 0))%\(rank <= 10 ? " · 波动收窄" : "")")
+                    .font(.caption).foregroundStyle(theme.inkSecondary)
             }
-
-            // 6 因子透明拆解网格
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                ForEach(diag.factors) { f in
-                    let fc: Color = f.tone > 0 ? theme.upRed : (f.tone < 0 ? theme.downGreen : theme.accent)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(f.name).font(.system(size: 11, weight: .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                            Spacer()
-                            Text("\(f.score)").font(.system(size: 11.5, weight: .heavy, design: .monospaced)).foregroundStyle(fc)
-                        }
-                        Text("\(f.reading) · \(f.signal)")
-                            .font(.system(size: 9.8, design: .monospaced))
-                            .foregroundStyle(theme.inkMuted)
-                            .lineLimit(1)
-                        ProgressBarSlim(ratio: Double(f.score) / 100.0, color: fc).frame(height: 3.5)
-                    }
-                    .padding(8)
-                    .liquidGlassInset(cornerRadius: 10)
-                }
+            if point.mfi == nil {
+                Text("量价数据不足，已将权重分配给其余五项。").font(.caption).foregroundStyle(theme.orange)
             }
-
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "target").font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent).padding(.top, 1.5)
-                Text(diag.playbook).font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.inkSecondary).lineSpacing(2.5)
+            if let div = point.divergence { Text(div).font(.caption.bold()).foregroundStyle(theme.blue) }
+            Divider()
+            DisclosureGroup(isExpanded: $showFactors) {
+                ForEach(diag.factors) { f in factorRow(f) }
+            } label: {
+                Text("因子得分与贡献").font(.subheadline.bold()).foregroundStyle(theme.ink)
             }
-            .padding(9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlassInset(cornerRadius: 10)
+            historicalOutcomes
+            DisclosureGroup("计算方法与数据范围", isExpanded: $showMethod) {
+                Text("50 分为中性。总分为 50 加各项贡献，贡献为因子分减 50 后乘权重。ADX 从 18 至 30 时，权重由区间模式逐渐转向趋势模式，震荡指标从反向变为顺势。EMA120 从第 120 根起参与。背离需拐点后两根日线确认。带宽与此前最多 252 日比较。风险线仅衡量波动距离。")
+                Text("去重或过滤 \(diag.rejected) 根。日线可能来自离线库或缓存，末根盘中可能变化。评分不混入盘口报价。")
+            }.font(.caption).foregroundStyle(theme.inkSecondary)
+            Button { showResearch = true } label: {
+                Label("用这组日线回测评分策略", systemImage: "chart.xyaxis.line")
+                    .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(.vertical, 5)
+            }.buttonStyle(.bordered).tint(theme.accent)
         }
-        .radarCard(padding: 13, highlight: true)
+        .radarCard(padding: 14, highlight: true)
+        .sheet(isPresented: $showResearch) {
+            NavigationStack {
+                StrategyBacktestView(initialSymbol: symbol, initialName: name, preloadedBars: diag.bars)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("完成") { showResearch = false } }
+                    }
+            }
+        }
     }
 
-    private func pricePill(_ t: String, _ v: String, _ col: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(t).font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
-            Text(v).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(col).lineLimit(1).minimumScaleFactor(0.72)
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption2).foregroundStyle(theme.inkMuted)
+            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(theme.ink)
+                .lineLimit(1).minimumScaleFactor(0.72)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func factorRow(_ f: QuantTechFactor) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(f.id).font(.subheadline.weight(.medium))
+                Spacer()
+                if f.weight > 0 {
+                    Text("\(f.score) 分 · 权重 \(Fmt.num(f.weight * 100, digits: 1))%")
+                    Text(Fmt.signed(f.impact, digits: 1)).bold()
+                        .foregroundStyle(color(f.score - 50))
+                } else { Text("未计分") }
+            }.monospacedDigit().foregroundStyle(theme.ink)
+            Text(f.reading).foregroundStyle(theme.inkSecondary).fixedSize(horizontal: false, vertical: true)
+        }.font(.caption).padding(.vertical, 6)
+    }
+
+    private var historicalOutcomes: some View {
+        let h = diag.history
+        return VStack(alignment: .leading, spacing: 7) {
+            Text("同档信号之后的 20 日 · \(h.count) 次").font(.subheadline.bold()).foregroundStyle(theme.ink)
+            if h.medianPct != nil {
+                HStack {
+                    metric("上涨占比", Fmt.num(h.positivePct, digits: 1) + "%")
+                    metric("收益中位数", Fmt.signed(h.medianPct, digits: 1, suffix: "%"))
+                    metric("最低收益", Fmt.signed(h.worstPct, digits: 1, suffix: "%"))
+                }
+            } else {
+                Text("不足 10 次，暂不展示分布。").font(.caption).foregroundStyle(theme.orange)
+            }
+            Text("按 ≤40、41–59、≥60 分分组。从最早同档日的次日开盘到第 20 日收盘，区间不重叠，未扣成本。历史频率不代表未来概率。")
+                .font(.caption).foregroundStyle(theme.inkMuted)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8).padding(.vertical, 6.5)
-        .liquidGlassInset(cornerRadius: 9)
     }
 }

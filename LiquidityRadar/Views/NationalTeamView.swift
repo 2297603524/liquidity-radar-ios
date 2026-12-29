@@ -332,11 +332,11 @@ struct NationalTeamView: View {
 
                     HStack(spacing: 8) {
                         Button {
-                            let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: item.code)
+                            let live = store.liveQuote(for: item.symbol)
                             router.push(.universeStockDetail(
                                 symbol: item.symbol, title: item.name,
                                 subtitle: "\(item.group.rawValue)重仓 \(item.code) · 占流通 \(Fmt.num(item.freeRatioPct, digits: 2))%",
-                                market: "CN", currency: "¥", price: snap?.price ?? 0, pct: snap?.pct ?? 0
+                                market: "CN", currency: "¥", price: live?.price ?? 0, pct: live?.pct ?? 0
                             ))
                         } label: {
                             VStack(alignment: .leading, spacing: 5.5) {

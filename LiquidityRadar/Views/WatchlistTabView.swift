@@ -37,7 +37,7 @@ struct WatchlistTabView: View {
     @State private var sortMode: Int = 0 // 0=自定义顺序, 1=涨幅↓, 2=跌幅↑, 3=按类别
     @State private var showAddSheet: Bool = false
     @State private var isEditingOrder: Bool = false
-    @State private var quantScores: [String: (score: Int, riskFlags: Int, industry: String)] = [:]
+    @State private var quantScores: [String: (score: Int, riskFlags: Int, industry: String, riskSummary: String)] = [:]
 
     private let filterTabs: [String] = ["全部", "A股", "ETF", "估值", "宏观", "全球", "板块"]
 
@@ -82,8 +82,8 @@ struct WatchlistTabView: View {
             router.push(.sectorDetail(code: item.extraCode, name: item.title, isConcept: item.isConcept))
         case .stock, .etf, .global:
             let live = store.liveQuote(for: item.key)
-            let px = live?.price ?? 0
-            let pct = live?.pct ?? 0
+            let px = live?.price ?? dbPriceCache[item.key] ?? 0
+            let pct = live?.pct ?? dbPctCache[item.key] ?? 0
             router.push(.universeStockDetail(
                 symbol: item.key, title: item.title,
                 subtitle: item.subtitle.isEmpty ? item.kind.rawValue : item.subtitle,
@@ -107,44 +107,54 @@ struct WatchlistTabView: View {
     }
 
     @State private var dbPctCache: [String: Double] = [:]
+    @State private var dbPriceCache: [String: Double] = [:]
+    @State private var industryStatCache: [String: AShareIndustryStatItem] = [:]
 
     private func reloadQuantMeta() {
         let items = store.universalWatchlist
         Task.detached(priority: .userInitiated) {
-            var qMap: [String: (Int, Int, String)] = [:]
+            var qMap: [String: (Int, Int, String, String)] = [:]
             var pMap: [String: Double] = [:]
+            var pxMap: [String: Double] = [:]
+            var indMap: [String: AShareIndustryStatItem] = [:]
             for it in items {
                 switch it.kind {
                 case .stock:
                     let raw = it.extraCode.isEmpty ? it.key : it.extraCode
                     let c = raw.lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
                     if let qf = UniverseDB.shared.fetchQuantFactor(code: c) {
-                        qMap[c] = (qf.compositeScore, qf.riskFlags, qf.industry)
+                        qMap[c] = (qf.compositeScore, qf.riskFlags, qf.industry, qf.riskSummary)
                     }
-                    if let st = UniverseDB.shared.queryCNStocks(query: raw, preset: .hotAmount, sort: .amountDesc, limit: 1).first {
-                        pMap[it.key] = st.pct
+                    if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: raw) {
+                        pxMap[it.key] = snap.price
+                        pMap[it.key] = snap.pct
                     }
                 case .etf:
                     let raw = it.extraCode.isEmpty ? it.key : it.extraCode
                     if let fn = UniverseDB.shared.queryCNFunds(query: raw, limit: 1).first {
+                        pxMap[it.key] = fn.price
                         pMap[it.key] = fn.pct
                     }
                 case .global:
                     if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: it.key).first {
+                        pxMap[it.key] = u.price
                         pMap[it.key] = u.pct1d
                     }
                 case .sector:
                     if let st = UniverseDB.shared.fetchIndustryStat(industry: it.title) {
+                        indMap[it.title] = st
                         pMap[it.key] = st.avgPct
                     }
                 default:
                     break
                 }
             }
-            let finalQ = qMap, finalP = pMap
+            let finalQ = qMap, finalP = pMap, finalPx = pxMap, finalInd = indMap
             await MainActor.run {
                 quantScores = finalQ
                 dbPctCache = finalP
+                dbPriceCache = finalPx
+                industryStatCache = finalInd
             }
         }
     }
@@ -235,7 +245,7 @@ struct WatchlistTabView: View {
                         secondaryAction: selectedFilter == "全部" ? { store.restoreDefaultWatchlist() } : nil
                     )
                 } else {
-                    VStack(spacing: 0) {
+                    LazyVStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { idx, item in
                             watchRow(item)
                             if idx < rows.count - 1 {
@@ -289,7 +299,7 @@ struct WatchlistTabView: View {
         let dnCnt = chgs.filter { $0 < -0.001 }.count
         let stockCnt = all.filter { $0.kind == .stock || $0.kind == .etf }.count
         let macroCnt = all.filter { $0.kind == .catalog || $0.kind == .valuation }.count
-        let hits = store.triggeredAlerts.count
+        let hits = store.triggeredAlertCount
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -339,7 +349,7 @@ struct WatchlistTabView: View {
             .lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
         HStack(spacing: 10) {
             if isEditingOrder {
-                VStack(spacing: 6) {
+                HStack(spacing: 6) {
                     Button {
                         RadarHaptics.light()
                         store.pinUniversalWatchToTop(id: item.id)
@@ -355,6 +365,7 @@ struct WatchlistTabView: View {
                             .font(.system(size: 18)).foregroundStyle(theme.rawRed)
                     }.buttonStyle(.plain)
                 }
+                .padding(.leading, 10)
             }
 
             Button {
@@ -410,15 +421,17 @@ struct WatchlistTabView: View {
                 }
                 Button {
                     RadarHaptics.light()
-                    router.presentModal(.alertCenter)
+                    router.presentSheet(.createAlert(assetId: item.key))
                 } label: {
                     Label("设价格预警", systemImage: "bell.badge.fill")
                 }
-                Button {
-                    RadarHaptics.light()
-                    router.push(.portfolioLedger)
-                } label: {
-                    Label("加入持仓账本", systemImage: "briefcase.fill")
+                if item.kind == .stock || item.kind == .etf || item.kind == .global {
+                    Button {
+                        RadarHaptics.light()
+                        router.presentSheet(.addPosition(symbol: item.key))
+                    } label: {
+                        Label("记入持仓账本", systemImage: "briefcase.fill")
+                    }
                 }
                 Button {
                     openWatchItem(item)
@@ -439,7 +452,8 @@ struct WatchlistTabView: View {
             return item.key
         case .stock:
             if let qm = quantScores[code6] {
-                return "\(code6) · \(qm.industry) · \(qm.riskFlags == 0 ? "排雷全绿" : "\(qm.riskFlags)项风控预警")"
+                let rTxt = qm.riskFlags > 0 ? "\(qm.riskFlags)项风控预警" : (qm.riskSummary.isEmpty ? "样本未覆盖(待核查)" : qm.riskSummary)
+                return "\(code6) · \(qm.industry) · \(rTxt)"
             }
             return item.subtitle.isEmpty ? code6 : item.subtitle
         case .catalog:
@@ -482,7 +496,7 @@ struct WatchlistTabView: View {
             }
 
         case .sector:
-            let stat = UniverseDB.shared.fetchIndustryStat(industry: item.title)
+            let stat = industryStatCache[item.title]
             let liveRow = (item.isConcept ? store.data?.capital.titanFlow?.concepts : store.data?.capital.titanFlow?.industriesAll)?
                 .first(where: { $0.name == item.title || $0.code == item.extraCode })
             let pct = liveRow?.pct ?? stat?.avgPct ?? 0
@@ -497,16 +511,7 @@ struct WatchlistTabView: View {
 
         case .stock, .etf, .global:
             let live = store.liveQuote(for: item.key)
-            let fallbackPx: Double = {
-                if let lp = live?.price { return lp }
-                if item.kind == .stock {
-                    return UniverseDB.shared.queryCNStocks(query: item.extraCode.isEmpty ? item.key : item.extraCode, preset: .hotAmount, sort: .amountDesc, limit: 1).first?.price ?? 0
-                }
-                if item.kind == .etf {
-                    return UniverseDB.shared.queryCNFunds(query: item.extraCode.isEmpty ? item.key : item.extraCode, limit: 1).first?.price ?? 0
-                }
-                return UniverseDB.shared.queryUniverseAssets(market: "ALL", query: item.key).first?.price ?? 0
-            }()
+            let fallbackPx = live?.price ?? dbPriceCache[item.key] ?? 0
             let pct = changePct(for: item) ?? 0
             let digits = item.kind == .etf ? 3 : 2
             VStack(alignment: .trailing, spacing: 2) {

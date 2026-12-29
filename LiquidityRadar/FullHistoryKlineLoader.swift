@@ -47,6 +47,14 @@ final class FullHistoryKlineLoader {
 
     private init() {}
 
+    static let offlineAliases = ["gold":"GC", "silver":"SI", "oil":"CL", "brent":"OIL", "natgas":"NG",
+                           "copper":"HG", "dxy":"DINIW", "usdcnh":"fx_susdcnh", "gbpusd":"fx_sgbpusd",
+                           "audusd":"fx_saudusd", "eurusd":"fx_seurusd"]
+
+    static func offlineSymbol(for id: String) -> String? {
+        tencentSymbol(forCatalogId: id)?.sym ?? offlineAliases[id]
+    }
+
     /// 将 MarketStore.catalog ID 映射为腾讯/新浪全历史行情代码
     static func tencentSymbol(forCatalogId id: String) -> (sym: String, isUS: Bool, isBJ: Bool)? {
         switch id {
@@ -249,10 +257,31 @@ final class FullHistoryKlineLoader {
     static func mergeBars(_ a: [OHLCVBar], _ b: [OHLCVBar]) -> [OHLCVBar] {
         var map: [String: OHLCVBar] = [:]
         map.reserveCapacity(max(a.count, b.count))
-        for batch in [a, b] {
-            for item in batch where item.low > 0 && item.high >= item.low && item.open > 0 && item.close > 0 {
-                map[item.dateStr] = item
+        func valid(_ b: OHLCVBar) -> Bool {
+            b.low > 0 && b.high.isFinite && b.open >= b.low && b.open <= b.high
+                && b.close >= b.low && b.close <= b.high
+        }
+        for item in a where valid(item) { map[item.dateStr] = item }
+        // Keep the first source's units when overlapping daily bars establish lots vs shares.
+        var scale = 1.0
+        if !map.isEmpty {
+            var ratios: [Double] = []
+            for item in b.reversed() where item.volume > 0 && valid(item) {
+                guard let ref = map[item.dateStr], ref.volume > 0,
+                      abs(ref.close / item.close - 1) < 0.001 else { continue }
+                ratios.append(ref.volume / item.volume)
+                if ratios.count == 20 { break }
             }
+            if ratios.count >= 5 {
+                for candidate in [0.01, 100.0] {
+                    let aligned = ratios.filter { abs($0 / candidate - 1) < 0.001 }.count
+                    if aligned * 10 >= ratios.count * 9 { scale = candidate }
+                }
+            }
+        }
+        for item in b where valid(item) {
+            map[item.dateStr] = scale == 1 ? item : OHLCVBar(dateStr: item.dateStr, open: item.open,
+                high: item.high, low: item.low, close: item.close, volume: item.volume * scale)
         }
         return map.values.sorted { $0.dateStr < $1.dateStr }
     }
