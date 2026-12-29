@@ -2081,7 +2081,7 @@ final class MarketStore: ObservableObject {
     // MARK: - Series & Brief Helpers
 
     /// 按 code 无损合并内置/云端 ETF 份额历史，避免覆盖安装后旧缓存遮蔽新增国家队 ETF 或漏掉每日更新。
-    static func mergeEtfPack(_ target: inout EtfPack, incoming: EtfPack) {
+    nonisolated static func mergeEtfPack(_ target: inout EtfPack, incoming: EtfPack) {
         guard !incoming.funds.isEmpty else { return }
         var indexByCode: [String: Int] = [:]
         for (idx, fund) in target.funds.enumerated() {
