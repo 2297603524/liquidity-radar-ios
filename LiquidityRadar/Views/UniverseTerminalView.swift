@@ -899,7 +899,7 @@ struct UniverseStockDetailView: View {
                 let meta: [(String, String)] = needMeta ? UniverseDB.shared.buildMetaForSymbol(sym, market: mkt, fallbackPrice: pxInit) : []
                 let snap: (price: Double, pct: Double)? = (pxInit <= 0 && isCN) ? UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) : nil
                 guard isCN else {
-                    return (meta, snap, nil as CNStockRichProfile?, nil as AShareConsensusItem?, nil as StockRiskSnapshot?, [] as [CNFinancialReportItem], [] as [CNHolderCountPoint], [] as [CNBonusItem])
+                    return (meta, snap, nil as CNStockRichProfile?, nil as AShareConsensusItem?, nil as StockRiskSnapshot?, [] as [CNQuarterFinancial], [] as [CNHolderCountPoint], [] as [CNBonusHistory])
                 }
                 let prof = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: sym)
                 let cons = UniverseDB.shared.fetchConsensusForStock(symbolOrCode: sym)
