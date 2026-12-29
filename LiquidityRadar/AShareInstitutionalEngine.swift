@@ -370,8 +370,9 @@ enum AShareDeepLiveEngine {
         var r = URLRequest(url: u)
         r.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         r.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+        let sinaReq = r
 
-        async let sinaTask: Data? = try? await session.data(for: r).0
+        async let sinaTask: Data? = try? await session.data(for: sinaReq).0
         async let emTermsTask = getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_BOND_CB_LIST&columns=SECURITY_CODE,CONVERT_STOCK_CODE,SECURITY_SHORT_NAME,RATING,TRANSFER_PRICE,TRANSFER_VALUE,TRANSFER_PREMIUM_RATIO,ACTUAL_ISSUE_SCALE,EXPIRE_DATE&pageSize=500&sortColumns=LISTING_DATE&sortTypes=-1")
 
         guard let data = await sinaTask else { return [] }

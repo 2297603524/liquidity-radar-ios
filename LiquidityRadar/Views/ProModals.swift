@@ -129,14 +129,12 @@ struct GlobalSearchSheet: View {
         return attr
     }
 
-    private func metricToneColor(_ tone: String) -> Color {
+    private func metricToneColor(_ tone: Int) -> Color {
         switch tone {
-        case "green":  return theme.rawGreen
-        case "red":    return theme.rawRed
-        case "orange": return theme.orange
-        case "blue":   return theme.blue
-        case "teal":   return theme.teal
-        default:       return theme.accent
+        case 1:  return theme.upRed
+        case 2:  return theme.rawGreen
+        case -1: return theme.orange
+        default: return theme.accent
         }
     }
 
@@ -916,7 +914,7 @@ struct AlertCenterSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("全市场实时盯盘预警引擎").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 上次核验 \(store.lastAlertCheckAt)")
+                    Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 上次核验 \(store.lastAlertCheckAt ?? "待检测")")
                         .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                 }
                 Spacer()

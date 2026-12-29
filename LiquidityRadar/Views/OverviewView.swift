@@ -13,7 +13,7 @@ struct OverviewView: View {
     @State private var boardTab: Int = 0 // 0=我的自选, 1=核心宏观, 2=估值洼地
     @State private var watchOfflinePrices: [String: (price: Double, pct: Double)] = [:]
     @ObservedObject private var dcaStore = DCAPlanStore.shared
-    @State private var latestRegime: AShareMarketRegimePoint? = nil
+    @State private var latestRegime: AShareMarketRegimeDay? = nil
 
     var body: some View {
         Group {
@@ -244,7 +244,7 @@ struct OverviewView: View {
     private func dcaAndRegimeStrip(_ d: V5Snapshot) -> some View {
         let outflow = dcaStore.computeThisPeriodOutflow(eva: d.eva, snapshot: d)
         let breadth = latestRegime?.pctAboveMa20
-        let regimeTag = latestRegime?.regimeLabel ?? "宽度载入"
+        let regimeTag = latestRegime?.regimeTag ?? "宽度载入"
         let breadthCol: Color = {
             guard let b = breadth else { return theme.inkMuted }
             if b <= 20 { return theme.rawGreen }
