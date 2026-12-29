@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - 观潮 v12.0 国家队持仓与护盘动向实时引擎（中央汇金资产 / 中央汇金投资 / 证金公司 / 国新投资 / 中国诚通 / 梧桐树 + 汇金系宽基 ETF 护盘风向标）
+// MARK: - 观潮 v12.1 国家队宽基 ETF 份额实时与历史追踪引擎（12 大核心宽基 ETF + 季报十大流通股东辅栏）
 
 enum NationalTeamGroup: String, CaseIterable, Identifiable {
     case huijin = "中央汇金"
@@ -32,20 +32,83 @@ struct NationalTeamETFCore: Identifiable, Hashable {
     let symbol: String
     let name: String
     let indexLabel: String
+    let exchange: String          // "SH" 或 "SZ"
+    let frequencyHint: String     // "日频历史" 或 "季报+实时"
+}
+
+struct LiveETFShareSnapshot: Hashable {
+    let code: String
+    let price: Double
+    let pct: Double
+    let sharesYi: Double          // 最新官方总份额（亿份）
+    let aumYi: Double             // 最新总规模（亿元）
+    let updatedDate: String       // YYYY-MM-DD
+}
+
+struct NationalTeamETFComputedRow: Identifiable {
+    var id: String { core.code }
+    let core: NationalTeamETFCore
+    let series: [TimePoint]
+    let latestSharesYi: Double
+    let latestDate: String
+    let price: Double
+    let pct: Double
+    let estAumYi: Double
+    let chg1d: Double?
+    let chg5d: Double?
+    let chg20d: Double?
+    let chg60d: Double?
+    let chg1y: Double?
+    let estFlow20dYi: Double?
+    let percentile: Double?
+    let isLive: Bool
+}
+
+struct NationalTeamCategorySummary: Identifiable {
+    var id: String { category }
+    let category: String
+    let etfCount: Int
+    let totalSharesYi: Double
+    let totalAumYi: Double
+    let shareRatioPct: Double
+    let chg20dYi: Double?
+}
+
+struct NationalTeamAggregateStats {
+    let totalSharesSeries: [TimePoint]
+    let deltaSeries: [TimePoint]
+    let totalSharesYi: Double
+    let totalAumYi: Double
+    let chg1dYi: Double?
+    let chg5dYi: Double?
+    let chg20dYi: Double?
+    let chg60dYi: Double?
+    let chg1yYi: Double?
+    let estFlow20dYi: Double?
+    let percentile: Double?
+    let latestDate: String
+    let liveCount: Int
+    let etfCount: Int
 }
 
 enum NationalTeamEngine {
-    /// 中央汇金与国家队重点增持的 8 只核心宽基 ETF 护盘风向标
+    /// 中央汇金与国家队重点持仓/护盘的 12 只核心宽基 ETF（覆盖 6 大宽基指数）
     static let coreBroadETFs: [NationalTeamETFCore] = [
-        NationalTeamETFCore(code: "510300", symbol: "sh510300", name: "沪深300ETF华泰柏瑞", indexLabel: "沪深300"),
-        NationalTeamETFCore(code: "510310", symbol: "sh510310", name: "沪深300ETF易方达", indexLabel: "沪深300"),
-        NationalTeamETFCore(code: "510330", symbol: "sh510330", name: "沪深300ETF华夏", indexLabel: "沪深300"),
-        NationalTeamETFCore(code: "159919", symbol: "sz159919", name: "沪深300ETF嘉实", indexLabel: "沪深300"),
-        NationalTeamETFCore(code: "510050", symbol: "sh510050", name: "上证50ETF华夏", indexLabel: "上证50"),
-        NationalTeamETFCore(code: "510500", symbol: "sh510500", name: "中证500ETF南方", indexLabel: "中证500"),
-        NationalTeamETFCore(code: "512100", symbol: "sh512100", name: "中证1000ETF南方", indexLabel: "中证1000"),
-        NationalTeamETFCore(code: "588000", symbol: "sh588000", name: "科创50ETF华夏", indexLabel: "科创50")
+        NationalTeamETFCore(code: "510300", symbol: "sh510300", name: "沪深300ETF华泰柏瑞", indexLabel: "沪深300", exchange: "SH", frequencyHint: "日频历史"),
+        NationalTeamETFCore(code: "510310", symbol: "sh510310", name: "沪深300ETF易方达", indexLabel: "沪深300", exchange: "SH", frequencyHint: "日频历史"),
+        NationalTeamETFCore(code: "510330", symbol: "sh510330", name: "沪深300ETF华夏", indexLabel: "沪深300", exchange: "SH", frequencyHint: "日频历史"),
+        NationalTeamETFCore(code: "159919", symbol: "sz159919", name: "沪深300ETF嘉实", indexLabel: "沪深300", exchange: "SZ", frequencyHint: "季报+实时"),
+        NationalTeamETFCore(code: "510050", symbol: "sh510050", name: "上证50ETF华夏", indexLabel: "上证50", exchange: "SH", frequencyHint: "日频历史"),
+        NationalTeamETFCore(code: "510500", symbol: "sh510500", name: "中证500ETF南方", indexLabel: "中证500", exchange: "SH", frequencyHint: "日频历史"),
+        NationalTeamETFCore(code: "159922", symbol: "sz159922", name: "中证500ETF嘉实", indexLabel: "中证500", exchange: "SZ", frequencyHint: "季报+实时"),
+        NationalTeamETFCore(code: "512100", symbol: "sh512100", name: "中证1000ETF南方", indexLabel: "中证1000", exchange: "SH", frequencyHint: "日频历史"),
+        NationalTeamETFCore(code: "159845", symbol: "sz159845", name: "中证1000ETF华夏", indexLabel: "中证1000", exchange: "SZ", frequencyHint: "季报+实时"),
+        NationalTeamETFCore(code: "560010", symbol: "sh560010", name: "中证1000ETF广发", indexLabel: "中证1000", exchange: "SH", frequencyHint: "日频历史"),
+        NationalTeamETFCore(code: "588000", symbol: "sh588000", name: "科创50ETF华夏", indexLabel: "科创50", exchange: "SH", frequencyHint: "日频历史"),
+        NationalTeamETFCore(code: "159915", symbol: "sz159915", name: "创业板ETF易方达", indexLabel: "创业板", exchange: "SZ", frequencyHint: "季报+实时")
     ]
+
+    static let categories: [String] = ["全部12只", "沪深300", "上证50", "中证500", "中证1000", "科创50", "创业板"]
 
     private static let entities: [(holder: String, group: NationalTeamGroup, pageSize: Int)] = [
         ("中央汇金资产管理有限责任公司", .huijin, 60),
@@ -76,7 +139,286 @@ enum NationalTeamEngine {
         return 0
     }
 
-    /// 实时并发拉取 6 大国家队实体最新季度十大流通股东持仓明细
+    private static func latestTradingDateStr() -> String {
+        var cal = Calendar(identifier: .gregorian)
+        if let tz = TimeZone(identifier: "Asia/Shanghai") {
+            cal.timeZone = tz
+        }
+        var d = Date()
+        let wd = cal.component(.weekday, from: d) // 1=Sun, 7=Sat
+        let hr = cal.component(.hour, from: d)
+        if wd == 7 {
+            d = cal.date(byAdding: .day, value: -1, to: d) ?? d
+        } else if wd == 1 {
+            d = cal.date(byAdding: .day, value: -2, to: d) ?? d
+        } else if hr < 9 {
+            d = cal.date(byAdding: .day, value: wd == 2 ? -3 : -1, to: d) ?? d
+        }
+        let fmt = DateFormatter()
+        fmt.calendar = cal
+        fmt.timeZone = cal.timeZone
+        fmt.dateFormat = "yyyy-MM-dd"
+        return fmt.string(from: d)
+    }
+
+    // MARK: - 1. 实时并发拉取 12 只国家队核心 ETF 最新官方份额（东方财富 push2 f84）
+
+    static func fetchLiveETFShares() async -> [String: LiveETFShareSnapshot] {
+        let tradeDate = latestTradingDateStr()
+        return await withTaskGroup(of: LiveETFShareSnapshot?.self) { group in
+            for etf in coreBroadETFs {
+                group.addTask {
+                    await fetchSingleLiveETFShare(etf: etf, tradeDate: tradeDate)
+                }
+            }
+            var map: [String: LiveETFShareSnapshot] = [:]
+            for await snap in group {
+                if let s = snap {
+                    map[s.code] = s
+                }
+            }
+            return map
+        }
+    }
+
+    private static func fetchSingleLiveETFShare(etf: NationalTeamETFCore, tradeDate: String) async -> LiveETFShareSnapshot? {
+        let secid = "\(etf.exchange == "SH" ? "1" : "0").\(etf.code)"
+        let urlStr = "https://push2.eastmoney.com/api/qt/stock/get?secid=\(secid)&fields=f43,f57,f58,f84,f85,f116,f117,f170"
+        guard let url = URL(string: urlStr) else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+        guard let (data, _) = try? await session.data(for: req),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = root["data"] as? [String: Any] else { return nil }
+
+        let sharesRaw = num(d["f84"])
+        guard sharesRaw > 0 else { return nil }
+        let sharesYi = (sharesRaw / 1e8 * 100.0).rounded() / 100.0
+        let priceRaw = num(d["f43"])
+        let price = priceRaw > 0 ? (priceRaw / 1000.0) : 0
+        let pct = num(d["f170"]) / 100.0
+        let aumRaw = num(d["f116"])
+        let aumYi = aumRaw > 0 ? (aumRaw / 1e8) : (sharesYi * price)
+        return LiveETFShareSnapshot(
+            code: etf.code,
+            price: price,
+            pct: pct,
+            sharesYi: sharesYi,
+            aumYi: aumYi,
+            updatedDate: tradeDate
+        )
+    }
+
+    // MARK: - 2. 纯内存历史对齐、单只指标与聚合总份额计算
+
+    static func mergedSeries(
+        for code: String,
+        baseFunds: [EtfFund],
+        live: LiveETFShareSnapshot?
+    ) -> [TimePoint] {
+        var byDate: [String: Double] = [:]
+        if let fund = baseFunds.first(where: { $0.code == code }) {
+            for pt in fund.series where pt.value > 0 {
+                byDate[pt.dateStr] = pt.value
+            }
+        }
+        if let lv = live, lv.sharesYi > 0 {
+            byDate[lv.updatedDate] = lv.sharesYi
+        }
+        let sortedKeys = byDate.keys.sorted()
+        var out: [TimePoint] = []
+        out.reserveCapacity(sortedKeys.count)
+        for k in sortedKeys {
+            if let v = byDate[k] {
+                out.append(TimePoint(dateStr: k, value: v))
+            }
+        }
+        return out
+    }
+
+    /// 按自然日回溯计算区间份额变动（自动兼容日频沪市与季报+实时深市）
+    static func changeOverDays(series: [TimePoint], calendarDays: Int, maxToleranceDays: Int? = nil) -> Double? {
+        guard series.count >= 2, let latest = series.last else { return nil }
+        if calendarDays <= 1 {
+            let prev = series[series.count - 2]
+            let gap = latest.date.timeIntervalSince(prev.date) / 86400.0
+            if gap > 14 { return nil } // 季报点跨度过大时不误标为“近1日”
+            return latest.value - prev.value
+        }
+        let targetDate = latest.date.addingTimeInterval(-Double(calendarDays) * 86400.0)
+        let tolerance = Double(maxToleranceDays ?? max(calendarDays / 2, 12)) * 86400.0
+        var best: TimePoint?
+        var bestDiff = Double.greatestFiniteMagnitude
+        for idx in 0..<(series.count - 1) {
+            let pt = series[idx]
+            let diff = abs(pt.date.timeIntervalSince(targetDate))
+            if diff < bestDiff {
+                bestDiff = diff
+                best = pt
+            }
+        }
+        guard let matched = best, bestDiff <= tolerance else { return nil }
+        return latest.value - matched.value
+    }
+
+    static func buildDeltaSeries(from series: [TimePoint]) -> [TimePoint] {
+        guard series.count >= 2 else { return [] }
+        var out: [TimePoint] = []
+        out.reserveCapacity(series.count - 1)
+        for i in 1..<series.count {
+            let delta = ((series[i].value - series[i - 1].value) * 100.0).rounded() / 100.0
+            out.append(TimePoint(dateStr: series[i].dateStr, value: delta))
+        }
+        return out
+    }
+
+    static func computeRows(
+        baseFunds: [EtfFund],
+        liveShares: [String: LiveETFShareSnapshot],
+        liveQuotes: [String: LiveQuoteItem],
+        dbSnapshots: [String: CNFundItem]
+    ) -> [NationalTeamETFComputedRow] {
+        var rows: [NationalTeamETFComputedRow] = []
+        rows.reserveCapacity(coreBroadETFs.count)
+        for etf in coreBroadETFs {
+            let lv = liveShares[etf.code]
+            let q = liveQuotes[etf.symbol]
+            let db = dbSnapshots[etf.code]
+            let series = mergedSeries(for: etf.code, baseFunds: baseFunds, live: lv)
+            let latestShares = lv?.sharesYi ?? series.last?.value ?? 0
+            let latestDate = lv?.updatedDate ?? series.last?.dateStr ?? "—"
+            let price = (lv?.price ?? 0) > 0 ? (lv?.price ?? 0) : (q?.price ?? db?.price ?? 0)
+            let pct = (lv?.price ?? 0) > 0 ? (lv?.pct ?? 0) : (q?.pct ?? db?.pct ?? 0)
+            let estAum = (lv?.aumYi ?? 0) > 0 ? (lv?.aumYi ?? 0) : (latestShares * price)
+
+            let c1 = changeOverDays(series: series, calendarDays: 1)
+            let c5 = changeOverDays(series: series, calendarDays: 7, maxToleranceDays: 10)
+            let c20 = changeOverDays(series: series, calendarDays: 28, maxToleranceDays: 18)
+            let c60 = changeOverDays(series: series, calendarDays: 88, maxToleranceDays: 35)
+            let c1y = changeOverDays(series: series, calendarDays: 365, maxToleranceDays: 60)
+            let flow20 = (c20 != nil && price > 0) ? ((c20 ?? 0) * price) : nil
+
+            rows.append(NationalTeamETFComputedRow(
+                core: etf,
+                series: series,
+                latestSharesYi: latestShares,
+                latestDate: latestDate,
+                price: price,
+                pct: pct,
+                estAumYi: estAum,
+                chg1d: c1,
+                chg5d: c5,
+                chg20d: c20,
+                chg60d: c60,
+                chg1y: c1y,
+                estFlow20dYi: flow20,
+                percentile: series.latestPercentile(),
+                isLive: lv != nil
+            ))
+        }
+        return rows
+    }
+
+    static func computeAggregate(
+        rows: [NationalTeamETFComputedRow],
+        categoryFilter: String
+    ) -> NationalTeamAggregateStats {
+        let selected = rows.filter { categoryFilter == "全部12只" || $0.core.indexLabel == categoryFilter }
+
+        // 收集所有有效日期并集，每只 ETF 在其首个有效日期之后前向填充对齐，避免跨频断崖
+        var allDateSet = Set<String>()
+        var maps: [[String: Double]] = []
+        var firstDates: [String] = []
+        for r in selected {
+            guard !r.series.isEmpty else { continue }
+            var m: [String: Double] = [:]
+            for pt in r.series {
+                allDateSet.insert(pt.dateStr)
+                m[pt.dateStr] = pt.value
+            }
+            maps.append(m)
+            firstDates.append(r.series.first?.dateStr ?? "")
+        }
+
+        let sortedDates = allDateSet.sorted()
+        var lastVals = Array(repeating: 0.0, count: maps.count)
+        var totalSeries: [TimePoint] = []
+        totalSeries.reserveCapacity(sortedDates.count)
+
+        for dt in sortedDates {
+            var sum = 0.0
+            var active = 0
+            for idx in 0..<maps.count {
+                if let exact = maps[idx][dt] {
+                    lastVals[idx] = exact
+                }
+                if dt >= firstDates[idx] && lastVals[idx] > 0 {
+                    sum += lastVals[idx]
+                    active += 1
+                }
+            }
+            if active > 0 {
+                totalSeries.append(TimePoint(dateStr: dt, value: (sum * 100.0).rounded() / 100.0))
+            }
+        }
+
+        let deltaSeries = buildDeltaSeries(from: totalSeries)
+        let totalShares = selected.map(\.latestSharesYi).reduce(0, +)
+        let totalAum = selected.map(\.estAumYi).reduce(0, +)
+        let chg1d = changeOverDays(series: totalSeries, calendarDays: 1)
+        let chg5d = changeOverDays(series: totalSeries, calendarDays: 7, maxToleranceDays: 10)
+        let chg20d = changeOverDays(series: totalSeries, calendarDays: 28, maxToleranceDays: 18)
+        let chg60d = changeOverDays(series: totalSeries, calendarDays: 88, maxToleranceDays: 35)
+        let chg1y = changeOverDays(series: totalSeries, calendarDays: 365, maxToleranceDays: 60)
+
+        let flow20Parts = selected.compactMap(\.estFlow20dYi)
+        let estFlow20d: Double? = flow20Parts.isEmpty ? nil : flow20Parts.reduce(0, +)
+        let latestDate = selected.map(\.latestDate).filter { $0 != "—" }.max() ?? (totalSeries.last?.dateStr ?? "—")
+        let liveCnt = selected.filter(\.isLive).count
+
+        return NationalTeamAggregateStats(
+            totalSharesSeries: totalSeries,
+            deltaSeries: deltaSeries,
+            totalSharesYi: totalShares,
+            totalAumYi: totalAum,
+            chg1dYi: chg1d,
+            chg5dYi: chg5d,
+            chg20dYi: chg20d,
+            chg60dYi: chg60d,
+            chg1yYi: chg1y,
+            estFlow20dYi: estFlow20d,
+            percentile: totalSeries.latestPercentile(),
+            latestDate: latestDate,
+            liveCount: liveCnt,
+            etfCount: selected.count
+        )
+    }
+
+    static func computeCategorySummaries(rows: [NationalTeamETFComputedRow]) -> [NationalTeamCategorySummary] {
+        let grandTotal = max(rows.map(\.latestSharesYi).reduce(0, +), 0.01)
+        let cats = ["沪深300", "中证1000", "科创50", "上证50", "创业板", "中证500"]
+        var out: [NationalTeamCategorySummary] = []
+        for cat in cats {
+            let group = rows.filter { $0.core.indexLabel == cat }
+            guard !group.isEmpty else { continue }
+            let sumShares = group.map(\.latestSharesYi).reduce(0, +)
+            let sumAum = group.map(\.estAumYi).reduce(0, +)
+            let agg = computeAggregate(rows: rows, categoryFilter: cat)
+            out.append(NationalTeamCategorySummary(
+                category: cat,
+                etfCount: group.count,
+                totalSharesYi: sumShares,
+                totalAumYi: sumAum,
+                shareRatioPct: sumShares / grandTotal * 100.0,
+                chg20dYi: agg.chg20dYi
+            ))
+        }
+        return out.sorted { $0.totalSharesYi > $1.totalSharesYi }
+    }
+
+    // MARK: - 3. 季报十大流通股东披露持仓（辅助参考 Tab）
+
     static func fetchLiveNationalTeamHoldings() async -> [NationalTeamHoldingItem] {
         let fetched: [[NationalTeamHoldingItem]] = await withTaskGroup(of: [NationalTeamHoldingItem].self) { group in
             for ent in entities {
@@ -122,7 +464,6 @@ enum NationalTeamEngine {
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] else { return [] }
 
-        // 按机构取最新一期，避免旧季度的已退出持仓混进当期。
         guard let latest = rows.compactMap({ $0["END_DATE"] as? String }).max() else { return [] }
         var latestByCode: [String: NationalTeamHoldingItem] = [:]
         for r in rows where (r["END_DATE"] as? String) == latest {

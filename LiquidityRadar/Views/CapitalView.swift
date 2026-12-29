@@ -71,8 +71,8 @@ struct CapitalView: View {
                     Image(systemName: "shield.lefthalf.filled").font(.system(size: 17, weight: .bold)).foregroundStyle(theme.rawRed)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("国家队持仓 & 宽基 ETF 护盘追踪").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("中央汇金 · 证金公司 · 国新投资 · 诚通 · 梧桐树 实时十大股东与增持").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                    Text("国家队宽基 ETF 份额追踪").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("12 大核心宽基 ETF 实时份额 · 历史走势与净申赎追踪").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)

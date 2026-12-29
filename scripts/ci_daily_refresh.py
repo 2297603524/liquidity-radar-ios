@@ -322,6 +322,107 @@ def refresh_central_banks(cn10, us10, lpr1y):
     print(f"[4/4] Updated {CB_JSON.name} (12 global central banks, {len(live)} live FRED feeds)")
 
 
+NATIONAL_TEAM_ETFS = [
+    ("510300", "SH", "沪深300ETF华泰柏瑞", "沪深300"),
+    ("510310", "SH", "沪深300ETF易方达", "沪深300"),
+    ("510330", "SH", "沪深300ETF华夏", "沪深300"),
+    ("159919", "SZ", "沪深300ETF嘉实", "沪深300"),
+    ("510050", "SH", "上证50ETF华夏", "上证50"),
+    ("510500", "SH", "中证500ETF南方", "中证500"),
+    ("159922", "SZ", "中证500ETF嘉实", "中证500"),
+    ("512100", "SH", "中证1000ETF南方", "中证1000"),
+    ("159845", "SZ", "中证1000ETF华夏", "中证1000"),
+    ("560010", "SH", "中证1000ETF广发", "中证1000"),
+    ("588000", "SH", "科创50ETF华夏", "科创50"),
+    ("159915", "SZ", "创业板ETF易方达", "创业板"),
+]
+
+
+def refresh_national_team_etf_shares(bl):
+    """每日自动增量刷新 12 只国家队核心宽基 ETF 官方总份额（上交所官方 + 东方财富实时 f84）。"""
+    cap = bl.setdefault("capital", {})
+    etf_pack = cap.setdefault("etf", {"updated": "", "funds": [], "sectorFlows": []})
+    funds = etf_pack.get("funds") or []
+    by_code = {str(f.get("code")): f for f in funds if f.get("code")}
+
+    now_bj = datetime.now(BJ)
+    d = now_bj
+    if d.weekday() == 5:
+        d -= timedelta(days=1)
+    elif d.weekday() == 6:
+        d -= timedelta(days=2)
+    elif d.hour < 9:
+        d -= timedelta(days=3 if d.weekday() == 0 else 1)
+    trade_dt = d.strftime("%Y-%m-%d")
+
+    sh_codes = {c for c, exch, _, _ in NATIONAL_TEAM_ETFS if exch == "SH"}
+    latest_pts = {}  # code -> (date, shares_yi)
+
+    # 1) 上交所官方日频 ETF 规模接口（尝试最近 3 个工作日，1 次请求覆盖全部 8 只沪市 ETF）
+    for delta in range(0, 4):
+        cand = (d - timedelta(days=delta)).strftime("%Y-%m-%d")
+        try:
+            u = (
+                "https://query.sse.com.cn/commonQuery.do?"
+                "sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L"
+                f"&STAT_DATE={cand}&isPagination=true&pageHelp.pageSize=1000&pageHelp.pageNo=1"
+            )
+            j = get_json(u, referer="https://www.sse.com.cn/", timeout=12)
+            rows = (j.get("pageHelp") or {}).get("data") or []
+            if rows:
+                for r in rows:
+                    code = str(r.get("SEC_CODE") or "")
+                    if code not in sh_codes:
+                        continue
+                    try:
+                        vol_wan = float(str(r.get("TOT_VOL") or "").replace(",", ""))
+                        if vol_wan > 0:
+                            latest_pts[code] = (cand, round(vol_wan / 10000.0, 2))
+                    except ValueError:
+                        continue
+                if latest_pts:
+                    break
+        except Exception as e:
+            print(f"  [WARN] sse etf shares ({cand}): {e}")
+
+    # 2) 东方财富 push2 实时份额 f84（补齐 4 只深市 ETF 与沪市兜底/当日实时）
+    for code, exch, _name, _cat in NATIONAL_TEAM_ETFS:
+        if exch == "SH" and code in latest_pts and latest_pts[code][0] >= trade_dt:
+            continue
+        try:
+            secid = f"{'1' if exch == 'SH' else '0'}.{code}"
+            u = f"https://push2.eastmoney.com/api/qt/stock/get?secid={secid}&fields=f43,f57,f58,f84,f116,f170"
+            j = get_json(u, referer="https://quote.eastmoney.com/", timeout=10)
+            f84 = (j.get("data") or {}).get("f84")
+            if isinstance(f84, (int, float)) and f84 > 0:
+                latest_pts[code] = (trade_dt, round(float(f84) / 1e8, 2))
+        except Exception as e:
+            print(f"  [WARN] push2 etf share {code}: {e}")
+
+    updated_cnt = 0
+    max_dt = str(etf_pack.get("updated") or "")
+    for code, _exch, name, cat in NATIONAL_TEAM_ETFS:
+        if code not in latest_pts:
+            continue
+        pt_dt, pt_val = latest_pts[code]
+        if code in by_code:
+            by_code[code]["series"] = merge_pts(by_code[code].get("series"), [[pt_dt, pt_val]], max_keep=1000)
+            by_code[code]["name"] = name
+            by_code[code]["cat"] = cat
+        else:
+            rec = {"code": code, "name": name, "cat": cat, "series": [[pt_dt, pt_val]]}
+            funds.append(rec)
+            by_code[code] = rec
+        if pt_dt > max_dt:
+            max_dt = pt_dt
+        updated_cnt += 1
+
+    etf_pack["funds"] = funds
+    if max_dt:
+        etf_pack["updated"] = max_dt
+    print(f"[5/5] Refreshed {updated_cnt}/12 National Team ETF shares (updated={max_dt})")
+
+
 def main():
     bl = json.loads(BASELINE.read_text(encoding="utf-8"))
     refresh_cn_economy(bl)
@@ -330,6 +431,7 @@ def main():
     lpr_arr = (bl.get("cnEconomy") or {}).get("lpr1y") or []
     lpr1y = lpr_arr[-1][1] if lpr_arr else 3.00
     refresh_central_banks(cn10, us10, lpr1y)
+    refresh_national_team_etf_shares(bl)
     bl["generatedAt"] = datetime.now(BJ).strftime("%Y-%m-%d %H:%M")
     BASELINE.write_text(json.dumps(bl, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"DONE: baseline.json updated ({BASELINE.stat().st_size / 1024:.1f} KB) @ {bl['generatedAt']}")

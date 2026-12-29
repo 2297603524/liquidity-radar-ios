@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 观潮 v12.0 国家队持仓与护盘动向终端（中央汇金 / 证金 / 国新 / 诚通 / 梧桐树 + 8 大宽基 ETF 护盘风向标）
+// MARK: - 观潮 v12.1 国家队宽基 ETF 份额实时与历史追踪终端（12 大核心宽基 ETF + 历史走势 + 净申赎柱状图 + 季报重仓辅栏）
 
 struct NationalTeamView: View {
     @EnvironmentObject private var store: MarketStore
@@ -10,34 +10,64 @@ struct NationalTeamView: View {
     var initialTab: Int = 0
     var hidesDock: Bool = true
 
-    @State private var tab: Int = 0 // 0=宽基ETF护盘, 1=全部重仓, 2=中央汇金, 3=证金公司, 4=国新/诚通, 5=梧桐树
-    @State private var query: String = ""
-    @State private var sortMode: Int = 0 // 0=估算市值↓, 1=占流通比↓, 2=新进/增持优先
+    @State private var tab: Int = 0                 // 0=份额走势, 1=12只明细, 2=季报重仓股
+    @State private var categoryFilter: String = "全部12只"
+    @State private var etfSortMode: Int = 0         // 0=总份额↓, 1=20日增减↓, 2=5日增减↓, 3=1日增减↓
+
+    // ETF 份额实时与快照状态
+    @State private var liveShares: [String: LiveETFShareSnapshot] = [:]
     @State private var fundSnapshots: [String: CNFundItem] = [:]
+    @State private var isLoadingETF: Bool = false
+
+    // 季报重仓股辅栏（按需加载，不拖慢首屏）
     @State private var holdings: [NationalTeamHoldingItem] = []
-    @State private var isLoading: Bool = false
+    @State private var holdingGroupFilter: String = "全部"
+    @State private var query: String = ""
+    @State private var sortMode: Int = 0
+    @State private var isLoadingHoldings: Bool = false
     @State private var didInit: Bool = false
 
     private let tabs: [(Int, String)] = [
-        (0, "宽基ETF护盘"),
-        (1, "全部重仓"),
-        (2, "中央汇金"),
-        (3, "证金公司"),
-        (4, "国新/诚通"),
-        (5, "梧桐树")
+        (0, "份额走势"),
+        (1, "12只明细"),
+        (2, "季报重仓股")
     ]
+
+    private let holdingGroups: [String] = ["全部", "中央汇金", "证金公司", "国新/诚通", "梧桐树"]
+
+    private var computedRows: [NationalTeamETFComputedRow] {
+        let baseFunds = store.data?.capital.etf.funds ?? []
+        var quotesMap: [String: LiveQuoteItem] = [:]
+        for etf in NationalTeamEngine.coreBroadETFs {
+            if let q = store.liveQuote(for: etf.symbol) {
+                quotesMap[etf.symbol] = q
+            }
+        }
+        return NationalTeamEngine.computeRows(
+            baseFunds: baseFunds,
+            liveShares: liveShares,
+            liveQuotes: quotesMap,
+            dbSnapshots: fundSnapshots
+        )
+    }
+
+    private var sortedETFRows: [NationalTeamETFComputedRow] {
+        let rows = computedRows.filter { categoryFilter == "全部12只" || $0.core.indexLabel == categoryFilter }
+        switch etfSortMode {
+        case 1:
+            return rows.sorted { ($0.chg20d ?? -1e9) > ($1.chg20d ?? -1e9) }
+        case 2:
+            return rows.sorted { ($0.chg5d ?? -1e9) > ($1.chg5d ?? -1e9) }
+        case 3:
+            return rows.sorted { ($0.chg1d ?? -1e9) > ($1.chg1d ?? -1e9) }
+        default:
+            return rows.sorted { $0.latestSharesYi > $1.latestSharesYi }
+        }
+    }
 
     private var filteredHoldings: [NationalTeamHoldingItem] {
         let base = holdings.filter { item in
-            let matchGroup: Bool = {
-                switch tab {
-                case 2: return item.group == .huijin
-                case 3: return item.group == .zhengjin
-                case 4: return item.group == .guoxinChengtong
-                case 5: return item.group == .wutongshu
-                default: return true
-                }
-            }()
+            let matchGroup = (holdingGroupFilter == "全部") || (item.group.rawValue == holdingGroupFilter)
             return matchGroup && PinyinHelper.matches(query: query, name: item.name, code: item.code, extra: item.holderName)
         }
         switch sortMode {
@@ -55,31 +85,23 @@ struct NationalTeamView: View {
     }
 
     var body: some View {
+        let rows = computedRows
+        let allAgg = NationalTeamEngine.computeAggregate(rows: rows, categoryFilter: "全部12只")
+        let activeAgg = categoryFilter == "全部12只"
+            ? allAgg
+            : NationalTeamEngine.computeAggregate(rows: rows, categoryFilter: categoryFilter)
+        let catSummaries = NationalTeamEngine.computeCategorySummaries(rows: rows)
+
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 14) {
-                heroSummaryCard
+                heroSummaryCard(agg: allAgg)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(tabs, id: \.0) { idx, title in
-                            let active = tab == idx
-                            Button {
-                                RadarHaptics.selection()
-                                tab = idx
-                            } label: {
-                                Text(title)
-                                    .font(.system(size: 12.5, weight: active ? .bold : .medium))
-                                    .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
-                                    .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                FluidSegmentedBar(options: tabs, selection: $tab)
 
                 if tab == 0 {
-                    broadETFTrackerSection
+                    shareTrendSection(agg: activeAgg, catSummaries: catSummaries)
+                } else if tab == 1 {
+                    etfDetailListSection
                 } else {
                     holdingsListSection
                 }
@@ -89,31 +111,43 @@ struct NationalTeamView: View {
             .padding(.bottom, hidesDock ? 36 : 98)
         }
         .refreshable {
-            await loadData(force: true)
+            await loadETFData(force: true)
+            if tab == 2 {
+                await loadHoldingsData(force: true)
+            }
         }
         .background(AmbientCanvasBackground())
-        .navigationTitle("国家队持仓动向")
+        .navigationTitle("国家队 ETF 份额")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear {
             if !didInit {
                 didInit = true
-                tab = initialTab
+                tab = min(max(initialTab, 0), 2)
+            }
+        }
+        .onChange(of: tab) { newTab in
+            if newTab == 2 && holdings.isEmpty && !isLoadingHoldings {
+                Task { await loadHoldingsData(force: false) }
             }
         }
         .task {
-            if holdings.isEmpty {
-                await loadData(force: false)
+            await loadETFData(force: false)
+            if tab == 2 && holdings.isEmpty {
+                await loadHoldingsData(force: false)
             }
         }
     }
 
-    private func loadData(force: Bool) async {
-        guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
-        async let ntTask = NationalTeamEngine.fetchLiveNationalTeamHoldings()
-        async let etfQuotes: Void = store.refreshLiveBatchQuotes(
+    // MARK: - 数据加载（全部异步后台执行，零主线程 SQLite 查询）
+
+    private func loadETFData(force: Bool) async {
+        guard !isLoadingETF else { return }
+        isLoadingETF = true
+        defer { isLoadingETF = false }
+
+        async let liveTask = NationalTeamEngine.fetchLiveETFShares()
+        async let quotesTask: Void = store.refreshLiveBatchQuotes(
             symbols: NationalTeamEngine.coreBroadETFs.map { ($0.symbol, "ETF") },
             force: force
         )
@@ -124,42 +158,64 @@ struct NationalTeamView: View {
             }
             return map
         }.value
-        fundSnapshots = snapshots
-        let list = await ntTask
-        _ = await etfQuotes
+
+        let liveMap = await liveTask
+        _ = await quotesTask
         guard !Task.isCancelled else { return }
-        holdings = list
+        fundSnapshots = snapshots
+        if !liveMap.isEmpty {
+            liveShares = liveMap
+        }
         if force {
-            store.showToast(list.isEmpty ? "暂未获取到持仓数据，请稍后重试" : "已刷新披露持仓")
+            store.showToast(liveMap.isEmpty ? "暂未获取到最新实时份额，已展示云端历史" : "已刷新 \(liveMap.count)/12 只国家队 ETF 实时份额")
         }
     }
 
-    private var heroSummaryCard: some View {
-        let totalEstYi = holdings.map(\.estMvYi).reduce(0, +)
-        let addedCnt = holdings.filter { $0.changeTag == "新进" || $0.changeTag == "增持" }.count
-        let latestDate = holdings.map(\.reportDate).filter { !$0.isEmpty }.max() ?? "—"
+    private func loadHoldingsData(force: Bool) async {
+        guard !isLoadingHoldings else { return }
+        isLoadingHoldings = true
+        defer { isLoadingHoldings = false }
+        let list = await NationalTeamEngine.fetchLiveNationalTeamHoldings()
+        guard !Task.isCancelled else { return }
+        holdings = list
+        if force {
+            store.showToast(list.isEmpty ? "暂未获取到披露持仓，请稍后重试" : "已刷新季报重仓股披露")
+        }
+    }
+
+    // MARK: - 顶部总览英雄卡
+
+    private func heroSummaryCard(agg: NationalTeamAggregateStats) -> some View {
+        let chg20Col = (agg.chg20dYi ?? 0) >= 0 ? theme.upRed : theme.downGreen
+        let flowCol = (agg.estFlow20dYi ?? 0) >= 0 ? theme.upRed : theme.downGreen
+        let statusText = agg.liveCount > 0
+            ? "实时联网 \(agg.liveCount)/\(agg.etfCount) · \(agg.latestDate)"
+            : "云端历史 · \(agg.latestDate)"
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Image(systemName: "shield.lefthalf.filled")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(theme.upRed)
-                        Text("国家队核心持仓与护盘雷达")
+                        Text("国家队宽基 ETF 份额总览")
                             .font(.system(size: 15.5, weight: .bold))
                             .foregroundStyle(theme.ink)
                     }
-                    Text("覆盖中央汇金 · 证金 · 国新投资 · 中国诚通 · 梧桐树 · 宽基ETF")
-                        .font(.system(size: 11))
-                        .foregroundStyle(theme.inkMuted)
+                    Text(statusText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(agg.liveCount > 0 ? theme.upRed : theme.inkMuted)
                 }
                 Spacer()
                 Button {
                     RadarHaptics.light()
-                    Task { await loadData(force: true) }
+                    Task {
+                        await loadETFData(force: true)
+                        if tab == 2 { await loadHoldingsData(force: true) }
+                    }
                 } label: {
-                    if isLoading {
+                    if isLoadingETF {
                         ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: "arrow.clockwise")
@@ -172,115 +228,307 @@ struct NationalTeamView: View {
                 .buttonStyle(.plain)
             }
 
-            if holdings.isEmpty {
-                Text(isLoading ? "正在获取披露持仓…" : "暂未获取到披露持仓，请稍后刷新。")
-                    .font(.footnote)
-                    .foregroundStyle(theme.inkMuted)
-            } else {
-                HStack(spacing: 8) {
-                    statMini("持仓记录", "\(holdings.count) 笔", theme.ink)
-                    statMini("估算持仓市值", "\(Fmt.num(totalEstYi / 10000.0, digits: 2)) 万亿", theme.upRed)
-                    statMini("新进/增持", "\(addedCnt) 笔", theme.accent)
-                    statMini("最新报告期", latestDate, theme.blue)
-                }
-                Text("仅统计本次返回的披露记录，各机构报告期可能不同。市值按本地行情快照估算，缺价记录不计入。")
-                    .font(.caption).foregroundStyle(theme.inkMuted)
+            HStack(spacing: 8) {
+                statMini("12只总份额", "\(Fmt.num(agg.totalSharesYi, digits: 1))亿份", theme.ink)
+                statMini("估算总规模", agg.totalAumYi > 0 ? "\(Fmt.num(agg.totalAumYi / 10000.0, digits: 2))万亿" : "—", theme.blue)
+                statMini(
+                    "20日净申赎",
+                    agg.chg20dYi.map { Fmt.signed($0, digits: 1, suffix: "亿") } ?? "—",
+                    chg20Col
+                )
+                statMini(
+                    "20日估算流",
+                    agg.estFlow20dYi.map { Fmt.signed($0, digits: 0, suffix: "亿") } ?? "—",
+                    flowCol
+                )
             }
+
+            Text("追踪中央汇金系 12 只核心宽基 ETF 官方总份额（沪市 8 只含上交所日频历史，深市 4 只含季报+每日实时累积）；总份额含全市场申赎。")
+                .font(.caption)
+                .foregroundStyle(theme.inkMuted)
+                .lineSpacing(2)
         }
         .radarCard(padding: 14, highlight: true)
     }
 
-    // MARK: - Tab 0: 汇金系 8 大核心宽基 ETF 护盘风向标
+    // MARK: - 宽基分类筛选胶囊（Tab 0 / Tab 1 共用）
 
-    @ViewBuilder
-    private var broadETFTrackerSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("宽基 ETF 行情与份额变化")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(theme.ink)
-            Text("以下为宽基 ETF 的行情和份额变化。份额变化包含所有投资者的申赎，不能据此判断某家机构的买卖。")
-                .font(.system(size: 12))
-                .foregroundStyle(theme.inkSecondary)
-                .lineSpacing(3)
-
-            LazyVStack(spacing: 9) {
-                ForEach(NationalTeamEngine.coreBroadETFs) { etf in
-                    let live = store.liveQuote(for: etf.symbol)
-                    let dbFund = fundSnapshots[etf.code]
-                    let px = live?.price ?? dbFund?.price ?? 0
-                    let pct = live?.pct ?? dbFund?.pct ?? 0
-                    let amtYi = dbFund?.amountYi ?? 0
-                    let etfFundSeries = store.data?.capital.etf.funds.first(where: { $0.code == etf.code })?.series ?? []
-                    let chg20: Double? = {
-                        guard etfFundSeries.count >= 21, let last = etfFundSeries.last?.value else { return nil }
-                        return last - etfFundSeries[etfFundSeries.count - 21].value
-                    }()
-
-                    let watchItem = UniversalWatchItem(
-                        kind: .etf, key: etf.symbol, title: etf.name,
-                        subtitle: "宽基 ETF · \(etf.indexLabel) (\(etf.code))",
-                        market: "ETF", currency: "¥", extraCode: etf.code
-                    )
-
-                    HStack(spacing: 8) {
-                        Button {
-                            router.push(.universeStockDetail(
-                                symbol: etf.symbol, title: etf.name,
-                                subtitle: "宽基 ETF \(etf.code) · \(etf.indexLabel)",
-                                market: "ETF", currency: "¥", price: px, pct: pct
-                            ))
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(etf.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                                    Text(etf.code).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
-                                    Text(etf.indexLabel)
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(theme.blue)
-                                        .padding(.horizontal, 6).padding(.vertical, 1.5)
-                                        .background(Capsule().fill(theme.blue.opacity(0.14)))
-                                    Spacer()
-                                    Text(px > 0 ? "¥\(Fmt.num(px, digits: 3))" : "—")
-                                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(theme.ink)
-                                    if px > 0 {
-                                        DeltaPill(text: Fmt.signed(pct, digits: 2, suffix: "%"), direction: pct >= 0 ? 1 : -1)
-                                    }
-                                }
-                                HStack {
-                                    Text(px <= 0 ? "暂无报价" : (live == nil ? "离线快照" : "联网行情")).font(.system(size: 11)).foregroundStyle(theme.inkSecondary).lineLimit(1)
-                                    Spacer()
-                                    if let c20 = chg20 {
-                                        Text("20日份额 \(Fmt.signed(c20, digits: 1, suffix: "亿份"))")
-                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(c20 >= 0 ? theme.upRed : theme.downGreen)
-                                    } else if amtYi > 0 {
-                                        Text("快照成交 \(Fmt.num(amtYi, digits: 1))亿")
-                                            .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(theme.inkMuted)
-                                    }
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        UniversalWatchStarButton(item: watchItem)
+    private var categoryFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(NationalTeamEngine.categories, id: \.self) { cat in
+                    let active = categoryFilter == cat
+                    Button {
+                        RadarHaptics.selection()
+                        categoryFilter = cat
+                    } label: {
+                        Text(cat)
+                            .font(.system(size: 12, weight: active ? .bold : .medium))
+                            .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                            .padding(.horizontal, 11.5).padding(.vertical, 6.5)
+                            .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
                     }
-                    .radarCard(padding: 12)
+                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
-    // MARK: - Tab 1~5: 国家队重仓 A 股个股明细
+    // MARK: - Tab 0: 国家队 ETF 总份额历史走势 + 净申赎柱状图 + 6 大宽基占比
+
+    @ViewBuilder
+    private func shareTrendSection(agg: NationalTeamAggregateStats, catSummaries: [NationalTeamCategorySummary]) -> some View {
+        categoryFilterBar
+
+        // 1. 合计总份额历史曲线
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(categoryFilter) 合计总份额历史走势")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                    Text("最新 \(Fmt.num(agg.totalSharesYi, digits: 2)) 亿份 · 历史分位 \(agg.percentile.map { "\(Fmt.num($0, digits: 1))%" } ?? "—")")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(theme.inkMuted)
+                }
+                Spacer()
+                if let c20 = agg.chg20dYi {
+                    DeltaPill(text: "20日 \(Fmt.signed(c20, digits: 1, suffix: "亿"))", direction: c20 > 0 ? 1 : (c20 < 0 ? -1 : 0))
+                }
+            }
+
+            if agg.totalSharesSeries.count >= 2 {
+                InteractiveSeriesChart(
+                    points: agg.totalSharesSeries,
+                    accentColor: theme.upRed,
+                    unit: "亿份",
+                    digits: 1,
+                    defaultRange: .y3,
+                    height: 235,
+                    showIndicators: true,
+                    showPeriodStats: true,
+                    chartTitle: "\(categoryFilter) 总份额"
+                )
+            } else {
+                Text("正在加载国家队 ETF 历史份额曲线…")
+                    .font(.footnote)
+                    .foregroundStyle(theme.inkMuted)
+                    .padding(.vertical, 20)
+            }
+        }
+        .radarCard()
+
+        // 2. 多周期增减速览 + 单期净申赎柱状图
+        VStack(alignment: .leading, spacing: 10) {
+            Text("各周期份额增减与单期净申赎（红增绿减）")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(theme.ink)
+
+            HStack(spacing: 8) {
+                deltaMini("近1日", agg.chg1dYi)
+                deltaMini("近5日", agg.chg5dYi)
+                deltaMini("近20日", agg.chg20dYi)
+                deltaMini("近60日", agg.chg60dYi)
+            }
+
+            if agg.deltaSeries.count >= 2 {
+                DivergingBarChart(
+                    points: agg.deltaSeries,
+                    unit: "亿份",
+                    digits: 2,
+                    defaultRange: .m3,
+                    height: 185
+                )
+            }
+        }
+        .radarCard()
+
+        // 3. 6 大宽基板块份额分布对比（点击切筛选）
+        if !catSummaries.isEmpty {
+            let maxShares = max(catSummaries.map(\.totalSharesYi).max() ?? 1.0, 1.0)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("6 大宽基 ETF 份额分布（点选筛选走势）")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                    Spacer()
+                    Button {
+                        RadarHaptics.light()
+                        tab = 1
+                    } label: {
+                        Text("看12只明细 ›")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(theme.accent)
+                    }
+                }
+
+                VStack(spacing: 10) {
+                    ForEach(catSummaries) { item in
+                        let isSelected = categoryFilter == item.category
+                        let barCol = (item.chg20dYi ?? 0) >= 0 ? theme.upRed : theme.downGreen
+                        Button {
+                            RadarHaptics.selection()
+                            categoryFilter = isSelected ? "全部12只" : item.category
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Text(item.category)
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(isSelected ? theme.accent : theme.ink)
+                                    Text("\(item.etfCount)只 · 占\(Fmt.num(item.shareRatioPct, digits: 1))%")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(theme.inkMuted)
+                                    Spacer()
+                                    Text("\(Fmt.num(item.totalSharesYi, digits: 1))亿份")
+                                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(theme.ink)
+                                    if let c20 = item.chg20dYi {
+                                        Text(Fmt.signed(c20, digits: 1, suffix: "亿"))
+                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(barCol)
+                                            .frame(minWidth: 54, alignment: .trailing)
+                                    }
+                                }
+                                ProgressBarSlim(ratio: item.totalSharesYi / maxShares, color: isSelected ? theme.accent : barCol)
+                                    .frame(height: 5)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .radarCard()
+        }
+    }
+
+    // MARK: - Tab 1: 12 只国家队核心 ETF 明细列表（点击进入单只历史份额详情页）
+
+    @ViewBuilder
+    private var etfDetailListSection: some View {
+        categoryFilterBar
+
+        HStack(spacing: 7) {
+            ForEach([(0, "总份额↓"), (1, "20日增减↓"), (2, "5日增减↓"), (3, "1日增减↓")], id: \.0) { mode, label in
+                let active = etfSortMode == mode
+                Button {
+                    RadarHaptics.selection()
+                    etfSortMode = mode
+                } label: {
+                    Text(label)
+                        .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                        .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                        .padding(.horizontal, 10).padding(.vertical, 5.5)
+                        .background(Capsule().fill(active ? theme.blue : theme.cardSecondary))
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+
+        LazyVStack(spacing: 9) {
+            ForEach(sortedETFRows) { row in
+                let etf = row.core
+                let watchItem = UniversalWatchItem(
+                    kind: .etf, key: etf.symbol, title: etf.name,
+                    subtitle: "国家队宽基 ETF · \(etf.indexLabel) (\(etf.code))",
+                    market: "ETF", currency: "¥", extraCode: etf.code
+                )
+                let trendCol = (row.chg20d ?? 0) >= 0 ? theme.upRed : theme.downGreen
+
+                HStack(spacing: 8) {
+                    Button {
+                        router.push(.etfDetail(code: etf.code))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 6) {
+                                Text(etf.name)
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                Text(etf.code)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(theme.inkMuted)
+                                Text(etf.indexLabel)
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(theme.blue)
+                                    .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+                                    .background(Capsule().fill(theme.blue.opacity(0.14)))
+                                Spacer(minLength: 4)
+                                if row.price > 0 {
+                                    Text("¥\(Fmt.num(row.price, digits: 3))")
+                                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(theme.ink)
+                                    DeltaPill(text: Fmt.signed(row.pct, digits: 2, suffix: "%"), direction: row.pct >= 0 ? 1 : -1)
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(Fmt.num(row.latestSharesYi, digits: 2)) 亿份")
+                                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(theme.ink)
+                                    Text("\(etf.frequencyHint) · 规模约 \(Fmt.num(row.estAumYi, digits: 0))亿 · \(row.latestDate)")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(theme.inkMuted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                if row.series.count >= 2 {
+                                    SparklineChart(points: row.series, color: trendCol)
+                                        .frame(width: 68, height: 28)
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(theme.inkMuted.opacity(0.6))
+                            }
+
+                            HStack(spacing: 10) {
+                                inlineDelta("1日", row.chg1d)
+                                inlineDelta("5日", row.chg5d)
+                                inlineDelta("20日", row.chg20d)
+                                inlineDelta("60日", row.chg60d)
+                                Spacer()
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    UniversalWatchStarButton(item: watchItem)
+                }
+                .radarCard(padding: 12)
+            }
+        }
+    }
+
+    // MARK: - Tab 2: 季报十大流通股东披露（辅助参考）
 
     @ViewBuilder
     private var holdingsListSection: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(holdingGroups, id: \.self) { g in
+                    let active = holdingGroupFilter == g
+                    Button {
+                        RadarHaptics.selection()
+                        holdingGroupFilter = g
+                    } label: {
+                        Text(g)
+                            .font(.system(size: 12, weight: active ? .bold : .medium))
+                            .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                            .padding(.horizontal, 11).padding(.vertical, 6)
+                            .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+
         HStack(spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
-                TextField("搜国家队重仓股（支持代码/名称/拼音首字母）", text: $query)
+                TextField("搜国家队季报重仓股（代码/名称/拼音）", text: $query)
                     .font(.system(size: 13)).foregroundStyle(theme.ink)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                 if !query.isEmpty {
@@ -304,14 +552,14 @@ struct NationalTeamView: View {
         }
 
         let list = filteredHoldings
-        if isLoading && list.isEmpty {
-            RadarLoadingSkeletonView(rows: 5, message: "正在直连拉取中央汇金/证金/国新最新季报重仓数据…")
+        if isLoadingHoldings && list.isEmpty {
+            RadarLoadingSkeletonView(rows: 5, message: "正在拉取中央汇金/证金/国新最新季报十大流通股东…")
         } else if holdings.isEmpty {
-            RadarEmptyStateView(icon: "arrow.clockwise", title: "暂未获取到持仓数据", message: "请检查网络或稍后重试。", primaryTitle: "重新加载") {
-                Task { await loadData(force: true) }
+            RadarEmptyStateView(icon: "arrow.clockwise", title: "暂未获取到披露持仓", message: "请检查网络或稍后重试。", primaryTitle: "重新加载") {
+                Task { await loadHoldingsData(force: true) }
             }
         } else if list.isEmpty {
-            RadarEmptyStateView(icon: "magnifyingglass", title: "暂无匹配的国家队持仓", message: "可清空搜索词或切换其他国家队机构分栏。", primaryTitle: "清空搜索") {
+            RadarEmptyStateView(icon: "magnifyingglass", title: "暂无匹配的季报持仓", message: "可清空搜索词或切换机构分栏。", primaryTitle: "清空搜索") {
                 query = ""
             }
         } else {
@@ -382,6 +630,8 @@ struct NationalTeamView: View {
         }
     }
 
+    // MARK: - 小组件
+
     private func statMini(_ t: String, _ v: String, _ col: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(t).font(.system(size: 9.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
@@ -390,5 +640,30 @@ struct NationalTeamView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8).padding(.vertical, 7)
         .liquidGlassInset(cornerRadius: 9)
+    }
+
+    private func deltaMini(_ label: String, _ val: Double?) -> some View {
+        let col: Color = {
+            guard let v = val else { return theme.inkMuted }
+            return v > 0 ? theme.upRed : (v < 0 ? theme.downGreen : theme.inkSecondary)
+        }()
+        let txt = val.map { Fmt.signed($0, digits: 1, suffix: "亿") } ?? "—"
+        return statMini(label, txt, col)
+    }
+
+    private func inlineDelta(_ label: String, _ val: Double?) -> some View {
+        let col: Color = {
+            guard let v = val else { return theme.inkMuted }
+            return v > 0 ? theme.upRed : (v < 0 ? theme.downGreen : theme.inkMuted)
+        }()
+        let txt = val.map { Fmt.signed($0, digits: 1) } ?? "—"
+        return HStack(spacing: 2.5) {
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(theme.inkMuted)
+            Text(txt)
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(col)
+        }
     }
 }

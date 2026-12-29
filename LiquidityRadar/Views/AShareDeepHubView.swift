@@ -55,8 +55,8 @@ struct AShareDeepHubView: View {
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(theme.rawRed)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("国家队持仓与宽基 ETF 护盘专区").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                            Text("汇金资产 · 汇金投资 · 证金 · 国新 · 诚通 · 梧桐树 实时重仓明细").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                            Text("国家队宽基 ETF 份额追踪专区").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                            Text("12 大核心宽基 ETF 实时份额 · 历史走势与净申赎追踪").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkMuted)

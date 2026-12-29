@@ -293,13 +293,32 @@ struct StatTile: View {
 }
 
 struct EtfDetailView: View {
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     let fund: EtfFund
     var hidesDock: Bool = true
 
-    private var change20d: Double? {
-        guard fund.series.count >= 21, let last = fund.series.last?.value else { return nil }
-        return last - fund.series[fund.series.count - 21].value
+    private var etfSymbol: String {
+        fund.code.hasPrefix("5") ? "sh\(fund.code)" : "sz\(fund.code)"
+    }
+
+    private var chg1d: Double? { NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 1) }
+    private var chg5d: Double? { NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 7, maxToleranceDays: 10) }
+    private var chg20d: Double? { NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 28, maxToleranceDays: 18) }
+    private var chg60d: Double? { NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 88, maxToleranceDays: 35) }
+    private var deltaSeries: [TimePoint] { NationalTeamEngine.buildDeltaSeries(from: fund.series) }
+
+    private var recentHistoryRows: [(date: String, shares: Double, delta: Double?)] {
+        let total = fund.series.count
+        guard total > 0 else { return [] }
+        let start = max(0, total - 25)
+        var out: [(String, Double, Double?)] = []
+        for idx in stride(from: total - 1, through: start, by: -1) {
+            let pt = fund.series[idx]
+            let d: Double? = idx > 0 ? (pt.value - fund.series[idx - 1].value) : nil
+            out.append((pt.dateStr, pt.value, d))
+        }
+        return out
     }
 
     var body: some View {
@@ -309,9 +328,36 @@ struct EtfDetailView: View {
                     HStack {
                         Text("\(fund.code) · \(fund.cat)").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         Spacer()
-                        if let chg = change20d { DeltaPill(text: "20日 \(Fmt.signed(chg, digits: 2, suffix: "亿份"))", direction: chg > 0 ? 1 : (chg < 0 ? -1 : 0)) }
+                        if let chg = chg20d {
+                            DeltaPill(text: "20日 \(Fmt.signed(chg, digits: 2, suffix: "亿份"))", direction: chg > 0 ? 1 : (chg < 0 ? -1 : 0))
+                        }
+                        Button {
+                            RadarHaptics.light()
+                            router.push(.universeStockDetail(
+                                symbol: etfSymbol, title: fund.name,
+                                subtitle: "\(fund.cat) ETF · \(fund.code)",
+                                market: "ETF", currency: "¥", price: 0, pct: 0
+                            ))
+                        } label: {
+                            Text("看K线 ›")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(theme.accent)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(theme.accent.opacity(0.14)))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    InteractiveSeriesChart(points: fund.series, accentColor: theme.blue, unit: "亿份", digits: 2, defaultRange: .y1, height: 245, showIndicators: true, showPeriodStats: true, chartTitle: fund.name)
+                    InteractiveSeriesChart(
+                        points: fund.series,
+                        accentColor: theme.blue,
+                        unit: "亿份",
+                        digits: 2,
+                        defaultRange: .y3,
+                        height: 245,
+                        showIndicators: true,
+                        showPeriodStats: true,
+                        chartTitle: fund.name
+                    )
                 }.radarCard()
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -319,6 +365,61 @@ struct EtfDetailView: View {
                     StatTile(title: "历史分位", value: fund.series.latestPercentile().map { "\(Fmt.num($0, digits: 1))%" } ?? "—", suffix: "")
                     StatTile(title: "期间最高", value: Fmt.num(fund.series.map(\.value).max(), digits: 2), suffix: "亿份")
                     StatTile(title: "最新日期", value: fund.series.last?.dateStr ?? "—", suffix: "")
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("多周期份额增减与单期净申赎（红增绿减）")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                    HStack(spacing: 8) {
+                        etfDeltaMini("近1日", chg1d)
+                        etfDeltaMini("近5日", chg5d)
+                        etfDeltaMini("近20日", chg20d)
+                        etfDeltaMini("近60日", chg60d)
+                    }
+                    if deltaSeries.count >= 2 {
+                        DivergingBarChart(points: deltaSeries, unit: "亿份", digits: 2, defaultRange: .m3, height: 185)
+                    }
+                }.radarCard()
+
+                if !recentHistoryRows.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("历史份额明细（最近 \(recentHistoryRows.count) 期）")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(theme.ink)
+                            Spacer()
+                            Text("共 \(fund.series.count) 条记录")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(theme.inkMuted)
+                        }
+                        HStack {
+                            Text("日期").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                            Spacer()
+                            Text("总份额(亿份)").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                            Text("较上期").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted).frame(width: 78, alignment: .trailing)
+                        }
+                        Divider().overlay(theme.hairline)
+                        ForEach(Array(recentHistoryRows.enumerated()), id: \.offset) { idx, r in
+                            let col: Color = {
+                                guard let d = r.delta else { return theme.inkMuted }
+                                return d > 0 ? theme.upRed : (d < 0 ? theme.downGreen : theme.inkMuted)
+                            }()
+                            HStack {
+                                Text(r.date).font(.system(size: 12, design: .monospaced)).foregroundStyle(theme.inkSecondary)
+                                Spacer()
+                                Text(Fmt.num(r.shares, digits: 2)).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.ink)
+                                Text(r.delta.map { Fmt.signed($0, digits: 2) } ?? "—")
+                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(col)
+                                    .frame(width: 78, alignment: .trailing)
+                            }
+                            .padding(.vertical, 3)
+                            if idx < recentHistoryRows.count - 1 {
+                                Divider().overlay(theme.hairline.opacity(0.5))
+                            }
+                        }
+                    }.radarCard()
                 }
             }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 36)
         }
@@ -329,12 +430,29 @@ struct EtfDetailView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 UniversalWatchStarButton(item: UniversalWatchItem(
-                    kind: .etf, key: fund.code.hasPrefix("5") ? "sh\(fund.code)" : "sz\(fund.code)",
+                    kind: .etf, key: etfSymbol,
                     title: fund.name, subtitle: "\(fund.cat) · \(fund.code)",
                     market: "ETF", currency: "¥", extraCode: fund.code
                 ))
             }
         }
+    }
+
+    private func etfDeltaMini(_ label: String, _ val: Double?) -> some View {
+        let col: Color = {
+            guard let v = val else { return theme.inkMuted }
+            return v > 0 ? theme.upRed : (v < 0 ? theme.downGreen : theme.inkSecondary)
+        }()
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 9.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+            Text(val.map { Fmt.signed($0, digits: 1, suffix: "亿") } ?? "—")
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(col)
+                .lineLimit(1).minimumScaleFactor(0.72)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .liquidGlassInset(cornerRadius: 9)
     }
 }
 
