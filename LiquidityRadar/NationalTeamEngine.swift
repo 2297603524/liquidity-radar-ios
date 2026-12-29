@@ -276,7 +276,7 @@ enum NationalTeamEngine {
     static func computeRows(
         baseFunds: [EtfFund],
         liveShares: [String: LiveETFShareSnapshot],
-        liveQuotes: [String: LiveQuoteItem],
+        liveQuotes: [String: LiveQuotePatch],
         dbSnapshots: [String: CNFundItem]
     ) -> [NationalTeamETFComputedRow] {
         var rows: [NationalTeamETFComputedRow] = []

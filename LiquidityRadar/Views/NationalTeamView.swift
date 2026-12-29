@@ -37,7 +37,7 @@ struct NationalTeamView: View {
 
     private var computedRows: [NationalTeamETFComputedRow] {
         let baseFunds = store.data?.capital.etf.funds ?? []
-        var quotesMap: [String: LiveQuoteItem] = [:]
+        var quotesMap: [String: LiveQuotePatch] = [:]
         for etf in NationalTeamEngine.coreBroadETFs {
             if let q = store.liveQuote(for: etf.symbol) {
                 quotesMap[etf.symbol] = q
