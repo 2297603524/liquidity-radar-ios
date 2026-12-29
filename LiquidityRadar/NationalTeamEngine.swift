@@ -161,53 +161,102 @@ enum NationalTeamEngine {
         return fmt.string(from: d)
     }
 
-    // MARK: - 1. 实时并发拉取 12 只国家队核心 ETF 最新官方份额（东方财富 push2 f84）
+    // MARK: - 1. 单次批量 + 三通道容错拉取 12 只国家队核心 ETF 实时官方份额
 
     static func fetchLiveETFShares() async -> [String: LiveETFShareSnapshot] {
         let tradeDate = latestTradingDateStr()
-        return await withTaskGroup(of: LiveETFShareSnapshot?.self) { group in
-            for etf in coreBroadETFs {
-                group.addTask {
-                    await fetchSingleLiveETFShare(etf: etf, tradeDate: tradeDate)
-                }
+        let secids = coreBroadETFs.map { "\($0.exchange == "SH" ? "1" : "0").\($0.code)" }.joined(separator: ",")
+        var result: [String: LiveETFShareSnapshot] = [:]
+
+        // 通道 1 & 2：东方财富批量 ulist.np（单次请求拿齐 12 只，避开并发单查被连接重置）
+        for host in ["push2.eastmoney.com", "push2delay.eastmoney.com"] {
+            if result.count >= coreBroadETFs.count { break }
+            let batch = await fetchEastmoneyBatchShares(host: host, secids: secids, tradeDate: tradeDate)
+            for (code, snap) in batch where result[code] == nil {
+                result[code] = snap
             }
-            var map: [String: LiveETFShareSnapshot] = [:]
-            for await snap in group {
-                if let s = snap {
-                    map[s.code] = s
-                }
-            }
-            return map
         }
+
+        // 通道 3：腾讯行情 qt.gtimg.cn 兜底（国内移动网络高可用，按总市值÷现价补齐缺失标的）
+        if result.count < coreBroadETFs.count {
+            let missing = coreBroadETFs.filter { result[$0.code] == nil }
+            let fallback = await fetchTencentFallbackShares(etfs: missing, tradeDate: tradeDate)
+            for (code, snap) in fallback where result[code] == nil {
+                result[code] = snap
+            }
+        }
+        return result
     }
 
-    private static func fetchSingleLiveETFShare(etf: NationalTeamETFCore, tradeDate: String) async -> LiveETFShareSnapshot? {
-        let secid = "\(etf.exchange == "SH" ? "1" : "0").\(etf.code)"
-        let urlStr = "https://push2.eastmoney.com/api/qt/stock/get?secid=\(secid)&fields=f43,f57,f58,f84,f85,f116,f117,f170"
-        guard let url = URL(string: urlStr) else { return nil }
+    private static func fetchEastmoneyBatchShares(host: String, secids: String, tradeDate: String) async -> [String: LiveETFShareSnapshot] {
+        let urlStr = "https://\(host)/api/qt/ulist.np/get?fltt=2&secids=\(secids)&fields=f2,f3,f12,f14,f20,f38,f39"
+        guard let url = URL(string: urlStr) else { return [:] }
         var req = URLRequest(url: url)
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
         req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
         guard let (data, _) = try? await session.data(for: req),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let d = root["data"] as? [String: Any] else { return nil }
+              let d = root["data"] as? [String: Any],
+              let diff = d["diff"] as? [[String: Any]] else { return [:] }
 
-        let sharesRaw = num(d["f84"])
-        guard sharesRaw > 0 else { return nil }
-        let sharesYi = (sharesRaw / 1e8 * 100.0).rounded() / 100.0
-        let priceRaw = num(d["f43"])
-        let price = priceRaw > 0 ? (priceRaw / 1000.0) : 0
-        let pct = num(d["f170"]) / 100.0
-        let aumRaw = num(d["f116"])
-        let aumYi = aumRaw > 0 ? (aumRaw / 1e8) : (sharesYi * price)
-        return LiveETFShareSnapshot(
-            code: etf.code,
-            price: price,
-            pct: pct,
-            sharesYi: sharesYi,
-            aumYi: aumYi,
-            updatedDate: tradeDate
-        )
+        var out: [String: LiveETFShareSnapshot] = [:]
+        for row in diff {
+            guard let code = row["f12"] as? String, !code.isEmpty else { continue }
+            let sharesRaw = num(row["f38"]) > 0 ? num(row["f38"]) : num(row["f39"])
+            guard sharesRaw > 0 else { continue }
+            let sharesYi = (sharesRaw / 1e8 * 100.0).rounded() / 100.0
+            let price = num(row["f2"])
+            let pct = num(row["f3"])
+            let aumRaw = num(row["f20"])
+            let aumYi = aumRaw > 0 ? (aumRaw / 1e8) : (sharesYi * price)
+            out[code] = LiveETFShareSnapshot(
+                code: code,
+                price: price,
+                pct: pct,
+                sharesYi: sharesYi,
+                aumYi: aumYi,
+                updatedDate: tradeDate
+            )
+        }
+        return out
+    }
+
+    private static func fetchTencentFallbackShares(etfs: [NationalTeamETFCore], tradeDate: String) async -> [String: LiveETFShareSnapshot] {
+        guard !etfs.isEmpty else { return [:] }
+        let syms = etfs.map(\.symbol).joined(separator: ",")
+        guard let url = URL(string: "https://qt.gtimg.cn/q=\(syms)") else { return [:] }
+        var req = URLRequest(url: url)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
+        guard let (data, _) = try? await session.data(for: req) else { return [:] }
+        let cfEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+        let text = String(data: data, encoding: String.Encoding(rawValue: cfEnc))
+            ?? String(data: data, encoding: .utf8)
+            ?? String(decoding: data, as: UTF8.self)
+
+        var out: [String: LiveETFShareSnapshot] = [:]
+        for line in text.split(separator: ";") {
+            guard let qStart = line.firstIndex(of: "\""), let qEnd = line.lastIndex(of: "\""), qStart < qEnd else { continue }
+            let body = line[line.index(after: qStart)..<qEnd]
+            let parts = body.split(separator: "~", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count > 45 else { continue }
+            let code = parts[2]
+            let price = Double(parts[3]) ?? 0
+            let pct = Double(parts[32]) ?? 0
+            let aumYi = (Double(parts[45]) ?? 0) > 0 ? (Double(parts[45]) ?? 0) : (Double(parts[44]) ?? 0)
+            guard !code.isEmpty, price > 0, aumYi > 0 else { continue }
+            let sharesYi = (aumYi / price * 100.0).rounded() / 100.0
+            out[code] = LiveETFShareSnapshot(
+                code: code,
+                price: price,
+                pct: pct,
+                sharesYi: sharesYi,
+                aumYi: aumYi,
+                updatedDate: tradeDate
+            )
+        }
+        return out
     }
 
     // MARK: - 2. 纯内存历史对齐、单只指标与聚合总份额计算

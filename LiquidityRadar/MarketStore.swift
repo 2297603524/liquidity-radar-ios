@@ -138,6 +138,7 @@ final class MarketStore: ObservableObject {
         if var c = cached, let b = bundled {
             if c.version == b.version && c.generatedAt >= b.generatedAt {
                 Self.sanitizeAndMergeEva(&c.eva, fallback: b.eva)
+                Self.mergeEtfPack(&c.capital.etf, incoming: b.capital.etf)
                 data = c
             } else {
                 var cleanB = b
@@ -2058,6 +2059,9 @@ final class MarketStore: ObservableObject {
                     if cloud.fed.updated >= s.fed.updated && !cloud.fed.series.isEmpty {
                         s.fed = cloud.fed
                     }
+                    if !cloud.capital.etf.funds.isEmpty {
+                        Self.mergeEtfPack(&s.capital.etf, incoming: cloud.capital.etf)
+                    }
                     if cloud.generatedAt >= s.generatedAt {
                         s.liquidityV2 = cloud.liquidityV2
                         s.netLiquidity = cloud.netLiquidity
@@ -2075,6 +2079,47 @@ final class MarketStore: ObservableObject {
     }
 
     // MARK: - Series & Brief Helpers
+
+    /// 按 code 无损合并内置/云端 ETF 份额历史，避免覆盖安装后旧缓存遮蔽新增国家队 ETF 或漏掉每日更新。
+    static func mergeEtfPack(_ target: inout EtfPack, incoming: EtfPack) {
+        guard !incoming.funds.isEmpty else { return }
+        var indexByCode: [String: Int] = [:]
+        for (idx, fund) in target.funds.enumerated() {
+            indexByCode[fund.code] = idx
+        }
+        for inc in incoming.funds {
+            if let existingIdx = indexByCode[inc.code] {
+                var byDate: [String: Double] = [:]
+                for pt in target.funds[existingIdx].series where pt.value > 0 {
+                    byDate[pt.dateStr] = pt.value
+                }
+                for pt in inc.series where pt.value > 0 {
+                    byDate[pt.dateStr] = pt.value
+                }
+                let sortedKeys = byDate.keys.sorted()
+                let tailKeys = sortedKeys.count > 1000 ? Array(sortedKeys.suffix(1000)) : sortedKeys
+                var mergedSeries: [TimePoint] = []
+                mergedSeries.reserveCapacity(tailKeys.count)
+                for k in tailKeys {
+                    if let v = byDate[k] {
+                        mergedSeries.append(TimePoint(dateStr: k, value: v))
+                    }
+                }
+                target.funds[existingIdx].name = inc.name
+                target.funds[existingIdx].cat = inc.cat
+                target.funds[existingIdx].series = mergedSeries
+            } else {
+                indexByCode[inc.code] = target.funds.count
+                target.funds.append(inc)
+            }
+        }
+        if incoming.updated > target.updated {
+            target.updated = incoming.updated
+        }
+        if target.sectorFlows.isEmpty && !incoming.sectorFlows.isEmpty {
+            target.sectorFlows = incoming.sectorFlows
+        }
+    }
 
     func asset(for id: String) -> AssetDestination? { Self.catalogById[id] }
 
