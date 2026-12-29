@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "11.0.43",
-      "versionDate": "2026-12-29T11:24:12+08:00",
-      "versionDescription": "观潮 v11.0.43 更新\n1. 日线技术分析可查看因子权重、贡献和同档信号的历史表现，新增本地日线排名。\n2. 支持九种回测策略，加入滑点压力测试、分段对比和完整平仓统计。历史模拟不代表未来收益。\n3. 补充 28 个指数历史日线，优化行情图表、持仓账本、自选与数据检查。覆盖安装前请先导出持仓、预警和自选。",
+      "version": "11.0.46",
+      "versionDate": "2026-12-29T13:46:27+08:00",
+      "versionDescription": "观潮 v11.0.46 更新（120Hz 滑动流畅度专项优化）\n1. 修复全 App 外层/内层 LazyVStack 嵌套与卡片高度跳变，显著提升各页上下滑动帧率。\n2. 优化底部悬浮毛玻璃阴影与背景预渲染缓存，消除滚动逐帧离屏重绘。\n3. 补齐走势图与估值引擎缓存，K 线重采样和数据库查询全部移出主线程。覆盖安装前请先导出持仓、预警和自选。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.43/GuanChao-v11.0.43.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.46/GuanChao-v11.0.46.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 120329668,
+      "size": 119969771,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "11.0.43",
-          "date": "2026-12-29T11:24:12+08:00",
-          "localizedDescription": "观潮 v11.0.43 更新\n1. 日线技术分析可查看因子权重、贡献和同档信号的历史表现，新增本地日线排名。\n2. 支持九种回测策略，加入滑点压力测试、分段对比和完整平仓统计。历史模拟不代表未来收益。\n3. 补充 28 个指数历史日线，优化行情图表、持仓账本、自选与数据检查。覆盖安装前请先导出持仓、预警和自选。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.43/GuanChao-v11.0.43.ipa",
-          "size": 120329668
+          "version": "11.0.46",
+          "date": "2026-12-29T13:46:27+08:00",
+          "localizedDescription": "观潮 v11.0.46 更新（120Hz 滑动流畅度专项优化）\n1. 修复全 App 外层/内层 LazyVStack 嵌套与卡片高度跳变，显著提升各页上下滑动帧率。\n2. 优化底部悬浮毛玻璃阴影与背景预渲染缓存，消除滚动逐帧离屏重绘。\n3. 补齐走势图与估值引擎缓存，K 线重采样和数据库查询全部移出主线程。覆盖安装前请先导出持仓、预警和自选。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v11.0.46/GuanChao-v11.0.46.ipa",
+          "size": 119969771
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v11.0.43 已发布",
-      "identifier": "news_11.0.43",
-      "date": "2026-12-29T11:24:12+08:00",
+      "title": "观潮 v11.0.46 已发布",
+      "identifier": "news_11.0.46",
+      "date": "2026-12-29T13:46:27+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v11.0.43 更新\n1. 日线技术分析可查看因子权重、贡献和同档信号的历史表现，新增本地日线排名。\n2. 支持九种回测策略，加入滑点压力测试、分段对比和完整平仓统计。历史模拟不代表未来收益。\n3. 补充 28 个指数历史日线，优化行情图表、持仓账本、自选与数据检查。覆盖安装前请先导出持仓、预警和自选。",
+      "body": "观潮 v11.0.46 更新（120Hz 滑动流畅度专项优化）\n1. 修复全 App 外层/内层 LazyVStack 嵌套与卡片高度跳变，显著提升各页上下滑动帧率。\n2. 优化底部悬浮毛玻璃阴影与背景预渲染缓存，消除滚动逐帧离屏重绘。\n3. 补齐走势图与估值引擎缓存，K 线重采样和数据库查询全部移出主线程。覆盖安装前请先导出持仓、预警和自选。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v11.0.43"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v11.0.46"
     }
   ]
 }
