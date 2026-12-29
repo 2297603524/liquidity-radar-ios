@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "13.0.67",
-      "versionDate": "2026-12-29T22:17:59+08:00",
-      "versionDescription": "观潮 v13.0.67 APEX PRO 旗舰大版本更新\n1. A股全库扩容至 40 张表（543.9万根K线），新增因子IC实证、Top30策略实盘曲线、129行业RRG四象限与52指数历史温度前瞻胜率，零数据闲置。\n2. 智能定投升级 7 大策略 + 微笑曲线 + 熊市体检 + 四象限组合回测 + 实盘定投打卡账本。\n3. 预警中心升级三层真通知（工作日定时日历必达/夜间勿扰/Bark飞书钉钉企微Webhook/RSI与全A宽度/一键持仓止盈止损）。\n4. 升级全能语义搜索、Apple 2列主题画廊、跟随iOS深浅色自动切换与 120Hz 极致流畅度。覆盖前请先导出备份。",
+      "version": "13.1.71",
+      "versionDate": "2026-12-29T23:15:21+08:00",
+      "versionDescription": "观潮 v13.1.71 · 量化与定投更新\n1. 43 张表，新增沪深北日线、资金流、风险分位与指数样本详情。\n2. 修订因子模拟、定投再平衡与成本计算，打卡需确认实际成交，可备份明细。\n3. 预警增加系统诊断、已受理记录、5 秒锁屏测试。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 增加组合快搜与无障碍显示优化。安装前请先导出备份。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.0.67/GuanChao-v13.0.67.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.1.71/GuanChao-v13.1.71.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 124828130,
+      "size": 129345235,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "13.0.67",
-          "date": "2026-12-29T22:17:59+08:00",
-          "localizedDescription": "观潮 v13.0.67 APEX PRO 旗舰大版本更新\n1. A股全库扩容至 40 张表（543.9万根K线），新增因子IC实证、Top30策略实盘曲线、129行业RRG四象限与52指数历史温度前瞻胜率，零数据闲置。\n2. 智能定投升级 7 大策略 + 微笑曲线 + 熊市体检 + 四象限组合回测 + 实盘定投打卡账本。\n3. 预警中心升级三层真通知（工作日定时日历必达/夜间勿扰/Bark飞书钉钉企微Webhook/RSI与全A宽度/一键持仓止盈止损）。\n4. 升级全能语义搜索、Apple 2列主题画廊、跟随iOS深浅色自动切换与 120Hz 极致流畅度。覆盖前请先导出备份。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.0.67/GuanChao-v13.0.67.ipa",
-          "size": 124828130
+          "version": "13.1.71",
+          "date": "2026-12-29T23:15:21+08:00",
+          "localizedDescription": "观潮 v13.1.71 · 量化与定投更新\n1. 43 张表，新增沪深北日线、资金流、风险分位与指数样本详情。\n2. 修订因子模拟、定投再平衡与成本计算，打卡需确认实际成交，可备份明细。\n3. 预警增加系统诊断、已受理记录、5 秒锁屏测试。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 增加组合快搜与无障碍显示优化。安装前请先导出备份。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.1.71/GuanChao-v13.1.71.ipa",
+          "size": 129345235
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v13.0.67 已发布",
-      "identifier": "news_13.0.67",
-      "date": "2026-12-29T22:17:59+08:00",
+      "title": "观潮 v13.1.71 已发布",
+      "identifier": "news_13.1.71",
+      "date": "2026-12-29T23:15:21+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v13.0.67 APEX PRO 旗舰大版本更新\n1. A股全库扩容至 40 张表（543.9万根K线），新增因子IC实证、Top30策略实盘曲线、129行业RRG四象限与52指数历史温度前瞻胜率，零数据闲置。\n2. 智能定投升级 7 大策略 + 微笑曲线 + 熊市体检 + 四象限组合回测 + 实盘定投打卡账本。\n3. 预警中心升级三层真通知（工作日定时日历必达/夜间勿扰/Bark飞书钉钉企微Webhook/RSI与全A宽度/一键持仓止盈止损）。\n4. 升级全能语义搜索、Apple 2列主题画廊、跟随iOS深浅色自动切换与 120Hz 极致流畅度。覆盖前请先导出备份。",
+      "body": "观潮 v13.1.71 · 量化与定投更新\n1. 43 张表，新增沪深北日线、资金流、风险分位与指数样本详情。\n2. 修订因子模拟、定投再平衡与成本计算，打卡需确认实际成交，可备份明细。\n3. 预警增加系统诊断、已受理记录、5 秒锁屏测试。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 增加组合快搜与无障碍显示优化。安装前请先导出备份。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.0.67"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.1.71"
     }
   ]
 }
