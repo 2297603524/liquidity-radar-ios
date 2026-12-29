@@ -1227,8 +1227,8 @@ struct LiquidityGaugeBar: View {
                     )
                 )
                 let dotD: CGFloat = 13
-                let dotX = max(0, min(size.width - dotD, size.width * clamped - dotD / 2))
-                let dotRect = CGRect(x: dotX, y: (size.height - dotD) / 2, width: dotD, height: dotD)
+                let dotX = max(0, min(size.width - dotD, size.width * CGFloat(clamped) - dotD / 2.0))
+                let dotRect = CGRect(x: dotX, y: (size.height - dotD) / 2.0, width: dotD, height: dotD)
                 ctx.fill(Path(ellipseIn: dotRect), with: .color(.white))
                 ctx.stroke(Path(ellipseIn: dotRect), with: .color(theme.ink), lineWidth: 1.8)
             }
