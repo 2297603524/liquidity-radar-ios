@@ -1,0 +1,91 @@
+name: Daily App & Cloud Health Monitor
+
+on:
+  schedule:
+    # 每天北京时间 17:30（A股日更后 1 小时）自动巡检线上 App 链路与云端数据
+    - cron: '30 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run GuanChao cloud & App distribution health check
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          set +e
+          python3 -B -X utf8 scripts/ci_health_check.py --report health_report.md
+          code=$?
+          echo "exit_code=${code}" >> "$GITHUB_OUTPUT"
+          if [ -f health_report.md ]; then
+            cat health_report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
+
+      - name: Manage GitHub alert issue on failure or recovery
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const title = '[观潮健康告警] 线上链路巡检异常';
+            const exitCode = '${{ steps.check.outputs.exit_code }}';
+            const report = fs.existsSync('health_report.md')
+              ? fs.readFileSync('health_report.md', 'utf8')
+              : '未生成 health_report.md，请查看本次 Actions 日志。';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            const existing = issues.find((i) => i.title === title && !i.pull_request);
+
+            if (exitCode !== '0') {
+              const body = `${report}\n\n- **触发任务**：[Actions Run #${context.runNumber}](${runUrl})\n`;
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  body: `最新巡检仍存在异常：\n\n${body}`,
+                });
+              } else {
+                await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title,
+                  body,
+                });
+              }
+            } else if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `✅ 线上链路已恢复正常（[Actions Run #${context.runNumber}](${runUrl})），自动关闭本告警。\n\n${report}`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                state: 'closed',
+              });
+            }
+
+      - name: Fail job if health check failed
+        if: steps.check.outputs.exit_code != '0'
+        run: |
+          echo "Health check failed with exit code ${{ steps.check.outputs.exit_code }}"
+          exit 1
