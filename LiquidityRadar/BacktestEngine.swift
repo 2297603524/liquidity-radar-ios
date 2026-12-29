@@ -322,7 +322,7 @@ enum BacktestEngine {
             let px = b.close
 
             let evaluated = evalStrategySignal(at: sigIdx, currentlyInPos: inPos, alreadyPartial: partialExited)
-            var wantBuy = evaluated.wantBuy
+            let wantBuy = evaluated.wantBuy
             var wantPartialSell = evaluated.wantPartialSell
             var wantSell = evaluated.wantSell
             var exitReason = evaluated.exitReason

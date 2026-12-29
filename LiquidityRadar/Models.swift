@@ -430,6 +430,55 @@ struct DCAPlanItem: Identifiable, Codable, Hashable {
     var totalExecutedCount: Int = 0
     var totalExecutedAmount: Double = 0
     var lastExecutedDate: String = ""
+
+    init(
+        id: String = UUID().uuidString,
+        code: String,
+        name: String,
+        etfSymbol: String = "",
+        baseMonthlyAmount: Double,
+        frequencyRaw: String = "每月",
+        riskProfileRaw: String = "均衡标准",
+        paydayDay: Int = 15,
+        enabled: Bool = true,
+        totalExecutedCount: Int = 0,
+        totalExecutedAmount: Double = 0,
+        lastExecutedDate: String = ""
+    ) {
+        self.id = id
+        self.code = code
+        self.name = name
+        self.etfSymbol = etfSymbol
+        self.baseMonthlyAmount = baseMonthlyAmount
+        self.frequencyRaw = frequencyRaw
+        self.riskProfileRaw = riskProfileRaw
+        self.paydayDay = paydayDay
+        self.enabled = enabled
+        self.totalExecutedCount = totalExecutedCount
+        self.totalExecutedAmount = totalExecutedAmount
+        self.lastExecutedDate = lastExecutedDate
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, code, name, etfSymbol, baseMonthlyAmount, frequencyRaw, riskProfileRaw
+        case paydayDay, enabled, totalExecutedCount, totalExecutedAmount, lastExecutedDate
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.code = try c.decode(String.self, forKey: .code)
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? self.code
+        self.etfSymbol = (try? c.decodeIfPresent(String.self, forKey: .etfSymbol)) ?? ""
+        self.baseMonthlyAmount = try c.decode(Double.self, forKey: .baseMonthlyAmount)
+        self.frequencyRaw = (try? c.decodeIfPresent(String.self, forKey: .frequencyRaw)) ?? "每月"
+        self.riskProfileRaw = (try? c.decodeIfPresent(String.self, forKey: .riskProfileRaw)) ?? "均衡标准"
+        self.paydayDay = (try? c.decodeIfPresent(Int.self, forKey: .paydayDay)) ?? 15
+        self.enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+        self.totalExecutedCount = (try? c.decodeIfPresent(Int.self, forKey: .totalExecutedCount)) ?? 0
+        self.totalExecutedAmount = (try? c.decodeIfPresent(Double.self, forKey: .totalExecutedAmount)) ?? 0
+        self.lastExecutedDate = (try? c.decodeIfPresent(String.self, forKey: .lastExecutedDate)) ?? ""
+    }
 }
 
 struct DCAExecutionRecord: Identifiable, Codable, Hashable {
@@ -442,6 +491,45 @@ struct DCAExecutionRecord: Identifiable, Codable, Hashable {
     var temperature: Double
     var multiplier: Double
     var note: String = ""
+
+    init(
+        id: String = UUID().uuidString,
+        planId: String,
+        code: String,
+        name: String,
+        date: String,
+        amount: Double,
+        temperature: Double,
+        multiplier: Double,
+        note: String = ""
+    ) {
+        self.id = id
+        self.planId = planId
+        self.code = code
+        self.name = name
+        self.date = date
+        self.amount = amount
+        self.temperature = temperature
+        self.multiplier = multiplier
+        self.note = note
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, planId, code, name, date, amount, temperature, multiplier, note
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.planId = (try? c.decodeIfPresent(String.self, forKey: .planId)) ?? ""
+        self.code = (try? c.decodeIfPresent(String.self, forKey: .code)) ?? ""
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        self.date = (try? c.decodeIfPresent(String.self, forKey: .date)) ?? ""
+        self.amount = (try? c.decodeIfPresent(Double.self, forKey: .amount)) ?? 0
+        self.temperature = (try? c.decodeIfPresent(Double.self, forKey: .temperature)) ?? 50
+        self.multiplier = (try? c.decodeIfPresent(Double.self, forKey: .multiplier)) ?? 1.0
+        self.note = (try? c.decodeIfPresent(String.self, forKey: .note)) ?? ""
+    }
 }
 
 struct AlertTriggerRecord: Identifiable, Hashable, Codable {
