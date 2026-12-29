@@ -25,7 +25,7 @@ struct DataHealthCenterView: View {
         let totalCnt = store.channels.count
 
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 // 顶层健康总览卡（区分「通道连通」与「数据质量」）
                 VStack(alignment: .leading, spacing: 11) {
                     HStack {

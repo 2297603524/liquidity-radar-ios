@@ -353,33 +353,67 @@ struct LivePulseDot: View {
 
 // MARK: - 120Hz 零过绘静谧背景 & 零离屏阴影液态晶体卡片（锁满 120fps）
 
+private enum AmbientBackdropImageCache {
+    @MainActor private static var cache: [AppTheme: UIImage] = [:]
+
+    @MainActor static func image(for theme: RadarThemeTokens) -> UIImage {
+        if let hit = cache[theme.mode] { return hit }
+        let size = CGSize(width: 128, height: 256)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(origin: .zero, size: size)
+            cg.setFillColor(UIColor(theme.bg).cgColor)
+            cg.fill(rect)
+
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            func drawGlow(color: Color, center: CGPoint, radius: CGFloat) {
+                let uiCol = UIColor(color)
+                let clearCol = uiCol.withAlphaComponent(0)
+                guard let grad = CGGradient(
+                    colorsSpace: colorSpace,
+                    colors: [uiCol.cgColor, clearCol.cgColor] as CFArray,
+                    locations: [0.0, 1.0]
+                ) else { return }
+                cg.drawRadialGradient(
+                    grad,
+                    startCenter: center,
+                    startRadius: 2,
+                    endCenter: center,
+                    endRadius: radius,
+                    options: []
+                )
+            }
+
+            drawGlow(
+                color: theme.ambientPrimary.opacity(theme.isDark ? 1.35 : 0.95),
+                center: CGPoint(x: 0, y: 0),
+                radius: 145
+            )
+            drawGlow(
+                color: theme.ambientSecondary.opacity(theme.isDark ? 1.25 : 0.85),
+                center: CGPoint(x: size.width, y: 0),
+                radius: 130
+            )
+            drawGlow(
+                color: theme.ambientTertiary.opacity(theme.isDark ? 1.05 : 0.75),
+                center: CGPoint(x: size.width * 0.5, y: size.height),
+                radius: 160
+            )
+        }
+        cache[theme.mode] = img
+        return img
+    }
+}
+
 struct AmbientCanvasBackground: View {
     @Environment(\.radarTheme) private var theme
 
     var body: some View {
-        ZStack {
-            theme.bg
-            RadialGradient(
-                colors: [theme.ambientPrimary.opacity(theme.isDark ? 1.35 : 0.95), Color.clear],
-                center: .topLeading,
-                startRadius: 20,
-                endRadius: 380
-            )
-            RadialGradient(
-                colors: [theme.ambientSecondary.opacity(theme.isDark ? 1.25 : 0.85), Color.clear],
-                center: .topTrailing,
-                startRadius: 10,
-                endRadius: 340
-            )
-            RadialGradient(
-                colors: [theme.ambientTertiary.opacity(theme.isDark ? 1.05 : 0.75), Color.clear],
-                center: .bottom,
-                startRadius: 20,
-                endRadius: 420
-            )
-        }
-        .drawingGroup(opaque: true)
-        .ignoresSafeArea()
+        Image(uiImage: AmbientBackdropImageCache.image(for: theme))
+            .resizable()
+            .interpolation(.medium)
+            .ignoresSafeArea()
     }
 }
 

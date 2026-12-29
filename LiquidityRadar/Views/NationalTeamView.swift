@@ -56,7 +56,7 @@ struct NationalTeamView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 heroSummaryCard
 
                 ScrollView(.horizontal, showsIndicators: false) {

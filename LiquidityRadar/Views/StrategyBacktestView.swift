@@ -59,7 +59,7 @@ struct StrategyBacktestView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 // 1. 标的与策略配置卡片
                 VStack(alignment: .leading, spacing: 11) {
                     HStack {

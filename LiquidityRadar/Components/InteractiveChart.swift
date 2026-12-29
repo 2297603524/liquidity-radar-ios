@@ -117,12 +117,12 @@ struct InteractiveSeriesChart: View {
     var showPeriodStats: Bool = false
     var chartTitle: String = ""
 
-    @State private var selectedRange: TimeRange = .y1
+    @State private var selectedRange: TimeRange
     @State private var scrubbed: TimePoint? = nil
     @State private var scrubbedIdx: Int? = nil
     @State private var isScrubbing: Bool = false
     @State private var lastHapticDate: String = ""
-    @State private var initializedRange = false
+    @State private var initializedRange: Bool
 
     @State private var showMA20: Bool = false
     @State private var showMA60: Bool = false
@@ -144,7 +144,87 @@ struct InteractiveSeriesChart: View {
         var periodVol: Double? = nil
     }
 
-    @State private var cache = SeriesRenderCache()
+    @State private var cache: SeriesRenderCache
+
+    init(
+        points: [TimePoint],
+        accentColor: Color,
+        unit: String = "",
+        digits: Int = 2,
+        defaultRange: TimeRange = .y1,
+        referenceLines: [ChartRefLine] = [],
+        isStep: Bool = false,
+        height: CGFloat = 230,
+        showIndicators: Bool = false,
+        showPeriodStats: Bool = false,
+        chartTitle: String = ""
+    ) {
+        self.points = points
+        self.accentColor = accentColor
+        self.unit = unit
+        self.digits = digits
+        self.defaultRange = defaultRange
+        self.referenceLines = referenceLines
+        self.isStep = isStep
+        self.height = height
+        self.showIndicators = showIndicators
+        self.showPeriodStats = showPeriodStats
+        self.chartTitle = chartTitle
+        _selectedRange = State(initialValue: defaultRange)
+        _initializedRange = State(initialValue: true)
+        _cache = State(initialValue: Self.buildBaseCache(
+            points: points,
+            range: defaultRange,
+            referenceLines: referenceLines,
+            showPeriodStats: showPeriodStats
+        ))
+    }
+
+    private static func buildBaseCache(
+        points: [TimePoint],
+        range: TimeRange,
+        referenceLines: [ChartRefLine],
+        showPeriodStats: Bool
+    ) -> SeriesRenderCache {
+        let sl = points.sliced(range)
+        let disp = sl.renderSampled(maxPoints: 110)
+        var lo = Double.greatestFiniteMagnitude
+        var hi = -Double.greatestFiniteMagnitude
+        for pt in disp {
+            if pt.value < lo { lo = pt.value }
+            if pt.value > hi { hi = pt.value }
+        }
+        for r in referenceLines {
+            if r.value < lo { lo = r.value }
+            if r.value > hi { hi = r.value }
+        }
+        if !lo.isFinite || !hi.isFinite || lo > hi { lo = 0; hi = 1 }
+        let pad = max((hi - lo) * 0.12, abs(hi) * 0.02, 0.05)
+
+        var pHi: Double? = nil
+        var pLo: Double? = nil
+        var pMdd: Double? = nil
+        var pVol: Double? = nil
+        if showPeriodStats && sl.count >= 4 {
+            pHi = sl.map(\.value).max()
+            pLo = sl.map(\.value).min()
+            pMdd = sl.maxDrawdown()
+            pVol = sl.annualizedVolatility()
+        }
+        return SeriesRenderCache(
+            sliced: sl,
+            displayPoints: disp,
+            ma20: [],
+            ma60: [],
+            boll: [],
+            refLines: referenceLines,
+            yDomain: (lo - pad)...(hi + pad),
+            periodHigh: pHi,
+            periodLow: pLo,
+            periodMdd: pMdd,
+            periodVol: pVol
+        )
+    }
 
     private var cacheSignature: String {
         "\(points.count)|\(points.last?.dateStr ?? "")|\(Int(((points.last?.value ?? 0) * 1000).rounded()))|\(selectedRange.rawValue)|\(showMA20)|\(showMA60)|\(showBoll)|\(showQuantiles)|\(referenceLines.count)"
@@ -633,12 +713,32 @@ struct DivergingBarChart: View {
     var defaultRange: TimeRange = .m3
     var height: CGFloat = 185
 
-    @State private var selectedRange: TimeRange = .m3
+    @State private var selectedRange: TimeRange
     @State private var scrubbed: TimePoint? = nil
     @State private var isScrubbing: Bool = false
-    @State private var initialized = false
+    @State private var cachedSliced: [TimePoint]
 
-    private var sliced: [TimePoint] { points.sliced(selectedRange).renderSampled(maxPoints: 90) }
+    init(
+        points: [TimePoint],
+        unit: String = "亿元",
+        digits: Int = 2,
+        defaultRange: TimeRange = .m3,
+        height: CGFloat = 185
+    ) {
+        self.points = points
+        self.unit = unit
+        self.digits = digits
+        self.defaultRange = defaultRange
+        self.height = height
+        _selectedRange = State(initialValue: defaultRange)
+        _cachedSliced = State(initialValue: points.sliced(defaultRange).renderSampled(maxPoints: 90))
+    }
+
+    private var dataSignature: String {
+        "\(points.count)|\(points.last?.dateStr ?? "")|\(Int(((points.last?.value ?? 0) * 1000).rounded()))|\(selectedRange.rawValue)"
+    }
+
+    private var sliced: [TimePoint] { cachedSliced }
     private var active: TimePoint? { scrubbed ?? sliced.last }
 
     var body: some View {
@@ -708,8 +808,14 @@ struct DivergingBarChart: View {
                 selection: $selectedRange
             )
         }
-        .onAppear { if !initialized { selectedRange = defaultRange; initialized = true } }
-        .onChange(of: selectedRange) { _ in scrubbed = nil; isScrubbing = false }
+        .onChange(of: dataSignature) { _ in
+            cachedSliced = points.sliced(selectedRange).renderSampled(maxPoints: 90)
+        }
+        .onChange(of: selectedRange) { newRange in
+            scrubbed = nil
+            isScrubbing = false
+            cachedSliced = points.sliced(newRange).renderSampled(maxPoints: 90)
+        }
     }
 }
 
@@ -721,13 +827,38 @@ struct DualSeriesChart: View {
     let nameB: String; let seriesB: [TimePoint]; let colorB: Color
     var unit: String = "%"; var digits: Int = 1; var defaultRange: TimeRange = .y5; var height: CGFloat = 215
 
-    @State private var range: TimeRange = .y5
+    @State private var range: TimeRange
     @State private var scrubbedDate: String? = nil
     @State private var isScrubbing: Bool = false
-    @State private var initialized = false
+    @State private var cachedA: [TimePoint]
+    @State private var cachedB: [TimePoint]
 
-    private var dispA: [TimePoint] { seriesA.sliced(range).renderSampled(maxPoints: 110) }
-    private var dispB: [TimePoint] { seriesB.sliced(range).renderSampled(maxPoints: 110) }
+    init(
+        nameA: String, seriesA: [TimePoint], colorA: Color,
+        nameB: String, seriesB: [TimePoint], colorB: Color,
+        unit: String = "%", digits: Int = 1, defaultRange: TimeRange = .y5, height: CGFloat = 215
+    ) {
+        self.nameA = nameA
+        self.seriesA = seriesA
+        self.colorA = colorA
+        self.nameB = nameB
+        self.seriesB = seriesB
+        self.colorB = colorB
+        self.unit = unit
+        self.digits = digits
+        self.defaultRange = defaultRange
+        self.height = height
+        _range = State(initialValue: defaultRange)
+        _cachedA = State(initialValue: seriesA.sliced(defaultRange).renderSampled(maxPoints: 110))
+        _cachedB = State(initialValue: seriesB.sliced(defaultRange).renderSampled(maxPoints: 110))
+    }
+
+    private var dataSignature: String {
+        "\(seriesA.count)|\(seriesA.last?.dateStr ?? "")|\(seriesB.count)|\(seriesB.last?.dateStr ?? "")|\(range.rawValue)"
+    }
+
+    private var dispA: [TimePoint] { cachedA }
+    private var dispB: [TimePoint] { cachedB }
     private var activeA: TimePoint? { scrubbedDate.flatMap { d in dispA.first { $0.dateStr == d } } ?? dispA.last }
     private var activeB: TimePoint? { scrubbedDate.flatMap { d in dispB.first { $0.dateStr == d } } ?? dispB.last }
 
@@ -787,8 +918,16 @@ struct DualSeriesChart: View {
 
             FluidSegmentedBar(options: [(.y1, "1年"), (.y3, "3年"), (.y5, "5年"), (.all, "全部")], selection: $range)
         }
-        .onAppear { if !initialized { range = defaultRange; initialized = true } }
-        .onChange(of: range) { _ in scrubbedDate = nil; isScrubbing = false }
+        .onChange(of: dataSignature) { _ in
+            cachedA = seriesA.sliced(range).renderSampled(maxPoints: 110)
+            cachedB = seriesB.sliced(range).renderSampled(maxPoints: 110)
+        }
+        .onChange(of: range) { newRange in
+            scrubbedDate = nil
+            isScrubbing = false
+            cachedA = seriesA.sliced(newRange).renderSampled(maxPoints: 110)
+            cachedB = seriesB.sliced(newRange).renderSampled(maxPoints: 110)
+        }
     }
 
     private func legendItem(_ title: String, color: Color, val: Double?) -> some View {
@@ -814,13 +953,20 @@ struct ComparisonOverlayChart: View {
 
     @State private var scrubbedIdx: Int? = nil
     @State private var isScrubbing: Bool = false
+    @State private var cachedPack: (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) = ([], [], nil)
+    @State private var cachedKey: String = ""
 
-    private var computed: (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) {
+    private var compareKey: String {
+        "\(lhsTitle)|\(lhsPoints.count)|\(lhsPoints.last?.dateStr ?? "")|\(rhsTitle)|\(rhsPoints.count)|\(rhsPoints.last?.dateStr ?? "")|\(range.rawValue)"
+    }
+
+    private static func computePack(lhsPoints: [TimePoint], rhsPoints: [TimePoint], range: TimeRange) -> (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) {
         let res = Array<TimePoint>.normalizedCompare(lhsPoints, rhsPoints, range: range)
         let n = min(res.lhs.count, res.rhs.count)
         guard n > 180 else { return res }
         let step = Double(n - 1) / 179.0
         var a: [TimePoint] = [], b: [TimePoint] = []
+        a.reserveCapacity(180); b.reserveCapacity(180)
         for i in 0..<180 {
             let idx = min(n - 1, Int((Double(i) * step).rounded()))
             a.append(res.lhs[idx]); b.append(res.rhs[idx])
@@ -837,7 +983,7 @@ struct ComparisonOverlayChart: View {
     }
 
     var body: some View {
-        let pack = computed
+        let pack = (cachedKey == compareKey) ? cachedPack : Self.computePack(lhsPoints: lhsPoints, rhsPoints: rhsPoints, range: range)
         let activeIdx = scrubbedIdx.map { min(max($0, 0), max(pack.lhs.count - 1, 0)) } ?? max(pack.lhs.count - 1, 0)
         let aCur = pack.lhs.indices.contains(activeIdx) ? pack.lhs[activeIdx] : nil
         let bCur = pack.rhs.indices.contains(activeIdx) ? pack.rhs[activeIdx] : nil
@@ -921,6 +1067,18 @@ struct ComparisonOverlayChart: View {
             }
 
             FluidSegmentedBar(options: TimeRange.allCases.map { ($0, $0.title) }, selection: $range)
+        }
+        .onAppear {
+            if cachedKey != compareKey {
+                cachedPack = Self.computePack(lhsPoints: lhsPoints, rhsPoints: rhsPoints, range: range)
+                cachedKey = compareKey
+            }
+        }
+        .onChange(of: compareKey) { newKey in
+            scrubbedIdx = nil
+            isScrubbing = false
+            cachedPack = Self.computePack(lhsPoints: lhsPoints, rhsPoints: rhsPoints, range: range)
+            cachedKey = newKey
         }
     }
 }

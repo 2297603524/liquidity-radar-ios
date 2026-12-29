@@ -55,7 +55,7 @@ struct SignalScannerView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 13) {
                 Picker("信号来源", selection: $useDaily) {
                     Text("日线评分").tag(true)
                     Text("跨资产快照").tag(false)
@@ -145,7 +145,7 @@ struct SignalScannerView: View {
         .sheet(isPresented: $showFilterSheet) {
             NavigationStack {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("资产大类").font(.system(size: 14, weight: .bold))
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -762,7 +762,7 @@ struct DCASimulatorView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 configPanel
                 if isLoadingBars && loadedBars.isEmpty {
                     HStack(spacing: 10) {
@@ -1264,7 +1264,7 @@ struct MacroClockView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: 15) {
                 if let rs = store.data?.quant?.regimeStats {
                     // 1. GLI × CLI 流动性四象限坐标时钟
                     VStack(alignment: .leading, spacing: 11) {
@@ -1419,10 +1419,10 @@ struct PlaybookView: View {
     @State private var selectedCat: String = "全部"
     @State private var query: String = ""
     @State private var didInit: Bool = false
+    @State private var dbChapters: [PlaybookChapter] = []
 
     private var chapters: [PlaybookChapter] {
-        let dbCh = UniverseDB.shared.fetchResearchChapters()
-        return dbCh.isEmpty ? (store.data?.quant?.playbook ?? []) : dbCh
+        dbChapters.isEmpty ? (store.data?.quant?.playbook ?? []) : dbChapters
     }
 
     private var categories: [String] {
@@ -1441,7 +1441,7 @@ struct PlaybookView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13.5)).foregroundStyle(theme.inkMuted)
                     TextField("搜索 60 章宏观、估值、量化与行为金融框架（如 DCF、海龟、ERP）", text: $query)
@@ -1514,5 +1514,13 @@ struct PlaybookView: View {
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear { if !didInit { didInit = true; selectedCat = initialCat } }
+        .task {
+            guard dbChapters.isEmpty else { return }
+            let fetched = await Task.detached(priority: .userInitiated) {
+                UniverseDB.shared.fetchResearchChapters()
+            }.value
+            guard !Task.isCancelled else { return }
+            dbChapters = fetched
+        }
     }
 }

@@ -99,7 +99,7 @@ struct AssetDetailView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text(dest.subtitle).font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.inkMuted)
@@ -304,7 +304,7 @@ struct EtfDetailView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("\(fund.code) · \(fund.cat)").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
@@ -368,7 +368,7 @@ struct ValuationDetailView: View {
         let rep = report
         let has10Y = peSeries.count >= 60
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 // 1. 综合估值温度仪表盘 + 方法论 + PE/PB 双分位 + 背离警示
                 ValuationTemperatureHeroCard(report: rep)
 

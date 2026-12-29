@@ -120,13 +120,11 @@ struct CNIntradayOrderBookSection: View {
 
     private func orderRow(_ lv: CNOrderLevel, maxLots: Int, barColor: Color, prevClose: Double) -> some View {
         let pxCol = lv.price > prevClose ? theme.upRed : (lv.price < prevClose ? theme.downGreen : theme.ink)
-        let ratio = min(1.0, Double(lv.lots) / Double(maxLots))
+        let ratio = min(1.0, max(0.0, Double(lv.lots) / Double(maxLots)))
         return ZStack(alignment: .trailing) {
-            GeometryReader { geo in
-                RoundedRectangle(cornerRadius: 4).fill(barColor.opacity(0.16))
-                    .frame(width: geo.size.width * ratio)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
+            RoundedRectangle(cornerRadius: 4)
+                .fill(barColor.opacity(0.16))
+                .scaleEffect(x: ratio, y: 1, anchor: .trailing)
             HStack(spacing: 4) {
                 Text(lv.label).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
                 Spacer()

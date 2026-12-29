@@ -24,7 +24,7 @@ struct MarketsView: View {
         Group {
             if let d = store.data {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
                             options: [(0, "分类股指"), (1, "大宗金属"), (2, "外汇加密"), (3, "相关性")],
                             selection: $segment
@@ -221,7 +221,7 @@ struct MarketsView: View {
         let items = ids.compactMap { store.asset(for: $0) }
         VStack(alignment: .leading, spacing: 9) {
             SectionHeaderRow(title: title, trailing: "点入 K线/MACD/RSI")
-            LazyVStack(spacing: 0) {
+            VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { idx, asset in
                     watchlistRow(asset: asset, showStar: store.isWatched(asset.id))
                     if idx < items.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 14) }

@@ -28,7 +28,7 @@ struct NewsWireView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 // 顶部搜索 + 金十「只看重要(红字)」快捷切换
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
@@ -230,7 +230,7 @@ struct NewsDetailBottomSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
                             Text(item.category).font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)

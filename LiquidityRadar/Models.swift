@@ -288,10 +288,23 @@ struct MarketSessionStatus: Identifiable {
     let isOpen: Bool
     let statusText: String
 
+    private static let cnCalendar: Calendar? = {
+        guard let tz = TimeZone(identifier: "Asia/Shanghai") else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        return cal
+    }()
+
+    private static let nyCalendar: Calendar? = {
+        guard let tz = TimeZone(identifier: "America/New_York") else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        return cal
+    }()
+
     static func currentSessions(now: Date = Date()) -> [MarketSessionStatus] {
         var result: [MarketSessionStatus] = []
-        if let tz = TimeZone(identifier: "Asia/Shanghai") {
-            var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
+        if let cal = cnCalendar {
             let c = cal.dateComponents([.weekday, .hour, .minute], from: now)
             let isWd = (2...6).contains(c.weekday ?? 1)
             let mins = (c.hour ?? 0) * 60 + (c.minute ?? 0)
@@ -300,8 +313,7 @@ struct MarketSessionStatus: Identifiable {
             result.append(MarketSessionStatus(id: "cn", name: "A股", isOpen: cnOpen, statusText: cnOpen ? "盘中" : "休市"))
             result.append(MarketSessionStatus(id: "hk", name: "港股", isOpen: hkOpen, statusText: hkOpen ? "盘中" : "休市"))
         }
-        if let tz = TimeZone(identifier: "America/New_York") {
-            var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
+        if let cal = nyCalendar {
             let c = cal.dateComponents([.weekday, .hour, .minute], from: now)
             let isWd = (2...6).contains(c.weekday ?? 1)
             let mins = (c.hour ?? 0) * 60 + (c.minute ?? 0)

@@ -117,27 +117,35 @@ struct ValuationTemperatureHeroCard: View {
     }
 
     private var temperatureScaleBar: some View {
-        VStack(spacing: 5) {
-            GeometryReader { geo in
-                let w = max(1, geo.size.width)
-                let pos = min(max(report.temperature / 100.0, 0.01), 0.99) * w
-                ZStack(alignment: .leading) {
-                    HStack(spacing: 2) {
-                        Capsule().fill(theme.rawGreen.opacity(0.85)).frame(width: w * 0.15)
-                        Capsule().fill(theme.teal.opacity(0.80)).frame(width: w * 0.15)
-                        Capsule().fill(theme.teal.opacity(0.45)).frame(width: w * 0.15)
-                        Capsule().fill(theme.accent.opacity(0.70)).frame(width: w * 0.20)
-                        Capsule().fill(theme.orange.opacity(0.80)).frame(width: w * 0.15)
-                        Capsule().fill(theme.rawRed.opacity(0.90))
-                    }
-                    .frame(height: 7)
-
-                    Circle()
-                        .fill(theme.ink)
-                        .frame(width: 13, height: 13)
-                        .overlay(Circle().strokeBorder(stageColor, lineWidth: 2.5))
-                        .offset(x: min(max(0, pos - 6.5), w - 13))
+        let ratio = min(max(report.temperature / 100.0, 0.01), 0.99)
+        return VStack(spacing: 5) {
+            Canvas { ctx, size in
+                let w = max(1, size.width)
+                let h = size.height
+                let barH: CGFloat = 7
+                let barY = (h - barH) / 2
+                let gap: CGFloat = 2
+                let segs: [(Double, Color)] = [
+                    (0.15, theme.rawGreen.opacity(0.85)),
+                    (0.15, theme.teal.opacity(0.80)),
+                    (0.15, theme.teal.opacity(0.45)),
+                    (0.20, theme.accent.opacity(0.70)),
+                    (0.15, theme.orange.opacity(0.80)),
+                    (0.20, theme.rawRed.opacity(0.90))
+                ]
+                let usableW = max(1, w - gap * CGFloat(segs.count - 1))
+                var curX: CGFloat = 0
+                for (share, col) in segs {
+                    let sw = usableW * CGFloat(share)
+                    let rect = CGRect(x: curX, y: barY, width: max(1, sw), height: barH)
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: barH / 2), with: .color(col))
+                    curX += sw + gap
                 }
+                let dotD: CGFloat = 13
+                let dotX = min(max(0, w * CGFloat(ratio) - dotD / 2), w - dotD)
+                let dotRect = CGRect(x: dotX, y: (h - dotD) / 2, width: dotD, height: dotD)
+                ctx.fill(Path(ellipseIn: dotRect), with: .color(theme.ink))
+                ctx.stroke(Path(ellipseIn: dotRect), with: .color(stageColor), lineWidth: 2.5)
             }
             .frame(height: 14)
 
@@ -858,20 +866,23 @@ struct MarketValuationPulseAndComboCard: View {
                 }
             }
 
-            // 低估/适中/高估分布比例条
+            // 低估/适中/高估分布比例条（纯 Canvas 零 GeometryReader）
             let total = max(1, p.lowCount + p.fairCount + p.highCount)
-            GeometryReader { geo in
-                let w = max(1, geo.size.width)
-                HStack(spacing: 2) {
-                    if p.lowCount > 0 {
-                        Capsule().fill(theme.rawGreen).frame(width: w * CGFloat(p.lowCount) / CGFloat(total))
-                    }
-                    if p.fairCount > 0 {
-                        Capsule().fill(theme.accent).frame(width: w * CGFloat(p.fairCount) / CGFloat(total))
-                    }
-                    if p.highCount > 0 {
-                        Capsule().fill(theme.rawRed)
-                    }
+            Canvas { ctx, size in
+                let segs: [(Int, Color)] = [
+                    (p.lowCount, theme.rawGreen),
+                    (p.fairCount, theme.accent),
+                    (p.highCount, theme.rawRed)
+                ].filter { $0.0 > 0 }
+                guard !segs.isEmpty else { return }
+                let gap: CGFloat = 2
+                let usableW = max(1, size.width - gap * CGFloat(segs.count - 1))
+                var curX: CGFloat = 0
+                for (cnt, col) in segs {
+                    let sw = usableW * CGFloat(cnt) / CGFloat(total)
+                    let rect = CGRect(x: curX, y: 0, width: max(2, sw), height: size.height)
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: size.height / 2), with: .color(col))
+                    curX += sw + gap
                 }
             }
             .frame(height: 6)

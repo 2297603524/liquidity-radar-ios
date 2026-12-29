@@ -106,15 +106,17 @@ struct RootTabView: View {
                 .animation(RadarMotion.snappy, value: dockHidden)
         }
         .overlay(alignment: .top) {
-            if let msg = store.toastMessage {
-                SwipeableToastPill(message: msg) {
-                    withAnimation(RadarMotion.snappy) { store.toastMessage = nil }
+            Group {
+                if let msg = store.toastMessage {
+                    SwipeableToastPill(message: msg) {
+                        withAnimation(RadarMotion.snappy) { store.toastMessage = nil }
+                    }
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92)))
                 }
-                .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92)))
             }
+            .animation(RadarMotion.elastic, value: store.toastMessage)
         }
-        .animation(RadarMotion.elastic, value: store.toastMessage)
         .onChange(of: updater.pendingAutoPromptVersion) { newVer in
             guard !newVer.isEmpty, router.activeSheet == nil, router.activeModal == nil else { return }
             updater.markAutoPromptShown(version: newVer)
@@ -252,6 +254,10 @@ struct RootTabView: View {
         .padding(.vertical, 6)
         .background(
             ZStack {
+                // 独立静态阴影底托，避免对含 .ultraThinMaterial 的 ZStack 施加 .shadow 触发 120Hz 逐帧离屏重绘
+                Capsule()
+                    .fill(theme.bg.opacity(theme.isDark ? 0.52 : 0.68))
+                    .shadow(color: Color.black.opacity(theme.isDark ? 0.45 : 0.16), radius: 18, x: 0, y: 8)
                 Capsule().fill(.ultraThinMaterial)
                 Capsule().fill(theme.glassTint.opacity(0.85))
                 Capsule().fill(
@@ -270,7 +276,6 @@ struct RootTabView: View {
                     lineWidth: 1.25
                 )
             }
-            .shadow(color: Color.black.opacity(theme.isDark ? 0.45 : 0.16), radius: 22, x: 0, y: 10)
         )
     }
 }

@@ -68,7 +68,7 @@ struct GlobalFinancialDataHubView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 FluidSegmentedBar(
                     options: [(0, "全球央行债市"), (1, "期货大宗"), (2, "加密货币"), (3, "龙虎/大宗")],
                     selection: $tab

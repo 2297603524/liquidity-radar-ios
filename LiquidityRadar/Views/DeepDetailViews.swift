@@ -10,7 +10,8 @@ struct CrisisDetailView: View {
 
     let crisisId: String
 
-    private var allCrises: [CrisisCaseItem] { UniverseDB.shared.fetchCrises() }
+    @State private var allCrises: [CrisisCaseItem] = []
+    @State private var isLoadingCrises: Bool = true
     private var crisis: CrisisCaseItem? { allCrises.first { $0.id == crisisId } }
 
     private func linkedAssetIds(for c: CrisisCaseItem) -> [String] {
@@ -29,7 +30,7 @@ struct CrisisDetailView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 if let c = crisis {
                     let idx = allCrises.firstIndex(where: { $0.id == c.id }) ?? 0
                     let linked = linkedAssetIds(for: c)
@@ -125,6 +126,8 @@ struct CrisisDetailView: View {
                             }.buttonStyle(ScalePressStyle())
                         }
                     }
+                } else if isLoadingCrises {
+                    RadarLoadingSkeletonView(rows: 4, message: "加载历史危机档案…")
                 } else {
                     RadarEmptyStateView(icon: "building.columns", title: "未找到该历史危机档案", message: "档案编号 \(crisisId) 不存在，请返回危机博物馆浏览全部 30 场百年复盘。", primaryTitle: "返回危机博物馆") {
                         router.push(.crisisMuseum(initialRegion: "全部"))
@@ -135,6 +138,16 @@ struct CrisisDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(crisis?.title ?? "历史危机复盘")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: crisisId) {
+            if allCrises.isEmpty {
+                let fetched = await Task.detached(priority: .userInitiated) {
+                    UniverseDB.shared.fetchCrises()
+                }.value
+                guard !Task.isCancelled else { return }
+                allCrises = fetched
+            }
+            isLoadingCrises = false
+        }
     }
 }
 
@@ -147,9 +160,10 @@ struct PlaybookDetailView: View {
 
     let chapterId: String
 
+    @State private var dbChapters: [PlaybookChapter] = []
+    @State private var isLoadingChapters: Bool = true
     private var allChapters: [PlaybookChapter] {
-        let db = UniverseDB.shared.fetchResearchChapters()
-        return db.isEmpty ? (store.data?.quant?.playbook ?? []) : db
+        dbChapters.isEmpty ? (store.data?.quant?.playbook ?? []) : dbChapters
     }
     private var chapter: PlaybookChapter? { allChapters.first { $0.id == chapterId } }
 
@@ -171,7 +185,7 @@ struct PlaybookDetailView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 if let ch = chapter {
                     let idx = allChapters.firstIndex(where: { $0.id == ch.id }) ?? 0
 
@@ -262,6 +276,8 @@ struct PlaybookDetailView: View {
                             }.buttonStyle(ScalePressStyle())
                         }
                     }
+                } else if isLoadingChapters {
+                    RadarLoadingSkeletonView(rows: 4, message: "加载机构投研章节…")
                 } else {
                     RadarEmptyStateView(icon: "book.closed", title: "未找到该章节", message: "章节编号 \(chapterId) 不存在，请返回 60 章投研书库浏览。", primaryTitle: "打开投研书库") {
                         router.push(.playbook(initialCat: "全部"))
@@ -272,6 +288,16 @@ struct PlaybookDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle("机构投研精读")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: chapterId) {
+            if dbChapters.isEmpty {
+                let fetched = await Task.detached(priority: .userInitiated) {
+                    UniverseDB.shared.fetchResearchChapters()
+                }.value
+                guard !Task.isCancelled else { return }
+                dbChapters = fetched
+            }
+            isLoadingChapters = false
+        }
     }
 }
 
@@ -293,7 +319,7 @@ struct FullscreenChartModal: View {
 
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     if let d = dest {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {

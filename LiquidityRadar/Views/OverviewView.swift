@@ -17,7 +17,7 @@ struct OverviewView: View {
         Group {
             if let d = store.data {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 18) {
                         if updater.shouldShowOverviewBanner, let rel = updater.latestRelease {
                             updateBanner(rel)
                         }
@@ -373,7 +373,7 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 4)
 
-            LazyVStack(spacing: 0) {
+            VStack(spacing: 0) {
                 if boardTab == 0 {
                     let allWatched = Array(store.universalWatchlist.prefix(12))
                     if allWatched.isEmpty {
@@ -402,8 +402,7 @@ struct OverviewView: View {
                         if idx < assets.count - 1 { Divider().overlay(theme.hairline).padding(.leading, 16) }
                     }
                 } else {
-                    let ranked = Array(d.eva.items
-                        .map { ValuationDCAEngine.analyze(item: $0, snapshot: d) }
+                    let ranked = Array(ValuationDCAEngine.analyzeAll(eva: d.eva, snapshot: d)
                         .filter { !$0.hasPeDistortion }
                         .sorted { $0.temperature < $1.temperature }
                         .prefix(8))

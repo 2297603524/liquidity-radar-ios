@@ -13,8 +13,7 @@ struct CrisisMuseumView: View {
     @State private var query: String = ""
     @State private var regionFilter: String = "全部"
     @State private var didInit: Bool = false
-
-    private var allCrises: [CrisisCaseItem] { UniverseDB.shared.fetchCrises() }
+    @State private var allCrises: [CrisisCaseItem] = []
 
     private var filtered: [CrisisCaseItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -30,7 +29,7 @@ struct CrisisMuseumView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13.5)).foregroundStyle(theme.inkMuted)
                     TextField("搜索 30 场历史危机（如 次贷、滞胀、924、日元、2000）", text: $query)
@@ -99,6 +98,14 @@ struct CrisisMuseumView: View {
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear { if !didInit { didInit = true; regionFilter = initialRegion } }
+        .task {
+            guard allCrises.isEmpty else { return }
+            let fetched = await Task.detached(priority: .userInitiated) {
+                UniverseDB.shared.fetchCrises()
+            }.value
+            guard !Task.isCancelled else { return }
+            allCrises = fetched
+        }
     }
 
     private func impactChip(_ k: String, _ v: String) -> some View {
@@ -126,9 +133,10 @@ struct MacroCalendarView: View {
     @State private var onlyFiveStar: Bool = false
     @State private var selectedEvent: MacroCalendarEvent? = nil
     @State private var didInit: Bool = false
+    @State private var allEvents: [MacroCalendarEvent] = []
 
     private var events: [MacroCalendarEvent] {
-        let all = UniverseDB.shared.fetchMacroCalendar()
+        let all = allEvents
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return all.filter { ev in
             (region == "全部" || ev.region == region) &&
@@ -139,7 +147,7 @@ struct MacroCalendarView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
@@ -218,10 +226,18 @@ struct MacroCalendarView: View {
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear { if !didInit { didInit = true; region = initialRegion } }
+        .task {
+            guard allEvents.isEmpty else { return }
+            let fetched = await Task.detached(priority: .userInitiated) {
+                UniverseDB.shared.fetchMacroCalendar()
+            }.value
+            guard !Task.isCancelled else { return }
+            allEvents = fetched
+        }
         .sheet(item: $selectedEvent) { ev in
             NavigationStack {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 9) {
                             HStack {
                                 Text(ev.region).font(.system(size: 12, weight: .bold)).foregroundStyle(theme.accent)

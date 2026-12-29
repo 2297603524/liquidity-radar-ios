@@ -41,7 +41,7 @@ struct SectorBoardView: View {
     var body: some View {
         let maxAbs = max(filtered.map { abs($0.netYi) }.max() ?? 1.0, 1.0)
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 13) {
                 FluidSegmentedBar(
                     options: [(false, "全部行业 (\(store.data?.capital.titanFlow?.industriesAll.count ?? 0))"),
                               (true, "热门概念 (\(store.data?.capital.titanFlow?.concepts.count ?? 0))")],
@@ -187,7 +187,7 @@ struct SectorDetailView: View {
         let dynColor: Color = dynReport.tone > 0 ? theme.upRed : (dynReport.tone < 0 ? theme.downGreen : theme.accent)
 
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 // 1) 头部资金与行业体量总览卡
                 VStack(alignment: .leading, spacing: 11) {
                     HStack(spacing: 6) {
@@ -433,7 +433,7 @@ struct FundIndustryBoardView: View {
         let pack = store.data?.capital.fundInd
         let maxRatio = pack?.rows.map(\.ratio).max() ?? 35.0
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
                     TextField("搜索公募重仓行业或第一重仓龙头股…", text: $query)
@@ -516,7 +516,7 @@ struct GlobalQuotesBoardView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(theme.inkMuted)
                     TextField("搜索全球股指、大宗、外汇代码或名称…", text: $query)

@@ -32,7 +32,7 @@ struct AShareAlphaCenterView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 13) {
                 FluidSegmentedBar(
                     options: [(0, "量化选股"), (1, "129行业"), (2, "北向研报"), (3, "现金杜邦")],
                     selection: $tab

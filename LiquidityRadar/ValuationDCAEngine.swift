@@ -483,7 +483,29 @@ enum ValuationDCAEngine {
 
     private static let cacheLock = NSLock()
     private static var reportCache: [String: ComprehensiveValuationReport] = [:]
+    private static var allReportsCache: (key: String, value: [ComprehensiveValuationReport])? = nil
     private static var pulseCache: (key: String, value: MarketValuationPulse)? = nil
+    private static var portfolioCache: (key: String, value: RecommendedDCAPortfolio)? = nil
+
+    static func analyzeAll(eva: EvaPack, snapshot: V5Snapshot?) -> [ComprehensiveValuationReport] {
+        let cn10 = snapshot?.cnMacro.bondCn10.series.last?.value ?? 1.75
+        let us10 = snapshot?.usMacro.us10.series.last?.value ?? 4.25
+        let cli = snapshot?.liquidityV2.cli.score ?? 55.0
+        let gli = snapshot?.liquidityV2.gli.score ?? 52.0
+        let key = "\(eva.date)|\(eva.items.count)|\(Int((cn10 * 100).rounded()))|\(Int((us10 * 100).rounded()))|\(Int(cli.rounded()))|\(Int(gli.rounded()))"
+        cacheLock.lock()
+        if let hit = allReportsCache, hit.key == key {
+            cacheLock.unlock()
+            return hit.value
+        }
+        cacheLock.unlock()
+
+        let list = eva.items.map { analyze(item: $0, snapshot: snapshot) }
+        cacheLock.lock()
+        allReportsCache = (key, list)
+        cacheLock.unlock()
+        return list
+    }
 
     static func analyze(item: EvaItem, snapshot: V5Snapshot?) -> ComprehensiveValuationReport {
         let cn10 = snapshot?.cnMacro.bondCn10.series.last?.value ?? 1.75
@@ -810,7 +832,7 @@ enum ValuationDCAEngine {
         }
         cacheLock.unlock()
 
-        let reports = eva.items.map { analyze(item: $0, snapshot: snapshot) }
+        let reports = analyzeAll(eva: eva, snapshot: snapshot)
         guard !reports.isEmpty else {
             return MarketValuationPulse(avgTemperature: 50, medianPePct: 50, freezingCount: 0, lowCount: 0, fairCount: 0, highCount: 0, marketStageLabel: "数据加载中", marketAdvice: "", avgERP: 0)
         }
@@ -850,7 +872,17 @@ enum ValuationDCAEngine {
     }
 
     static func buildRecommendedPortfolio(eva: EvaPack, snapshot: V5Snapshot?, totalMonthlyBudget: Double = 5000) -> RecommendedDCAPortfolio {
-        let allReports = eva.items.map { analyze(item: $0, snapshot: snapshot) }
+        let cn10 = snapshot?.cnMacro.bondCn10.series.last?.value ?? 1.75
+        let us10 = snapshot?.usMacro.us10.series.last?.value ?? 4.25
+        let pKey = "\(eva.date)|\(eva.items.count)|\(Int((cn10 * 100).rounded()))|\(Int((us10 * 100).rounded()))|\(Int(totalMonthlyBudget.rounded()))"
+        cacheLock.lock()
+        if let hit = portfolioCache, hit.key == pKey {
+            cacheLock.unlock()
+            return hit.value
+        }
+        cacheLock.unlock()
+
+        let allReports = analyzeAll(eva: eva, snapshot: snapshot)
         // 严格剔除 PE=0 亏损失真指数
         let healthy = allReports.filter { !$0.hasPeDistortion && $0.item.roe >= 5.0 }
 
@@ -910,7 +942,7 @@ enum ValuationDCAEngine {
                 ? "组合加权温度 \(Fmt.num(blendedTemp, digits: 1))°，估值均衡且跨资产分散良好，按月标准执行并每季度再平衡。"
                 : "组合加权温度偏高（\(Fmt.num(blendedTemp, digits: 1))°），建议缩减月投入至 60%–80%，多余资金留存短债/货基。")
 
-        return RecommendedDCAPortfolio(
+        let builtPortfolio = RecommendedDCAPortfolio(
             totalMonthlyBudget: totalMonthlyBudget,
             slots: slots,
             blendedTemp: blendedTemp,
@@ -918,6 +950,10 @@ enum ValuationDCAEngine {
             blendedDivYield: blendedDiv,
             cashBufferAdvice: cashAdvice
         )
+        cacheLock.lock()
+        portfolioCache = (pKey, builtPortfolio)
+        cacheLock.unlock()
+        return builtPortfolio
     }
 
     // MARK: 6. 精确统计与数学辅助（纯数学、无副作用、零强解包）

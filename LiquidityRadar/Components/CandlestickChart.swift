@@ -84,9 +84,21 @@ struct CandlestickChartView: View {
         "\(bars.count)|\(bars.last?.dateStr ?? "")|\(Int(((bars.last?.close ?? 0) * 1000).rounded()))|\(weeklyBars.count)|\(monthlyBars.count)|\(period.rawValue)|\(window.rawValue)|\(showMA5)|\(showMA20)|\(showMA60)|\(showBoll)"
     }
 
-    private func rebuildKlineCache() {
-        let resolvedW = weeklyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: true) : weeklyBars
-        let resolvedM = monthlyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: false) : monthlyBars
+    private nonisolated static func computeKlineCache(
+        bars: [OHLCVBar],
+        weeklyBars: [OHLCVBar],
+        monthlyBars: [OHLCVBar],
+        period: KlinePeriod,
+        window: KlineWindow,
+        showMA5: Bool,
+        showMA20: Bool,
+        showMA60: Bool,
+        showBoll: Bool
+    ) -> KlineRenderCache {
+        let needWeekly = period == .weekly || (period == .daily && (window == .all || window == .y10 || window == .y5 || window == .y3))
+        let needMonthly = period == .monthly || (period == .weekly && window == .all) || (period == .daily && (window == .all || window == .y10))
+        let resolvedW = needWeekly ? (weeklyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: true) : weeklyBars) : weeklyBars
+        let resolvedM = needMonthly ? (monthlyBars.isEmpty ? FullHistoryKlineLoader.resample(bars: bars, toWeekly: false) : monthlyBars) : monthlyBars
 
         let usedPeriod: KlinePeriod
         let autoAgg: Bool
@@ -158,7 +170,6 @@ struct CandlestickChartView: View {
         let rsiAll = startDate.map { sd in src.rsiSeries(period: 14).filter { $0.date >= sd } } ?? []
         let kdjAll = startDate.map { sd in src.kdjSeries(period: 9).filter { $0.date >= sd } } ?? []
 
-        // 对齐副图上限至 150 点，避免副图成为渲染瓶颈
         func capArray<T>(_ arr: [T], maxN: Int) -> [T] {
             guard arr.count > maxN else { return arr }
             let step = Double(arr.count - 1) / Double(maxN - 1)
@@ -192,7 +203,7 @@ struct CandlestickChartView: View {
         }
         let pad = max((hi - lo) * 0.08, abs(hi) * 0.005, 0.01)
 
-        cache = KlineRenderCache(
+        return KlineRenderCache(
             usedPeriod: usedPeriod,
             autoAggregated: autoAgg,
             source: src,
@@ -210,8 +221,8 @@ struct CandlestickChartView: View {
             sourceIndexByDate: idxMap,
             priceDomain: (lo - pad)...(hi + pad),
             hasVolume: vis.contains { $0.volume > 0 },
-            earliest: resolvedM.first?.dateStr ?? resolvedW.first?.dateStr ?? bars.first?.dateStr ?? "",
-            latest: bars.last?.dateStr ?? resolvedW.last?.dateStr ?? ""
+            earliest: monthlyBars.first?.dateStr ?? weeklyBars.first?.dateStr ?? bars.first?.dateStr ?? resolvedM.first?.dateStr ?? resolvedW.first?.dateStr ?? "",
+            latest: bars.last?.dateStr ?? weeklyBars.last?.dateStr ?? resolvedW.last?.dateStr ?? ""
         )
     }
 
@@ -454,13 +465,20 @@ struct CandlestickChartView: View {
                 selection: $window
             )
         }
-        .onAppear {
-            if cache.visibleBars.isEmpty && !bars.isEmpty {
-                rebuildKlineCache()
-            }
-        }
-        .onChange(of: cacheSignature) { _ in
-            rebuildKlineCache()
+        .task(id: cacheSignature) {
+            guard !bars.isEmpty || !weeklyBars.isEmpty || !monthlyBars.isEmpty else { return }
+            let b = bars, w = weeklyBars, m = monthlyBars
+            let p = period, win = window
+            let m5 = showMA5, m20 = showMA20, m60 = showMA60, bl = showBoll
+            let built = await Task.detached(priority: .userInitiated) {
+                Self.computeKlineCache(
+                    bars: b, weeklyBars: w, monthlyBars: m,
+                    period: p, window: win,
+                    showMA5: m5, showMA20: m20, showMA60: m60, showBoll: bl
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            cache = built
         }
         .onChange(of: window) { _ in scrubbed = nil; scrubIdxInSource = nil; isScrubbing = false }
         .onChange(of: period) { _ in scrubbed = nil; scrubIdxInSource = nil; isScrubbing = false }

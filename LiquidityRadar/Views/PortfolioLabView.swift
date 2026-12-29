@@ -160,7 +160,7 @@ struct PortfolioLabView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: 15) {
                 // 1. 华尔街大师预设一键载入
                 VStack(alignment: .leading, spacing: 9) {
                     SectionHeaderRow(title: "华尔街大师组合预设", trailing: "一键载入实算")

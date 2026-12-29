@@ -31,7 +31,7 @@ struct MacroView: View {
         Group {
             if let d = store.data {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
                             options: [(0, "\(d.eva.items.count) 估值"), (1, "中国经济"), (2, "美债联储"), (3, "投研工坊")],
                             selection: $segment
@@ -83,19 +83,18 @@ struct MacroView: View {
 
     private func filteredEvaReports(_ eva: EvaPack) -> [ComprehensiveValuationReport] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let snap = store.data
-        let base = eva.items.compactMap { it -> ComprehensiveValuationReport? in
-            let prof = ValuationDCAEngine.profile(for: it)
-            guard (evaZone == "all" || it.zone == evaZone),
-                  (evaTopGroup == .all || prof.category.topGroup == evaTopGroup),
-                  (evaCategory == .all || prof.category == evaCategory),
-                  it.pePct <= evaMaxPePct,
-                  it.div >= evaMinDiv,
-                  it.roe >= evaMinRoe,
-                  (!evaOnlyWithChart || eva.peHist[it.code] != nil),
+        let allReports = ValuationDCAEngine.analyzeAll(eva: eva, snapshot: store.data)
+        let base = allReports.filter { rep in
+            let it = rep.item
+            let prof = rep.profile
+            return (evaZone == "all" || it.zone == evaZone) &&
+                  (evaTopGroup == .all || prof.category.topGroup == evaTopGroup) &&
+                  (evaCategory == .all || prof.category == evaCategory) &&
+                  it.pePct <= evaMaxPePct &&
+                  it.div >= evaMinDiv &&
+                  it.roe >= evaMinRoe &&
+                  (!evaOnlyWithChart || eva.peHist[it.code] != nil) &&
                   (q.isEmpty || PinyinHelper.matches(query: q, name: it.name, code: it.code) || prof.category.rawValue.lowercased().contains(q) || prof.category.topGroup.rawValue.lowercased().contains(q))
-            else { return nil }
-            return ValuationDCAEngine.analyze(item: it, snapshot: snap)
         }
         switch evaSort {
         case 1: return base.sorted { $0.totalScore > $1.totalScore }
@@ -365,7 +364,7 @@ struct MacroView: View {
     private var evaFilterSheet: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 11) {
                         VStack(spacing: 3) {
                             HStack { Text("PE 历史分位上限").font(.system(size: 13, weight: .bold)); Spacer(); Text("≤ \(Int(evaMaxPePct))%").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent) }

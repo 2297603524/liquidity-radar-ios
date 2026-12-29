@@ -154,7 +154,7 @@ struct GlobalSearchSheet: View {
                 Divider().overlay(theme.hairline)
 
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
                         if qTrim.isEmpty {
                             emptyQueryDiscoveryView
                         } else if isIndexing && results.isEmpty {
@@ -525,7 +525,7 @@ struct AlertCenterSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 13) {
+                VStack(alignment: .leading, spacing: 13) {
                     // 顶部监控仪表盘
                     alertDashboardCard
 
@@ -919,7 +919,7 @@ struct CreateAlertSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     // 1. 全市场拼音选标器
                     VStack(alignment: .leading, spacing: 9) {
                         Text("选择监控标的（支持全市场 A股/ETF/全球/宏观）")
@@ -1155,7 +1155,7 @@ struct CompareLabSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(presets, id: \.title) { p in
@@ -1217,7 +1217,7 @@ struct DailyBriefSheet: View {
             Group {
                 if let brief = store.buildDailyBrief() {
                     ScrollView(.vertical, showsIndicators: true) {
-                        LazyVStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 14) {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text("APEX INSTITUTIONAL BRIEF").font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)

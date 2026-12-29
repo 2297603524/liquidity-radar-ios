@@ -17,7 +17,7 @@ struct CapitalView: View {
         Group {
             if let cap = store.data?.capital {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
                             options: [(0, "行业概念"), (1, "个股港通"), (2, "两融"), (3, "ETF"), (4, "筹码")],
                             selection: $segment
@@ -205,7 +205,7 @@ struct CapitalView: View {
                     FluidSegmentedBar(options: [(0, "净流入20"), (1, "净流出20")], selection: $stockDir).frame(width: 146)
                 }
 
-                LazyVStack(spacing: 0) {
+                VStack(spacing: 0) {
                     ForEach(Array(stockRows.enumerated()), id: \.element.id) { idx, s in
                         let col = s.netYi >= 0 ? theme.upRed : theme.downGreen
                         Button {

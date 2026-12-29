@@ -493,12 +493,13 @@ struct FedFisherDecompositionCard: View {
                     .foregroundStyle(theme.rawRed)
             }
 
-            GeometryReader { geo in
-                let w = max(1, geo.size.width)
-                HStack(spacing: 2) {
-                    Capsule().fill(theme.rawRed).frame(width: w * CGFloat(realShare))
-                    Capsule().fill(theme.orange)
-                }
+            Canvas { ctx, size in
+                let gap: CGFloat = 2
+                let usableW = max(1, size.width - gap)
+                let leftW = max(2, usableW * CGFloat(realShare))
+                let rightW = max(2, usableW - leftW)
+                ctx.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: leftW, height: size.height), cornerRadius: size.height / 2), with: .color(theme.rawRed))
+                ctx.fill(Path(roundedRect: CGRect(x: leftW + gap, y: 0, width: rightW, height: size.height), cornerRadius: size.height / 2), with: .color(theme.orange))
             }
             .frame(height: 7)
 

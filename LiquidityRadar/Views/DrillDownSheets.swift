@@ -97,7 +97,7 @@ struct DrillDownSheetView: View {
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     contentView
                 }
                 .padding(.horizontal, 16)
@@ -708,11 +708,13 @@ struct DrillDownSheetView: View {
                     Spacer()
                     Text("总成交 \(Fmt.num(row.amountYi, digits: 1)) 亿").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                 }
-                GeometryReader { geo in
-                    HStack(spacing: 2) {
-                        Capsule().fill(col).frame(width: max(10, geo.size.width * mainRatioClamped))
-                        Capsule().fill(theme.cardSecondary)
-                    }
+                Canvas { ctx, size in
+                    let gap: CGFloat = 2
+                    let usableW = max(1, size.width - gap)
+                    let leftW = max(10, usableW * CGFloat(mainRatioClamped))
+                    let rightW = max(2, usableW - leftW)
+                    ctx.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: leftW, height: size.height), cornerRadius: size.height / 2), with: .color(col))
+                    ctx.fill(Path(roundedRect: CGRect(x: leftW + gap, y: 0, width: rightW, height: size.height), cornerRadius: size.height / 2), with: .color(theme.cardSecondary))
                 }.frame(height: 8)
             }
 
@@ -772,11 +774,14 @@ struct DrillDownSheetView: View {
                     Spacer()
                     Text("卖出 \(Fmt.num(row.sellYi, digits: 2))亿").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.downGreen)
                 }
-                GeometryReader { geo in
-                    HStack(spacing: 2) {
-                        Capsule().fill(theme.upRed).frame(width: max(8, geo.size.width * min(max(buyShare, 0.06), 0.94)))
-                        Capsule().fill(theme.downGreen)
-                    }
+                Canvas { ctx, size in
+                    let clampedBuy = min(max(buyShare, 0.06), 0.94)
+                    let gap: CGFloat = 2
+                    let usableW = max(1, size.width - gap)
+                    let leftW = max(8, usableW * CGFloat(clampedBuy))
+                    let rightW = max(2, usableW - leftW)
+                    ctx.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: leftW, height: size.height), cornerRadius: size.height / 2), with: .color(theme.upRed))
+                    ctx.fill(Path(roundedRect: CGRect(x: leftW + gap, y: 0, width: rightW, height: size.height), cornerRadius: size.height / 2), with: .color(theme.downGreen))
                 }.frame(height: 8)
             }
 

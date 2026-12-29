@@ -475,7 +475,7 @@ struct PortfolioLedgerView: View {
         }
 
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 // 1. 机构级实盘总资产与实时盈亏主卡
                 VStack(alignment: .leading, spacing: 11) {
                     HStack {
@@ -1008,7 +1008,7 @@ struct AddPositionSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 13) {
+                VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").font(.system(size: 13.5)).foregroundStyle(theme.accent)
                         TextField("输入代码或拼音缩写（如 zjky、gzmt、510300、nvda）", text: $search)

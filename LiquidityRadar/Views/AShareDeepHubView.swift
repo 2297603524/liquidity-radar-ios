@@ -45,7 +45,7 @@ struct AShareDeepHubView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 13) {
                 Button {
                     RadarHaptics.light()
                     router.push(.nationalTeam(initialTab: 0))
