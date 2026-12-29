@@ -914,7 +914,7 @@ struct AlertCenterSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("全市场实时盯盘预警引擎").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 上次核验 \(store.lastAlertCheckAt ?? "待检测")")
+                    Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 上次核验 \(store.lastAlertCheckAt.map { FastDateFmt.hms($0) } ?? "待检测")")
                         .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                 }
                 Spacer()
@@ -1547,6 +1547,39 @@ struct CreateAlertSheet: View {
         thresholdStr = String(format: "%.2f", nextVal)
     }
 
+    private var currentMetricLabelText: String {
+        if condition.isValuationCondition { return "当前估值温度" }
+        if condition.isQuantCondition { return "当前量化分" }
+        if condition.isRsiCondition { return "当前 RSI(14)" }
+        if condition.isRegimeCondition { return "当前全A宽度" }
+        return "实时现值"
+    }
+
+    private var currentMetricValueText: String {
+        if condition.isValuationCondition {
+            return currentValue.map { "\(Fmt.num($0, digits: 1))°" } ?? "—"
+        }
+        if condition.isQuantCondition {
+            return currentQuantScore.map { "\(Fmt.num($0, digits: 0))分" } ?? "—"
+        }
+        if condition.isRsiCondition {
+            return currentRsi14.map { Fmt.num($0, digits: 1) } ?? "—"
+        }
+        if condition.isRegimeCondition {
+            return currentBreadth.map { "\(Fmt.num($0, digits: 1))%" } ?? "—"
+        }
+        return Fmt.num(currentValue, digits: 2) + selectedUnit
+    }
+
+    private var thresholdFieldTitle: String {
+        if condition.isPctCondition { return "日涨跌幅阈值 (%)" }
+        if condition.isValuationCondition { return "估值温度阈值 (0–100°)" }
+        if condition.isQuantCondition { return "量化评分阈值 (0–100分)" }
+        if condition.isRsiCondition { return "Wilder RSI(14) 阈值 (0–100)" }
+        if condition.isRegimeCondition { return "全A站上MA20比例阈值 (%)" }
+        return "目标价格/数值 (\(selectedUnit.isEmpty ? "数值" : selectedUnit))"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
@@ -1606,17 +1639,9 @@ struct CreateAlertSheet: View {
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(condition.isValuationCondition ? "当前估值温度" : (condition.isQuantCondition ? "当前量化分" : (condition.isRsiCondition ? "当前 RSI(14)" : (condition.isRegimeCondition ? "当前全A宽度" : "实时现值"))))
+                                Text(currentMetricLabelText)
                                     .font(.system(size: 10)).foregroundStyle(theme.inkMuted)
-                                Text(condition.isValuationCondition
-                                     ? (currentValue.map { "\(Fmt.num($0, digits: 1))°" } ?? "—")
-                                     : (condition.isQuantCondition
-                                        ? (currentQuantScore.map { "\(Fmt.num($0, digits: 0))分" } ?? "—")
-                                        : (condition.isRsiCondition
-                                           ? (currentRsi14.map { Fmt.num($0, digits: 1) } ?? "—")
-                                           : (condition.isRegimeCondition
-                                              ? (currentBreadth.map { "\(Fmt.num($0, digits: 1))%" } ?? "—")
-                                              : (Fmt.num(currentValue, digits: 2) + selectedUnit)))))
+                                Text(currentMetricValueText)
                                     .font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
                             }
                         }
@@ -1669,7 +1694,7 @@ struct CreateAlertSheet: View {
                         }
 
                         HStack {
-                            Text(condition.isPctCondition ? "日涨跌幅阈值 (%)" : (condition.isValuationCondition ? "估值温度阈值 (0–100°)" : (condition.isQuantCondition ? "量化评分阈值 (0–100分)" : (condition.isRsiCondition ? "Wilder RSI(14) 阈值 (0–100)" : (condition.isRegimeCondition ? "全A站上MA20比例阈值 (%)" : "目标价格/数值 (\(selectedUnit.isEmpty ? "数值" : selectedUnit))")))))
+                            Text(thresholdFieldTitle)
                                 .font(.system(size: 13)).foregroundStyle(theme.inkSecondary)
                             Spacer()
                             TextField("输入数字", text: $thresholdStr)
