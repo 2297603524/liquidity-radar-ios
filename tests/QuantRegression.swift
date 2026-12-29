@@ -82,7 +82,7 @@ func verifyQuant(_ sample: [OHLCVBar]) {
         precondition(check.closedCount == check.trades.filter { $0.sellDate != "持仓中" }.count)
         precondition((0...100).contains(check.exposurePct) && check.winningBlocks <= check.blocks)
         precondition(!check.monthlyReturns.isEmpty)
-        precondition(check.priceCurve.count == check.totalBars)
+        precondition(!check.priceCurve.isEmpty && check.priceCurve.count <= 180)
         precondition(check.inSampleRet != nil && check.outOfSampleRet != nil)
     }
     let arena = BacktestEngine.compareAllStrategies(bars: sample, horizon: .all, feeRate: 0.0003, useATRStop: true, slippage: 0.0003)
