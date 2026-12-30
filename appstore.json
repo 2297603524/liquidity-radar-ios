@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "13.2.76",
-      "versionDate": "2026-12-30T15:28:31+08:00",
-      "versionDescription": "观潮 v13.2.76 · 账户与持仓透视\n1. 充值提现、现金结算、总仓位与资金流水。旧持仓按期初结转，请单独录入可用现金。\n2. 分红按确认的净额和到账日入账。新增行业占比、资金流与利润分析。\n3. 支持全局触感强度与滑动间距设置，改进 A 股数据刷新与日期显示。\n4. 覆盖安装前请导出备份。新版账户备份不支持旧版 App。",
+      "version": "13.2.77",
+      "versionDate": "2026-12-30T16:48:41+08:00",
+      "versionDescription": "观潮 v13.2.77 · 持仓分红自动填入\n1. A 股与场内 ETF 分红根据实时公告与离线库自动计算并填入账本，无需手动填写。\n2. 按股权登记日持股精确核算，除权日前调仓自动更新待到账分红、清仓自动撤回。\n3. 支持 A 股红利税口径切换（默认派息日全额，ETF 免税）、单笔点选自动填充及撤销自动分红。\n4. 覆盖安装前请先导出备份。新版账户备份不支持旧版 App。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.76/GuanChao-v13.2.76.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.77/GuanChao-v13.2.77.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 137557361,
+      "size": 137653856,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "13.2.76",
-          "date": "2026-12-30T15:28:31+08:00",
-          "localizedDescription": "观潮 v13.2.76 · 账户与持仓透视\n1. 充值提现、现金结算、总仓位与资金流水。旧持仓按期初结转，请单独录入可用现金。\n2. 分红按确认的净额和到账日入账。新增行业占比、资金流与利润分析。\n3. 支持全局触感强度与滑动间距设置，改进 A 股数据刷新与日期显示。\n4. 覆盖安装前请导出备份。新版账户备份不支持旧版 App。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.76/GuanChao-v13.2.76.ipa",
-          "size": 137557361
+          "version": "13.2.77",
+          "date": "2026-12-30T16:48:41+08:00",
+          "localizedDescription": "观潮 v13.2.77 · 持仓分红自动填入\n1. A 股与场内 ETF 分红根据实时公告与离线库自动计算并填入账本，无需手动填写。\n2. 按股权登记日持股精确核算，除权日前调仓自动更新待到账分红、清仓自动撤回。\n3. 支持 A 股红利税口径切换（默认派息日全额，ETF 免税）、单笔点选自动填充及撤销自动分红。\n4. 覆盖安装前请先导出备份。新版账户备份不支持旧版 App。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.77/GuanChao-v13.2.77.ipa",
+          "size": 137653856
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v13.2.76 已发布",
-      "identifier": "news_13.2.76",
-      "date": "2026-12-30T15:28:31+08:00",
+      "title": "观潮 v13.2.77 已发布",
+      "identifier": "news_13.2.77",
+      "date": "2026-12-30T16:48:41+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v13.2.76 · 账户与持仓透视\n1. 充值提现、现金结算、总仓位与资金流水。旧持仓按期初结转，请单独录入可用现金。\n2. 分红按确认的净额和到账日入账。新增行业占比、资金流与利润分析。\n3. 支持全局触感强度与滑动间距设置，改进 A 股数据刷新与日期显示。\n4. 覆盖安装前请导出备份。新版账户备份不支持旧版 App。",
+      "body": "观潮 v13.2.77 · 持仓分红自动填入\n1. A 股与场内 ETF 分红根据实时公告与离线库自动计算并填入账本，无需手动填写。\n2. 按股权登记日持股精确核算，除权日前调仓自动更新待到账分红、清仓自动撤回。\n3. 支持 A 股红利税口径切换（默认派息日全额，ETF 免税）、单笔点选自动填充及撤销自动分红。\n4. 覆盖安装前请先导出备份。新版账户备份不支持旧版 App。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.76"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.77"
     }
   ]
 }
