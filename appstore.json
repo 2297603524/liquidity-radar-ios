@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "13.2.73",
-      "versionDate": "2026-12-30T10:52:48+08:00",
-      "versionDescription": "观潮 v13.2.73 · 全面Bug修复与性能优化\n1. 修复国家队 ETF 视图编译问题与首帧空闪烁，修复云端日更合并被本地时间覆盖阻断的 Bug，新增 3MB 快照专用超时会话。\n2. 离线库热更新新增 EdgeOne 国内加速镜像兜底（保留精确字节数与 SHA-256 校验），移除更新中心主线程同步 SQLite 查询。\n3. 修复个股详情页切换标的残留、持仓账本北京时间与调低股数当日盈亏缩放，并发化龙虎榜/大宗交易请求并优化高频格式化。\n4. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
+      "version": "13.2.75",
+      "versionDate": "2026-12-30T11:42:38+08:00",
+      "versionDescription": "观潮 v13.2.75 · 液态玻璃改版\n1. iOS 26 使用原生液态玻璃，旧系统保留轻薄材质，支持降低透明度与增强对比度。\n2. 六个主页使用系统工具栏，更新悬浮底栏、搜索框、弹窗和预警提示。\n3. 简化卡片边框和分段控件，设置页可预览并调整内容面板底色。\n4. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.73/GuanChao-v13.2.73.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.75/GuanChao-v13.2.75.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 137010457,
+      "size": 137217655,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "13.2.73",
-          "date": "2026-12-30T10:52:48+08:00",
-          "localizedDescription": "观潮 v13.2.73 · 全面Bug修复与性能优化\n1. 修复国家队 ETF 视图编译问题与首帧空闪烁，修复云端日更合并被本地时间覆盖阻断的 Bug，新增 3MB 快照专用超时会话。\n2. 离线库热更新新增 EdgeOne 国内加速镜像兜底（保留精确字节数与 SHA-256 校验），移除更新中心主线程同步 SQLite 查询。\n3. 修复个股详情页切换标的残留、持仓账本北京时间与调低股数当日盈亏缩放，并发化龙虎榜/大宗交易请求并优化高频格式化。\n4. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.73/GuanChao-v13.2.73.ipa",
-          "size": 137010457
+          "version": "13.2.75",
+          "date": "2026-12-30T11:42:38+08:00",
+          "localizedDescription": "观潮 v13.2.75 · 液态玻璃改版\n1. iOS 26 使用原生液态玻璃，旧系统保留轻薄材质，支持降低透明度与增强对比度。\n2. 六个主页使用系统工具栏，更新悬浮底栏、搜索框、弹窗和预警提示。\n3. 简化卡片边框和分段控件，设置页可预览并调整内容面板底色。\n4. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.75/GuanChao-v13.2.75.ipa",
+          "size": 137217655
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v13.2.73 已发布",
-      "identifier": "news_13.2.73",
-      "date": "2026-12-30T10:52:48+08:00",
+      "title": "观潮 v13.2.75 已发布",
+      "identifier": "news_13.2.75",
+      "date": "2026-12-30T11:42:38+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v13.2.73 · 全面Bug修复与性能优化\n1. 修复国家队 ETF 视图编译问题与首帧空闪烁，修复云端日更合并被本地时间覆盖阻断的 Bug，新增 3MB 快照专用超时会话。\n2. 离线库热更新新增 EdgeOne 国内加速镜像兜底（保留精确字节数与 SHA-256 校验），移除更新中心主线程同步 SQLite 查询。\n3. 修复个股详情页切换标的残留、持仓账本北京时间与调低股数当日盈亏缩放，并发化龙虎榜/大宗交易请求并优化高频格式化。\n4. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
+      "body": "观潮 v13.2.75 · 液态玻璃改版\n1. iOS 26 使用原生液态玻璃，旧系统保留轻薄材质，支持降低透明度与增强对比度。\n2. 六个主页使用系统工具栏，更新悬浮底栏、搜索框、弹窗和预警提示。\n3. 简化卡片边框和分段控件，设置页可预览并调整内容面板底色。\n4. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.73"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.75"
     }
   ]
 }
