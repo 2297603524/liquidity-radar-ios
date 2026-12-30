@@ -900,8 +900,13 @@ struct UniverseStockDetailView: View {
                 }
             }
         }
-        .task {
+        .task(id: symbol) {
             let sym = symbol, mkt = market, pxInit = price, isCN = isCNStock, needMeta = extraMeta.isEmpty
+            loadedMeta = []
+            offlineSnapState = nil
+            offlineProfile = nil
+            consensusItem = nil
+            riskSnapshot = nil
             let initPack = await Task.detached(priority: .userInitiated) {
                 let meta: [(String, String)] = needMeta ? UniverseDB.shared.buildMetaForSymbol(sym, market: mkt, fallbackPrice: pxInit) : []
                 let snap: (price: Double, pct: Double)? = (pxInit <= 0 && isCN) ? UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) : nil

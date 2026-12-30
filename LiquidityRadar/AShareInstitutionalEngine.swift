@@ -781,15 +781,182 @@ extension UniverseDB {
         return out
     }
 
+    /// 新浪 48 行业 / 公募 27 行业 -> 申万 129 二级行业精准映射表（消除点击行业板块详情空映射）
+    private static let sinaAndFundToShenwanMap: [String: [String]] = [
+        "金融行业": ["银行Ⅱ", "证券Ⅱ", "保险Ⅱ", "多元金融"],
+        "金融": ["银行Ⅱ", "证券Ⅱ", "保险Ⅱ", "多元金融"],
+        "酿酒行业": ["白酒Ⅱ", "非白酒"],
+        "石油行业": ["油气开采Ⅱ", "炼化及贸易", "油服工程"],
+        "化石能源": ["油气开采Ⅱ", "炼化及贸易", "煤炭开采", "油服工程"],
+        "煤炭行业": ["煤炭开采", "焦炭Ⅱ"],
+        "钢铁行业": ["普钢", "特钢Ⅱ", "冶钢原料"],
+        "钢铁": ["普钢", "特钢Ⅱ", "冶钢原料"],
+        "有色金属": ["工业金属", "贵金属", "能源金属", "小金属", "金属新材料"],
+        "化工行业": ["化学制品", "化学原料", "农化制品", "化学纤维", "塑料", "橡胶"],
+        "基础化工": ["化学制品", "化学原料", "农化制品", "化学纤维", "塑料", "橡胶"],
+        "生物制药": ["化学制药", "生物制品", "中药Ⅱ", "医疗服务", "医药商业"],
+        "医药生物": ["化学制药", "生物制品", "中药Ⅱ", "医疗器械", "医疗服务", "医药商业"],
+        "电子信息": ["软件开发", "IT服务Ⅱ", "计算机设备", "通信设备", "通信服务"],
+        "信息技术": ["软件开发", "IT服务Ⅱ", "计算机设备", "通信设备", "半导体"],
+        "电子器件": ["半导体", "元件", "消费电子", "光学光电子", "其他电子Ⅱ"],
+        "电子设备": ["半导体", "元件", "消费电子", "光学光电子", "其他电子Ⅱ"],
+        "汽车制造": ["乘用车", "汽车零部件", "商用车", "汽车服务"],
+        "交运设备": ["乘用车", "商用车", "汽车零部件", "轨交设备Ⅱ", "航海装备Ⅱ", "摩托车及其他"],
+        "机械行业": ["通用设备", "专用设备", "自动化设备", "工程机械", "轨交设备Ⅱ"],
+        "机械设备": ["通用设备", "专用设备", "自动化设备", "工程机械", "轨交设备Ⅱ"],
+        "电力行业": ["电力"],
+        "公用事业": ["电力", "燃气Ⅱ", "环境治理"],
+        "发电设备": ["电网设备", "光伏设备", "风电设备", "电池", "电机Ⅱ", "其他电源设备Ⅱ"],
+        "电气设备": ["电网设备", "光伏设备", "风电设备", "电池", "电机Ⅱ", "其他电源设备Ⅱ"],
+        "电器行业": ["白色家电", "黑色家电", "小家电", "厨卫电器", "家电零部件Ⅱ", "照明设备Ⅱ"],
+        "家电行业": ["白色家电", "黑色家电", "小家电", "厨卫电器", "家电零部件Ⅱ", "其他家电Ⅱ"],
+        "家电": ["白色家电", "黑色家电", "小家电", "厨卫电器", "家电零部件Ⅱ", "其他家电Ⅱ"],
+        "农林牧渔": ["养殖业", "饲料", "种植业", "农产品加工", "动物保健Ⅱ", "渔业", "林业Ⅱ", "农业综合Ⅱ"],
+        "传媒娱乐": ["游戏Ⅱ", "广告营销", "影视院线", "出版", "数字媒体", "电视广播Ⅱ"],
+        "文化传媒": ["游戏Ⅱ", "广告营销", "影视院线", "出版", "数字媒体", "电视广播Ⅱ"],
+        "交通运输": ["航运港口", "航空机场", "物流", "铁路公路"],
+        "船舶制造": ["航海装备Ⅱ"],
+        "飞机制造": ["航空装备Ⅱ", "航天装备Ⅱ"],
+        "国防与装备": ["航空装备Ⅱ", "航天装备Ⅱ", "军工电子Ⅱ", "地面兵装Ⅱ", "航海装备Ⅱ"],
+        "建筑建材": ["基础建设", "房屋建设Ⅱ", "专业工程", "装修建材", "水泥", "玻璃玻纤", "装修装饰Ⅱ"],
+        "建筑": ["基础建设", "房屋建设Ⅱ", "专业工程", "装修装饰Ⅱ", "工程咨询服务Ⅱ"],
+        "建材": ["装修建材", "水泥", "玻璃玻纤", "非金属材料Ⅱ"],
+        "房地产": ["房地产开发", "房地产服务"],
+        "开发区": ["房地产开发", "房地产服务"],
+        "食品行业": ["饮料乳品", "食品加工", "调味发酵品Ⅱ", "休闲食品"],
+        "食品饮料": ["白酒Ⅱ", "饮料乳品", "食品加工", "调味发酵品Ⅱ", "休闲食品", "非白酒"],
+        "商业百货": ["一般零售", "专业连锁Ⅱ", "互联网电商", "旅游零售Ⅱ"],
+        "商贸零售": ["一般零售", "专业连锁Ⅱ", "互联网电商", "贸易Ⅱ", "旅游零售Ⅱ"],
+        "酒店旅游": ["旅游及景区", "酒店餐饮"],
+        "休闲、生活及专业服务": ["旅游及景区", "酒店餐饮", "专业服务", "教育", "体育Ⅱ"],
+        "环保行业": ["环境治理", "环保设备Ⅱ"],
+        "供水供气": ["燃气Ⅱ", "环境治理", "电力"],
+        "公路桥梁": ["铁路公路", "基础建设"],
+        "农药化肥": ["农化制品"],
+        "化纤行业": ["化学纤维"],
+        "塑料制品": ["塑料"],
+        "玻璃行业": ["玻璃玻纤"],
+        "水泥行业": ["水泥"],
+        "造纸行业": ["造纸"],
+        "印刷包装": ["包装印刷"],
+        "家具行业": ["家居用品"],
+        "轻工制造": ["家居用品", "造纸", "包装印刷", "文娱用品"],
+        "陶瓷行业": ["装修建材", "非金属材料Ⅱ"],
+        "服装鞋类": ["服装家纺", "纺织制造", "饰品"],
+        "纺织服装": ["服装家纺", "纺织制造", "饰品"],
+        "纺织行业": ["纺织制造", "服装家纺"],
+        "纺织机械": ["专用设备", "通用设备"],
+        "仪器仪表": ["自动化设备", "通用设备", "专用设备"],
+        "摩托车": ["摩托车及其他"],
+        "物资外贸": ["贸易Ⅱ", "物流"],
+        "互联网": ["互联网电商", "软件开发", "游戏Ⅱ", "数字媒体", "IT服务Ⅱ"],
+        "综合行业": ["综合Ⅱ", "综合"],
+        "其它行业": ["综合Ⅱ", "综合"]
+    ]
+
+    private func resolveShenwanIndustries(for industry: String) -> [String] {
+        let trimmed = industry.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let mapped = Self.sinaAndFundToShenwanMap[trimmed], !mapped.isEmpty {
+            return mapped
+        }
+        if trimmed.hasSuffix("行业") {
+            let core = String(trimmed.dropLast(2))
+            if let mapped = Self.sinaAndFundToShenwanMap[core], !mapped.isEmpty {
+                return mapped
+            }
+        }
+        return []
+    }
+
     func fetchIndustryStat(industry: String) -> AShareIndustryStatItem? {
         let exact = fetchIndustryStats(query: industry, sortBy: "mktcap", limit: 10)
-        return exact.first(where: { $0.industry == industry }) ?? exact.first
+        if let hit = exact.first(where: { $0.industry == industry }) ?? exact.first {
+            return hit
+        }
+        let aliases = resolveShenwanIndustries(for: industry)
+        guard !aliases.isEmpty else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return nil }
+        let placeholders = Array(repeating: "?", count: aliases.count).joined(separator: ",")
+        let sql = "SELECT industry,stock_count,total_mktcap_yi,total_amount_yi,avg_pct,up_count,median_pe,median_pb,avg_roe,avg_profit_yoy,avg_score,lead_code,lead_name,lead_pct FROM a_share_industry_stats WHERE industry IN (\(placeholders))"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+        for (idx, a) in aliases.enumerated() {
+            sqlite3_bind_text(stmt, Int32(idx + 1), a, -1, transient)
+        }
+        var rows: [AShareIndustryStatItem] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            rows.append(AShareIndustryStatItem(
+                industry: colText(stmt, 0), stockCount: Int(sqlite3_column_int(stmt, 1)),
+                totalMktcapYi: sqlite3_column_double(stmt, 2), totalAmountYi: sqlite3_column_double(stmt, 3),
+                avgPct: sqlite3_column_double(stmt, 4), upCount: Int(sqlite3_column_int(stmt, 5)),
+                medianPe: sqlite3_column_double(stmt, 6), medianPb: sqlite3_column_double(stmt, 7),
+                avgRoe: sqlite3_column_double(stmt, 8), avgProfitYoy: sqlite3_column_double(stmt, 9),
+                avgScore: sqlite3_column_double(stmt, 10), leadCode: colText(stmt, 11),
+                leadName: colText(stmt, 12), leadPct: sqlite3_column_double(stmt, 13)
+            ))
+        }
+        guard !rows.isEmpty else { return nil }
+        if rows.count == 1 { return rows[0] }
+        let totalCnt = rows.reduce(0) { $0 + $1.stockCount }
+        let denom = Double(max(totalCnt, 1))
+        let totalMv = rows.reduce(0.0) { $0 + $1.totalMktcapYi }
+        let totalAmt = rows.reduce(0.0) { $0 + $1.totalAmountYi }
+        let totalUp = rows.reduce(0) { $0 + $1.upCount }
+        let wPct = rows.reduce(0.0) { $0 + $1.avgPct * Double($1.stockCount) } / denom
+        let wRoe = rows.reduce(0.0) { $0 + $1.avgRoe * Double($1.stockCount) } / denom
+        let wProf = rows.reduce(0.0) { $0 + $1.avgProfitYoy * Double($1.stockCount) } / denom
+        let wScore = rows.reduce(0.0) { $0 + $1.avgScore * Double($1.stockCount) } / denom
+        let validPe = rows.filter { $0.medianPe > 0 }.sorted { $0.medianPe < $1.medianPe }
+        let medPe = validPe.isEmpty ? 0 : validPe[validPe.count / 2].medianPe
+        let validPb = rows.filter { $0.medianPb > 0 }.sorted { $0.medianPb < $1.medianPb }
+        let medPb = validPb.isEmpty ? 0 : validPb[validPb.count / 2].medianPb
+        let topLead = rows.max(by: { $0.leadPct < $1.leadPct }) ?? rows[0]
+        return AShareIndustryStatItem(
+            industry: industry, stockCount: totalCnt,
+            totalMktcapYi: totalMv, totalAmountYi: totalAmt,
+            avgPct: wPct, upCount: totalUp,
+            medianPe: medPe, medianPb: medPb,
+            avgRoe: wRoe, avgProfitYoy: wProf, avgScore: wScore,
+            leadCode: topLead.leadCode, leadName: topLead.leadName, leadPct: topLead.leadPct
+        )
     }
 
     func fetchIndustryMembers(industry: String, sortBy: String = "score", limit: Int = 40) -> [AShareQuantFactorItem] {
         let exact = queryQuantAlphaStocks(strategyTag: "全部", industry: industry, sortBy: sortBy, limit: limit)
         if !exact.isEmpty { return exact }
-        let kw = String(industry.prefix(2))
+        let aliases = resolveShenwanIndustries(for: industry)
+        if !aliases.isEmpty {
+            lock.lock(); defer { lock.unlock() }
+            guard let db = db else { return [] }
+            let placeholders = Array(repeating: "?", count: aliases.count).joined(separator: ",")
+            let orderBy: String
+            switch sortBy {
+            case "growth":   orderBy = "growth_score DESC, profit_accel DESC"
+            case "val":      orderBy = "val_score DESC, pe ASC"
+            case "upside":   orderBy = "upside_pct DESC, composite_score DESC"
+            case "chip":     orderBy = "chip_score DESC, composite_score DESC"
+            case "risk":     orderBy = "risk_flags DESC, safety_score ASC"
+            case "mktcap":   orderBy = "mktcap_yi DESC"
+            default:         orderBy = "composite_score DESC, mktcap_yi DESC"
+            }
+            let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM a_share_quant_factors WHERE price > 0 AND industry IN (\(placeholders)) ORDER BY \(orderBy) LIMIT \(max(1, min(200, limit)))"
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            var out: [AShareQuantFactorItem] = []
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                for (idx, a) in aliases.enumerated() {
+                    sqlite3_bind_text(stmt, Int32(idx + 1), a, -1, transient)
+                }
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    out.append(parseQuantRow(stmt))
+                }
+            }
+            if !out.isEmpty { return out }
+        }
+        let clean = industry.hasSuffix("行业") ? String(industry.dropLast(2)) : industry
+        let kw = String(clean.prefix(2))
         return kw.count >= 2 ? queryQuantAlphaStocks(strategyTag: "全部", industry: kw, sortBy: sortBy, limit: limit) : []
     }
 
@@ -881,22 +1048,36 @@ extension UniverseDB {
         return out
     }
 
-    /// 端侧真实数据质量体检（检测可转债条款缺失、异常OHLC、风险覆盖率、假估值比例与离线表时效）
+    /// 端侧真实数据质量体检（缓存结果 + 独立只读句柄执行，绝不阻塞主连接锁；正确识别「未覆盖/待补充/待核查」）
     func fetchDataQualityAudit() -> DBQualityAudit {
-        lock.lock(); defer { lock.unlock() }
-        guard let db = db else {
+        lock.lock()
+        if let hit = cachedQualityAudit {
+            lock.unlock()
+            return hit
+        }
+        let path = currentDatabasePath
+        lock.unlock()
+
+        guard let dbPath = path else {
             return DBQualityAudit(totalCBonds: 0, validCBonds: 0, expiredCBonds: 0, totalInstRows: 0, fabricatedInstRows: 0, anomalousKlineBars: 0, riskCoveredStocks: 0, riskUncoveredStocks: 0, invalidCashflowRows: 0, marginLatestDate: "", remediatedAt: "")
         }
+        var localDB: OpaquePointer?
+        guard sqlite3_open_v2(dbPath, &localDB, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let conn = localDB else {
+            if let p = localDB { sqlite3_close(p) }
+            return DBQualityAudit(totalCBonds: 0, validCBonds: 0, expiredCBonds: 0, totalInstRows: 0, fabricatedInstRows: 0, anomalousKlineBars: 0, riskCoveredStocks: 0, riskUncoveredStocks: 0, invalidCashflowRows: 0, marginLatestDate: "", remediatedAt: "")
+        }
+        defer { sqlite3_close(conn) }
+
         func scalarInt(_ sql: String) -> Int {
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
+            guard sqlite3_prepare_v2(conn, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
             return Int(sqlite3_column_int(stmt, 0))
         }
         func scalarText(_ sql: String) -> String {
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return "" }
+            guard sqlite3_prepare_v2(conn, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return "" }
             return colText(stmt, 0)
         }
         let today = FastDateFmt.ymd()
@@ -906,17 +1087,23 @@ extension UniverseDB {
         let totalInst = scalarInt("SELECT COUNT(*) FROM a_share_inst_holdings")
         let fabInst = scalarInt("SELECT COUNT(*) FROM a_share_inst_holdings WHERE ABS(float_ratio_pct - 8.5) < 0.001")
         let anomKline = scalarInt("SELECT COUNT(*) FROM kline_daily WHERE open < low OR open > high OR close < low OR close > high OR low <= 0 OR high < low")
-        let riskUncov = scalarInt("SELECT COUNT(*) FROM a_share_quant_factors WHERE risk_summary LIKE '%未覆盖%'")
+        let riskUncov = scalarInt("SELECT COUNT(*) FROM a_share_quant_factors WHERE risk_summary = '' OR risk_summary LIKE '%未覆盖%' OR risk_summary LIKE '%待补充%' OR risk_summary LIKE '%待核查%'")
         let totalQuant = scalarInt("SELECT COUNT(*) FROM a_share_quant_factors")
         let badCF = scalarInt("SELECT COUNT(*) FROM a_share_cashflow_quality WHERE (ocf_per_share < 0 AND ABS(ocf_to_profit - 120) < 0.1) OR (ocf_per_share = 0 AND ABS(ocf_to_profit + 40) < 0.1)")
         let marginDt = scalarText("SELECT MAX(trade_date) FROM a_share_margin_top")
         let remAt = scalarText("SELECT v FROM meta WHERE k = 'db_remediated_at' LIMIT 1")
-        return DBQualityAudit(
+        let result = DBQualityAudit(
             totalCBonds: totalCB, validCBonds: validCB, expiredCBonds: expiredCB,
             totalInstRows: totalInst, fabricatedInstRows: fabInst, anomalousKlineBars: anomKline,
             riskCoveredStocks: max(0, totalQuant - riskUncov), riskUncoveredStocks: riskUncov,
             invalidCashflowRows: badCF, marginLatestDate: marginDt, remediatedAt: remAt
         )
+        lock.lock()
+        if currentDatabasePath == dbPath {
+            cachedQualityAudit = result
+        }
+        lock.unlock()
+        return result
     }
 }
 

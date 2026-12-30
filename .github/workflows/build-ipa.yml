@@ -144,9 +144,10 @@ jobs:
           let validV13 = try vault.parseImportJSON("{\"schemaVersion\":13,\"dcaPlans\":[{\"code\":\"SH000300\",\"name\":\"沪深300\",\"baseMonthlyAmount\":2000}]}").get()
           precondition(validV13.dcaPlans.count == 1)
           verifyQuant(bars)
-          print("PASS baseline, pinyin(polyphone), alerts(v13), dcaPlans, backup(v13), K-line, DCA and 11 strategies")
+          verifyDriverAttribution(baseline: baseline)
+          print("PASS baseline, drivers(61+57), pinyin(polyphone), alerts(v13), dcaPlans, backup(v13), K-line, DCA and 11 strategies")
           SWIFT
-          swiftc Models.swift QuantResearch.swift BacktestEngine.swift ../tests/QuantRegression.swift UserDataVault.swift FullHistoryKlineLoader.swift "$RUNNER_TEMP/Extracted.swift" "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/verify"
+          swiftc Models.swift AssetDriverEngine.swift QuantResearch.swift BacktestEngine.swift ../tests/QuantRegression.swift UserDataVault.swift FullHistoryKlineLoader.swift "$RUNNER_TEMP/Extracted.swift" "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/verify"
           "$RUNNER_TEMP/verify"
 
       - name: Generate Xcode project
@@ -202,7 +203,7 @@ jobs:
         with:
           tag_name: v13.2.${{ github.run_number }}
           name: "观潮 v13.2.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
-          body: "观潮 v13.2.${{ github.run_number }} · 新增 23 个季度的公告日财报、现金流分析和现金质量模拟。定投可按月设限并记录实际支出，改进组合回测、搜索匹配、通知跳转和原生主题。后台刷新由 iOS 调度，退出后持续盯盘须另配电脑端与 Bark。未签名，覆盖安装前请导出备份。"
+          body: "观潮 v13.2.${{ github.run_number }} · 全面Bug修复与性能优化：修复国家队视图编译错误与云端日更合并阻断问题（改为按各模块真实数据日期比较）；升级 ~3MB 云端快照专用超时会话与离线库热更 EdgeOne 镜像兜底；移除更新中心主线程同步 SQLite 查询；修复个股详情页切股状态残留、持仓账本北京时间与调低股数盈亏缩放，缓存高频 NumberFormatter 并并发化龙虎榜/大宗请求。未签名，覆盖安装前请导出备份。"
           fail_on_unmatched_files: true
           files: |
             titan_universe.db.gz
@@ -226,11 +227,11 @@ jobs:
           iso = os.environ["ISO_DATE"]
           sz = int(os.environ["IPA_SIZE"])
           desc = (
-              f"观潮 v{ver} · 量化与定投更新\n"
-              "1. 44 张表，新增 123,627 条财报。F10 支持按报告期看滚动营收与盈利，量化增至 15 个因子、7 组策略。\n"
-              "2. 定投新增月度限额、剩余预算和成交明细，调整估值分位、缺月处理与历史模拟。\n"
-              "3. 修复预警点击跳转，改进旧行情过滤与通知诊断。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n"
-              "4. 修复近似代码错价，优化搜索、首页和深浅色主题。安装前请先导出备份。"
+              f"观潮 v{ver} · 全面Bug修复与性能优化\n"
+              "1. 修复国家队 ETF 视图编译问题与首帧空闪烁，修复云端日更合并被本地时间覆盖阻断的 Bug，新增 3MB 快照专用超时会话。\n"
+              "2. 离线库热更新新增 EdgeOne 国内加速镜像兜底（保留精确字节数与 SHA-256 校验），移除更新中心主线程同步 SQLite 查询。\n"
+              "3. 修复个股详情页切换标的残留、持仓账本北京时间与调低股数当日盈亏缩放，并发化龙虎榜/大宗交易请求并优化高频格式化。\n"
+              "4. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。"
           )
           source = {
               "name": "观潮 · 官方专属软件源",

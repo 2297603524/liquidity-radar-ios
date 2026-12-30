@@ -102,7 +102,7 @@ struct AShareDeepHubView: View {
         let bg: Color = active ? theme.accent : theme.cardSecondary
         return Button {
             RadarHaptics.selection()
-            withAnimation(RadarMotion.snappy) { tab = idx }
+            tab = idx
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 11.5, weight: .bold))

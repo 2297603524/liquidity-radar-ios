@@ -119,3 +119,104 @@ func verifyQuant(_ sample: [OHLCVBar]) {
     precondition(arena.count == QuantStrategyType.allCases.count)
     precondition(arena.count >= 11)
 }
+
+func verifyDriverAttribution(baseline: V5Snapshot) {
+    let catalogEntries: [(String, String)] = [
+        ("gold", "COMEX 黄金"), ("silver", "COMEX 白银"), ("oil", "WTI 原油"), ("brent", "布伦特原油"),
+        ("natgas", "天然气 NG"), ("copper", "COMEX 铜价"),
+        ("sh000001", "上证指数"), ("hs300", "沪深 300 指数"), ("sh000510", "中证 A500"), ("sh000016", "上证 50"),
+        ("sz399001", "深证成指"), ("sz399006", "创业板指"), ("sh000688", "科创 50"), ("sh000698", "科创 100"),
+        ("bj899050", "北证 50"), ("sh000905", "中证 500"), ("sh000852", "中证 1000"), ("sz399303", "国证 2000"),
+        ("sh000922", "中证红利"), ("sh000993", "全指信息"), ("sz399417", "新能源车"), ("sz399967", "中证军工"),
+        ("sz399997", "中证白酒"), ("sh000932", "主要消费"), ("sz399989", "中证医疗"), ("sh000991", "全指医药"),
+        ("sz399975", "证券公司"), ("sz399986", "中证银行"), ("sh000819", "有色金属"),
+        ("hkHSI", "恒生指数"), ("hkHSTECH", "恒生科技"),
+        ("nasdaq", "纳斯达克 100"), ("usINX", "标普 500"), ("usDJI", "道琼斯工业"),
+        ("goldSilverRatio", "金银比"), ("copperGoldRatio", "铜金比"), ("hs300Erp", "沪深300 股债ERP"),
+        ("usCnSpread", "中美 10Y 利差"), ("dxy", "美元指数 DXY"), ("usdcnh", "离岸人民币 CNH"),
+        ("eurusd", "欧元/美元 EUR"), ("gbpusd", "英镑/美元 GBP"), ("audusd", "澳元/美元 AUD"), ("jpy", "美元/日元 JPY"),
+        ("hyg", "高收益信用债 HYG"), ("tlt", "20Y 长端美债 TLT"), ("netLiq", "美元净流动性"), ("margin", "A 股两融余额"),
+        ("realYield", "10Y 实际利率"), ("us10", "美国 10Y 名义利率"), ("usSpread", "美债 10Y-2Y 利差"),
+        ("breakeven", "10Y 通胀预期"), ("vix", "VIX 恐慌指数"), ("btc", "比特币 BTC"),
+        ("copperLme", "LME 铜库存"), ("copperShfe", "上期所铜库存"), ("goldReserve", "央行黄金储备"),
+        ("gli", "GLI 全球流动性 v2"), ("cli", "CLI 中国流动性 v2"), ("bondCn10", "中国 10Y 国债"), ("debt", "美国联邦总国债")
+    ]
+    let validIds = Set(catalogEntries.map(\.0))
+
+    func assertValid(_ rep: IndexDriverReport, selfId: String, expectMissing: Bool = false) {
+        precondition(!rep.categoryLabel.isEmpty && !rep.topDriverSummary.isEmpty)
+        precondition(rep.factors.count == 4)
+        precondition(rep.factors.map(\.weightPct).reduce(0, +) == 100)
+        var seenLinks = Set<String>()
+        for f in rep.factors {
+            precondition(f.weightPct > 0 && !f.liveValueText.isEmpty && !f.mechanism.isEmpty)
+            if expectMissing {
+                precondition(f.statusTag == "数据待同步" && f.tone == 0)
+            }
+            if let lid = f.linkedAssetId {
+                precondition(validIds.contains(lid), "Unknown linkedAssetId: \(lid)")
+                precondition(lid.lowercased() != selfId.lowercased(), "Self-link on \(selfId)")
+                precondition(!seenLinks.contains(lid), "Duplicate link \(lid) on \(selfId)")
+                seenLinks.insert(lid)
+            }
+        }
+    }
+
+    // 1. All 61 catalog items with real baseline + nil snapshot
+    let nonAShareBroadIds: Set<String> = [
+        "dxy", "usdcnh", "eurusd", "gbpusd", "audusd", "jpy",
+        "us10", "realYield", "usSpread", "breakeven", "tlt", "hyg", "vix", "netLiq", "gli", "debt",
+        "bondCn10", "usCnSpread", "cli", "hs300Erp", "margin",
+        "gold", "silver", "goldSilverRatio", "copperGoldRatio", "oil", "brent", "natgas",
+        "copper", "copperLme", "copperShfe", "goldReserve",
+        "btc", "nasdaq", "usINX", "usDJI", "hkHSI", "hkHSTECH"
+    ]
+    for (cid, title) in catalogEntries {
+        let rep = AssetDriverEngine.analyze(codeOrId: cid, name: title, snapshot: baseline)
+        assertValid(rep, selfId: cid)
+        if nonAShareBroadIds.contains(cid) {
+            precondition(rep.categoryLabel != "A 股核心宽基指数", "\(cid) misclassified as A-share broad")
+        }
+        let nilRep = AssetDriverEngine.analyze(codeOrId: cid, name: title, snapshot: nil)
+        assertValid(nilRep, selfId: cid, expectMissing: true)
+    }
+
+    // 2. Spot-check critical domain accuracy
+    let dxyRep = AssetDriverEngine.analyze(codeOrId: "dxy", name: "美元指数 DXY", snapshot: baseline)
+    precondition(dxyRep.categoryLabel == "全球核心储备货币指数")
+    precondition(!dxyRep.topDriverSummary.contains("CLI") && !dxyRep.topDriverSummary.contains("沪深"))
+
+    let hstRep = AssetDriverEngine.analyze(codeOrId: "hkHSTECH", name: "恒生科技", snapshot: baseline)
+    precondition(hstRep.categoryLabel == "港股与离岸中国资产")
+
+    let btcRep = AssetDriverEngine.analyze(codeOrId: "btc", name: "比特币 BTC", snapshot: baseline)
+    precondition(btcRep.categoryLabel == "7×24 全球高弹性加密资产")
+    precondition(!btcRep.factors.contains { $0.mechanism.contains("标普") || $0.mechanism.contains("EPS") })
+
+    let reRep = AssetDriverEngine.analyze(codeOrId: "SZ399393", name: "国证地产", snapshot: baseline)
+    precondition(reRep.categoryLabel == "A 股强政策与信用周期地产")
+
+    let coalRep = AssetDriverEngine.analyze(codeOrId: "SZ399998", name: "中证煤炭", snapshot: baseline)
+    precondition(coalRep.categoryLabel == "高股息国内能源周期行业")
+    precondition(!coalRep.factors.contains { $0.mechanism.contains("购金") })
+
+    let defRep = AssetDriverEngine.analyze(codeOrId: "SZ399967", name: "中证军工", snapshot: baseline)
+    precondition(defRep.categoryLabel == "A 股国防军工成长赛道")
+    precondition(!defRep.factors.contains { $0.mechanism.contains("纳指") })
+
+    let daxRep = AssetDriverEngine.analyze(codeOrId: "GDAXI", name: "德国DAX", snapshot: baseline)
+    precondition(daxRep.categoryLabel == "欧洲发达市场出口权益")
+
+    let indRep = AssetDriverEngine.analyze(codeOrId: "935600", name: "MSCI印度", snapshot: baseline)
+    precondition(indRep.categoryLabel == "高成长新兴市场权益")
+
+    // 3. All 57 baseline eva.items must pass without self-links or invalid links
+    for item in baseline.eva.items {
+        let rep = AssetDriverEngine.analyze(codeOrId: item.code, name: item.name, snapshot: baseline)
+        assertValid(rep, selfId: item.code)
+    }
+
+    // 4. Unknown foreign asset must NOT fall back to A-share broad
+    let unknownRep = AssetDriverEngine.analyze(codeOrId: "UNKNOWN_GLOBAL", name: "未知海外资产", snapshot: baseline)
+    precondition(unknownRep.categoryLabel == "跨市场宏观指标")
+}

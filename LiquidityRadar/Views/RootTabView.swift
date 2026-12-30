@@ -9,10 +9,7 @@ enum ActiveProSheet: String, Identifiable {
 }
 
 struct RootTabView: View {
-    @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
-    @EnvironmentObject private var updater: AppUpdateManager
-    @Environment(\.radarTheme) private var theme
     @Binding var themeRaw: String
     @Binding var intlColors: Bool
     @Binding var glassOpacity: Double
@@ -21,14 +18,146 @@ struct RootTabView: View {
     @Binding var preferredDarkRaw: String
     @Binding var compactDensity: Bool
 
-    @StateObject private var dockState = DockVisibilityState()
-    @State private var visitedTabs: Set<RootTab> = [.overview]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Namespace private var dockNS
+    var body: some View {
+        RootSheetHost(
+            sheetState: router.sheetState,
+            themeRaw: $themeRaw,
+            intlColors: $intlColors,
+            glassOpacity: $glassOpacity,
+            followSystem: $followSystem,
+            preferredLightRaw: $preferredLightRaw,
+            preferredDarkRaw: $preferredDarkRaw,
+            compactDensity: $compactDensity
+        ) {
+            ZStack(alignment: .bottom) {
+                // 6 个主 Tab 各自隔离观察自己的 RouterNavPathStore，
+                // 切 Tab / Push / 弹窗 / Toast / 行情刷新绝不触发无关 Tab 重绘
+                RootTabContentHost(tabState: router.tabState)
 
-    /// 兼容旧子视图传递的 Binding，统一转发至 AppRouter 的 Full-Screen Modal 容器
+                // 独立隔离的底部悬浮 Dock 层（仅自身订阅 tabState / router.dockState / dockState）
+                RootFloatingDockOverlay(
+                    tabState: router.tabState,
+                    routerDockState: router.dockState
+                )
+            }
+            .overlay(alignment: .top) {
+                // 独立隔离的顶部 Toast / 预警横幅层（仅订阅 MarketOverlayStore，零 MarketStore 订阅）
+                RootAlertToastOverlay()
+            }
+            .background(RootAutoUpdateObserver())
+        }
+    }
+}
+
+/// 隔离监听 activeSheet / activeModal 的弹窗宿主，避免开合抽屉重绘 6 个 Tab 内容树
+private struct RootSheetHost<Content: View>: View {
+    @ObservedObject var sheetState: RouterSheetState
+    @Environment(\.radarTheme) private var theme
+    @Binding var themeRaw: String
+    @Binding var intlColors: Bool
+    @Binding var glassOpacity: Double
+    @Binding var followSystem: Bool
+    @Binding var preferredLightRaw: String
+    @Binding var preferredDarkRaw: String
+    @Binding var compactDensity: Bool
+    let content: Content
+
+    init(
+        sheetState: RouterSheetState,
+        themeRaw: Binding<String>,
+        intlColors: Binding<Bool>,
+        glassOpacity: Binding<Double>,
+        followSystem: Binding<Bool>,
+        preferredLightRaw: Binding<String>,
+        preferredDarkRaw: Binding<String>,
+        compactDensity: Binding<Bool>,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.sheetState = sheetState
+        self._themeRaw = themeRaw
+        self._intlColors = intlColors
+        self._glassOpacity = glassOpacity
+        self._followSystem = followSystem
+        self._preferredLightRaw = preferredLightRaw
+        self._preferredDarkRaw = preferredDarkRaw
+        self._compactDensity = compactDensity
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            // 容器形态 2：统一可下滑 + 左边缘滑返回 Sheet（单状态枚举，彻底兼容 iOS 16）
+            .sheet(item: $sheetState.activeSheet) { sheet in
+                Group {
+                    switch sheet {
+                    case .drillDown(let target):
+                        DrillDownSheetView(target: target)
+                    case .watchlistManager:
+                        WatchlistManagerSheet()
+                    case .createAlert(let aid):
+                        CreateAlertSheet(initialAssetId: aid)
+                    case .addPosition(let sym):
+                        AddPositionSheet(initialSymbol: sym)
+                    case .newsDetail(let item):
+                        NewsDetailBottomSheet(item: item)
+                    case .updateCenter:
+                        AppUpdateCenterSheet()
+                    case .autoUpdatePrompt:
+                        AppAutoUpdatePromptSheet()
+                    case .globalSearch:
+                        GlobalSearchSheet()
+                    case .compareLab(let lhs, let rhs):
+                        CompareLabSheet(initialLhs: lhs, initialRhs: rhs)
+                    case .dailyBrief:
+                        DailyBriefSheet()
+                    case .alertCenter:
+                        AlertCenterSheet()
+                    case .proSettings:
+                        ProSettingsSheet(
+                            themeRaw: $themeRaw,
+                            intlColors: $intlColors,
+                            glassOpacity: $glassOpacity,
+                            followSystem: $followSystem,
+                            preferredLightRaw: $preferredLightRaw,
+                            preferredDarkRaw: $preferredDarkRaw,
+                            compactDensity: $compactDensity
+                        )
+                    }
+                }
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(followSystem ? nil : theme.colorScheme)
+                .presentationDetents(sheet.isFullDetentOnly ? [.large] : [.medium, .large])
+                .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
+                .modalSwipeBackDismiss(allowPullDown: false) {
+                    sheetState.activeSheet = nil
+                }
+            }
+            // 容器形态 3：沉浸式全屏 K 线看盘（支持左滑返回 + 顶部下拉关闭）
+            .fullScreenCover(item: $sheetState.activeModal) { modal in
+                Group {
+                    switch modal {
+                    case .fullscreenChart(let aid):
+                        FullscreenChartModal(assetId: aid)
+                    default:
+                        EmptyView()
+                    }
+                }
+                .environment(\.radarTheme, theme)
+                .preferredColorScheme(followSystem ? nil : theme.colorScheme)
+                .modalSwipeBackDismiss(allowPullDown: true) {
+                    sheetState.activeModal = nil
+                }
+            }
+    }
+}
+
+/// 隔离监听 Tab 切换的内容容器：切 Tab 仅瞬时切换可见性与命中，0ms 原生手感
+private struct RootTabContentHost: View {
+    @EnvironmentObject private var router: AppRouter
+    @ObservedObject var tabState: RouterTabState
+    @State private var visitedTabs: Set<RootTab> = [.overview]
+
     private var legacySheetBinding: Binding<ActiveProSheet?> {
         Binding(
             get: { nil },
@@ -47,7 +176,7 @@ struct RootTabView: View {
 
     private var legacyTabBinding: Binding<Int> {
         Binding(
-            get: { router.selectedTab.rawValue },
+            get: { tabState.selectedTab.rawValue },
             set: { idx in
                 if let tab = RootTab(rawValue: idx) {
                     router.selectedTab = tab
@@ -56,37 +185,83 @@ struct RootTabView: View {
         )
     }
 
-    private var dockHidden: Bool { router.shouldHideDock || dockState.isHidden }
+    var body: some View {
+        ZStack {
+            tabShell(.overview) {
+                OverviewView(activeSheet: legacySheetBinding, selectedTab: legacyTabBinding)
+            }
+            tabShell(.watchlist) {
+                WatchlistTabView(activeSheet: legacySheetBinding)
+            }
+            tabShell(.liquidity) {
+                LiquidityView(activeSheet: legacySheetBinding)
+            }
+            tabShell(.capital) {
+                CapitalView(activeSheet: legacySheetBinding)
+            }
+            tabShell(.markets) {
+                MarketsView(activeSheet: legacySheetBinding)
+            }
+            tabShell(.macro) {
+                MacroView(activeSheet: legacySheetBinding)
+            }
+        }
+        .onChange(of: tabState.selectedTab) { newTab in
+            visitedTabs.insert(newTab)
+        }
+    }
+
+    @ViewBuilder
+    private func tabShell<Content: View>(_ tab: RootTab, @ViewBuilder content: () -> Content) -> some View {
+        let isActive = (tabState.selectedTab == tab)
+        if visitedTabs.contains(tab) || isActive {
+            IsolatedTabNavStack(
+                pathStore: router.pathStore(for: tab),
+                onPathCountChange: { router.syncDockHidden() },
+                rootContent: content()
+            )
+            .opacity(isActive ? 1 : 0)
+            .accessibilityHidden(!isActive)
+            .allowsHitTesting(isActive)
+            .zIndex(isActive ? 1 : 0)
+        }
+    }
+}
+
+/// 每个 Tab 独立持有的 NavigationStack，入栈/出栈绝不扩散至其他 5 个 Tab
+private struct IsolatedTabNavStack<RootContent: View>: View {
+    @ObservedObject var pathStore: RouterNavPathStore
+    let onPathCountChange: () -> Void
+    let rootContent: RootContent
+
+    var body: some View {
+        NavigationStack(path: $pathStore.path) {
+            rootContent
+                .navigationDestination(for: AppRoute.self) { route in
+                    AppRouteDestinationView(route: route)
+                }
+        }
+        .onChange(of: pathStore.path.count) { _ in
+            onPathCountChange()
+        }
+    }
+}
+
+/// 隔离订阅 tabState / routerDockState / dockState 的底部悬浮 Dock，防止进出详情页触发根容器重绘
+private struct RootFloatingDockOverlay: View {
+    @EnvironmentObject private var router: AppRouter
+    @ObservedObject var tabState: RouterTabState
+    @ObservedObject var routerDockState: RouterDockState
+    @EnvironmentObject private var dockState: DockVisibilityState
+    @Environment(\.radarTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var dockHidden: Bool { routerDockState.shouldHideDock || dockState.isHidden }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 6 个主 Tab 各自保有独立 NavigationStack(path:) 多级下钻栈与滚动位置
-            ZStack {
-                tabShell(.overview) {
-                    OverviewView(activeSheet: legacySheetBinding, selectedTab: legacyTabBinding)
-                }
-                tabShell(.watchlist) {
-                    WatchlistTabView(activeSheet: legacySheetBinding)
-                }
-                tabShell(.liquidity) {
-                    LiquidityView(activeSheet: legacySheetBinding)
-                }
-                tabShell(.capital) {
-                    CapitalView(activeSheet: legacySheetBinding)
-                }
-                tabShell(.markets) {
-                    MarketsView(activeSheet: legacySheetBinding)
-                }
-                tabShell(.macro) {
-                    MacroView(activeSheet: legacySheetBinding)
-                }
-            }
-            .environmentObject(dockState)
-            .onChange(of: router.selectedTab) { newTab in
-                visitedTabs.insert(newTab)
-            }
-
-            // 底部柔和渐隐遮罩（彻底杜绝滚动内容从悬浮液体玻璃胶囊下方露字）
             if !dockHidden {
                 LinearGradient(
                     colors: [theme.bg.opacity(0.0), theme.bg.opacity(0.86), theme.bg],
@@ -99,7 +274,6 @@ struct RootTabView: View {
                 .allowsHitTesting(false)
             }
 
-            // 奢华悬浮液体玻璃底部 Dock（唯一保留真实硬件 .ultraThinMaterial 的底部浮岛，锁满 120fps）
             floatingGlassDock
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
@@ -107,181 +281,20 @@ struct RootTabView: View {
                 .opacity(dockHidden ? 0 : 1)
                 .allowsHitTesting(!dockHidden)
                 .accessibilityHidden(dockHidden)
-                .animation(reduceMotion ? nil : RadarMotion.snappy, value: dockHidden)
-        }
-        .overlay(alignment: .top) {
-            VStack(spacing: 8) {
-                if let hit = store.activeAlertBanner {
-                    Button {
-                        let mkt = hit.market
-                        let aid = hit.assetId
-                        let target = hit.symbol.isEmpty ? aid : hit.symbol
-                        store.dismissActiveAlertBanner()
-                        if mkt == "EVA" && !aid.isEmpty {
-                            router.dismissOverlaysAndPush(.valuationDetail(code: aid))
-                        } else {
-                            router.activeSheet = nil
-                            router.activeModal = nil
-                            router.openSmartAsset(id: target)
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "bell.badge.fill")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 30, height: 30)
-                                .background(Circle().fill(theme.rawRed))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("预警触发 · \(hit.assetTitle)")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(theme.ink)
-                                    .lineLimit(1)
-                                Text("\(hit.actualText) (\(hit.conditionText)) · 点此直达")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(theme.inkSecondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(theme.inkMuted)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(theme.surfaceElevated)
-                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.rawRed.opacity(0.55), lineWidth: 1.0))
-                                .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
-                        )
-                        .padding(.horizontal, 14)
-                    }
-                    .buttonStyle(.plain)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                } else if let msg = store.toastMessage {
-                    SwipeableToastPill(message: msg) {
-                        withAnimation(RadarMotion.snappy) { store.toastMessage = nil }
-                    }
-                    .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92)))
-                }
-            }
-            .padding(.top, 8)
-            .animation(reduceMotion ? nil : RadarMotion.elastic, value: store.toastMessage)
-            .animation(reduceMotion ? nil : RadarMotion.elastic, value: store.activeAlertBanner?.id)
-        }
-        .onChange(of: updater.pendingAutoPromptVersion) { newVer in
-            guard !newVer.isEmpty, router.activeSheet == nil, router.activeModal == nil else { return }
-            updater.markAutoPromptShown(version: newVer)
-            router.activeSheet = .autoUpdatePrompt
-        }
-        .onAppear {
-            let ver = updater.pendingAutoPromptVersion
-            if !ver.isEmpty, router.activeSheet == nil, router.activeModal == nil {
-                updater.markAutoPromptShown(version: ver)
-                router.activeSheet = .autoUpdatePrompt
-            }
-        }
-        // 容器形态 2：统一可下滑 + 左边缘滑返回 Sheet（单状态枚举，彻底兼容 iOS 16）
-        .sheet(item: $router.activeSheet) { sheet in
-            Group {
-                switch sheet {
-                case .drillDown(let target):
-                    DrillDownSheetView(target: target)
-                case .watchlistManager:
-                    WatchlistManagerSheet()
-                case .createAlert(let aid):
-                    CreateAlertSheet(initialAssetId: aid)
-                case .addPosition(let sym):
-                    AddPositionSheet(initialSymbol: sym)
-                case .newsDetail(let item):
-                    NewsDetailBottomSheet(item: item)
-                case .updateCenter:
-                    AppUpdateCenterSheet()
-                case .autoUpdatePrompt:
-                    AppAutoUpdatePromptSheet()
-                case .globalSearch:
-                    GlobalSearchSheet()
-                case .compareLab(let lhs, let rhs):
-                    CompareLabSheet(initialLhs: lhs, initialRhs: rhs)
-                case .dailyBrief:
-                    DailyBriefSheet()
-                case .alertCenter:
-                    AlertCenterSheet()
-                case .proSettings:
-                    ProSettingsSheet(
-                        themeRaw: $themeRaw,
-                        intlColors: $intlColors,
-                        glassOpacity: $glassOpacity,
-                        followSystem: $followSystem,
-                        preferredLightRaw: $preferredLightRaw,
-                        preferredDarkRaw: $preferredDarkRaw,
-                        compactDensity: $compactDensity
-                    )
-                }
-            }
-            .environmentObject(store)
-            .environmentObject(router)
-            .environmentObject(updater)
-            .environmentObject(dockState)
-            .environment(\.radarTheme, theme)
-            .preferredColorScheme(followSystem ? nil : theme.colorScheme)
-            .presentationDetents(sheet.isFullDetentOnly ? [.large] : [.medium, .large])
-            .presentationDragIndicator(.visible)
-            .liquidGlassSheetBackdrop()
-            .modalSwipeBackDismiss(allowPullDown: false) {
-                router.activeSheet = nil
-            }
-        }
-        // 容器形态 3：沉浸式全屏 K 线看盘（支持左滑返回 + 顶部下拉关闭）
-        .fullScreenCover(item: $router.activeModal) { modal in
-            Group {
-                switch modal {
-                case .fullscreenChart(let aid):
-                    FullscreenChartModal(assetId: aid)
-                default:
-                    EmptyView()
-                }
-            }
-            .environmentObject(store)
-            .environmentObject(router)
-            .environmentObject(updater)
-            .environmentObject(dockState)
-            .environment(\.radarTheme, theme)
-            .preferredColorScheme(followSystem ? nil : theme.colorScheme)
-            .modalSwipeBackDismiss(allowPullDown: true) {
-                router.activeModal = nil
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func tabShell<Content: View>(_ tab: RootTab, @ViewBuilder content: () -> Content) -> some View {
-        let isActive = (router.selectedTab == tab)
-        if visitedTabs.contains(tab) || isActive {
-            NavigationStack(path: router.bindingForTab(tab)) {
-                content()
-                    .navigationDestination(for: AppRoute.self) { route in
-                        AppRouteDestinationView(route: route)
-                    }
-            }
-            .opacity(isActive ? 1 : 0)
-            .accessibilityHidden(!isActive)
-            .allowsHitTesting(isActive)
-            .zIndex(isActive ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: dockHidden)
         }
     }
 
     private var floatingGlassDock: some View {
         HStack(spacing: 4) {
             ForEach(RootTab.allCases) { tab in
-                let active = router.selectedTab == tab
+                let active = tabState.selectedTab == tab
                 Button {
-                    if router.selectedTab != tab {
+                    if tabState.selectedTab != tab {
                         RadarHaptics.selection()
                         dockState.reset()
                         router.selectedTab = tab
                     } else {
-                        // 再次点击当前 Tab：一键返回该 Tab 根目录（顶级金融 App 标准交互）
                         RadarHaptics.light()
                         router.popToRoot(tab: tab)
                     }
@@ -303,10 +316,8 @@ struct RootTabView: View {
                                 .overlay(
                                     Capsule().strokeBorder(theme.accent.opacity(0.32), lineWidth: 0.8)
                                 )
-                                .matchedGeometryEffect(id: "dockPill", in: dockNS)
                         }
                     }
-                    .animation(reduceMotion ? nil : RadarMotion.snappy, value: active)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tab.title)
@@ -326,6 +337,101 @@ struct RootTabView: View {
                     .overlay(Capsule().strokeBorder(theme.glassRimMid, lineWidth: 1))
             }
         }
+    }
+}
+
+/// 隔离订阅 MarketOverlayStore 顶部提示条（零 MarketStore 订阅），Toast 显隐零全 App 重绘
+private struct RootAlertToastOverlay: View {
+    @EnvironmentObject private var overlay: MarketOverlayStore
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.radarTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let hit = overlay.activeAlertBanner {
+                Button {
+                    let mkt = hit.market
+                    let aid = hit.assetId
+                    let target = hit.symbol.isEmpty ? aid : hit.symbol
+                    withAnimation(RadarMotion.snappy) {
+                        overlay.activeAlertBanner = nil
+                    }
+                    if mkt == "EVA" && !aid.isEmpty {
+                        router.dismissOverlaysAndPush(.valuationDetail(code: aid))
+                    } else {
+                        router.activeSheet = nil
+                        router.activeModal = nil
+                        router.openSmartAsset(id: target)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "bell.badge.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(theme.rawRed))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("预警触发 · \(hit.assetTitle)")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                            Text("\(hit.actualText) (\(hit.conditionText)) · 点此直达")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(theme.inkSecondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(theme.surfaceElevated)
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.rawRed.opacity(0.55), lineWidth: 1.0))
+                            .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
+                    )
+                    .padding(.horizontal, 14)
+                }
+                .buttonStyle(.plain)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let msg = overlay.toastMessage {
+                SwipeableToastPill(message: msg) {
+                    withAnimation(RadarMotion.snappy) { overlay.toastMessage = nil }
+                }
+                .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .padding(.top, 8)
+        .animation(reduceMotion ? nil : RadarMotion.snappy, value: overlay.toastMessage)
+        .animation(reduceMotion ? nil : RadarMotion.snappy, value: overlay.activeAlertBanner?.id)
+    }
+}
+
+/// 隔离订阅 AppUpdateManager 的版本自动弹窗观察者（零视图绘制开销）
+private struct RootAutoUpdateObserver: View {
+    @EnvironmentObject private var updater: AppUpdateManager
+    @EnvironmentObject private var router: AppRouter
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .onChange(of: updater.pendingAutoPromptVersion) { newVer in
+                guard !newVer.isEmpty, router.activeSheet == nil, router.activeModal == nil else { return }
+                updater.markAutoPromptShown(version: newVer)
+                router.activeSheet = .autoUpdatePrompt
+            }
+            .onAppear {
+                let ver = updater.pendingAutoPromptVersion
+                if !ver.isEmpty, router.activeSheet == nil, router.activeModal == nil {
+                    updater.markAutoPromptShown(version: ver)
+                    router.activeSheet = .autoUpdatePrompt
+                }
+            }
     }
 }
 

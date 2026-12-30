@@ -311,29 +311,33 @@ final class AppUpdateManager: ObservableObject {
             }
             return false
         }
-        guard let url = URL(string: expected.downloadURL) else { return false }
-        do {
-            let (file, response) = try await session.download(from: url)
-            defer { try? FileManager.default.removeItem(at: file) }
-            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
-                if !silent { hotDBProgressText = "正在校验下载文件和数据库完整性…" }
-                let ok = await Task.detached(priority: .utility) {
-                    guard Self.verifyFile(file, expected: expected),
-                          UniverseDB.shared.installHotDatabase(fromGzippedFile: file) else { return false }
-                    PinyinSearchEngine.shared.invalidate()
-                    return true
-                }.value
-                if ok {
-                    UserDefaults.standard.set(expected.version, forKey: hotDBVersionKey)
-                    hasNewerOfflineDB = false
-                    if !silent {
-                        hotDBProgressText = ""
-                        hotDBSuccessMessage = "离线库已更新至 \(expected.updatedAt)"
+        let mirrorURL = "https://edgeone.gh-proxy.com/" + expected.downloadURL
+        let candidates = [mirrorURL, expected.downloadURL]
+        for cand in candidates {
+            guard let url = URL(string: cand) else { continue }
+            do {
+                let (file, response) = try await session.download(from: url)
+                defer { try? FileManager.default.removeItem(at: file) }
+                if let http = response as? HTTPURLResponse, http.statusCode == 200 {
+                    if !silent { hotDBProgressText = "正在校验下载文件和数据库完整性…" }
+                    let ok = await Task.detached(priority: .utility) {
+                        guard Self.verifyFile(file, expected: expected),
+                              UniverseDB.shared.installHotDatabase(fromGzippedFile: file) else { return false }
+                        PinyinSearchEngine.shared.invalidate()
+                        return true
+                    }.value
+                    if ok {
+                        UserDefaults.standard.set(expected.version, forKey: hotDBVersionKey)
+                        hasNewerOfflineDB = false
+                        if !silent {
+                            hotDBProgressText = ""
+                            hotDBSuccessMessage = "离线库已更新至 \(expected.updatedAt)"
+                        }
+                        return true
                     }
-                    return true
                 }
-            }
-        } catch { /* A later attempt can retry the same release. */ }
+            } catch { /* 尝试下一镜像通道 */ }
+        }
         attemptedSilentDBVersions.remove(expected.version)
         if !silent {
             hotDBProgressText = ""
@@ -353,6 +357,18 @@ struct AppUpdateCenterSheet: View {
     @Environment(\.openURL) private var openURL
 
     @State private var copiedHint: String? = nil
+    @State private var dbStats: UniverseDBStats? = nil
+    @State private var isUsingHotDB: Bool = false
+    @State private var isResettingDB: Bool = false
+
+    private func reloadDBStatus() async {
+        let info = await Task.detached(priority: .utility) {
+            (UniverseDB.shared.fetchStats(), UniverseDB.shared.isUsingHotUpdatedDB)
+        }.value
+        guard !Task.isCancelled else { return }
+        dbStats = info.0
+        isUsingHotDB = info.1
+    }
 
     var body: some View {
         NavigationStack {
@@ -453,20 +469,19 @@ struct AppUpdateCenterSheet: View {
 
                     // 3. 离线数据库免重签热更新（扩股 / 补K线 / 新研报无需重新签名！）
                     VStack(alignment: .leading, spacing: 10) {
-                        let st = UniverseDB.shared.fetchStats()
                         HStack {
                             Image(systemName: "bolt.horizontal.circle.fill").foregroundStyle(theme.blue)
                             Text("App 内热更新全市场离线库（免重签）")
                                 .font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                         }
 
-                        Text("本机数据库生成于 \(st.generatedAt)。行情、研究样本和财报各有更新日期。仅在检测到更新时下载并校验。")
+                        Text("本机数据库生成于 \(dbStats?.generatedAt ?? "读取中…")。行情、研究样本和财报各有更新日期。仅在检测到更新时下载并校验。")
                             .font(.system(size: 12.5)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary)
 
                         HStack(spacing: 8) {
-                            infoChip("当前来源", UniverseDB.shared.isUsingHotUpdatedDB ? "App内热更新库" : "随包内置库")
-                            infoChip("A股/旗舰", "\(st.stocksCount) / \(st.universeCount)")
-                            infoChip("历史K线", "\(st.klineBarsCount / 10000)万根")
+                            infoChip("当前来源", isUsingHotDB ? "App内热更新库" : "随包内置库")
+                            infoChip("A股/旗舰", dbStats.map { "\($0.stocksCount) / \($0.universeCount)" } ?? "—")
+                            infoChip("历史K线", dbStats.map { "\($0.klineBarsCount / 10000)万根" } ?? "—")
                         }
 
                         if updater.isHotUpdatingDB {
@@ -491,7 +506,10 @@ struct AppUpdateCenterSheet: View {
                                 RadarHaptics.medium()
                                 Task {
                                     let ok = await updater.hotUpdateOfflineDatabase()
-                                    if ok { store.showToast("离线全市场数据库热更新完成") }
+                                    if ok {
+                                        await reloadDBStatus()
+                                        store.showToast("离线全市场数据库热更新完成")
+                                    }
                                 }
                             } label: {
                                 Label(updater.isHotUpdatingDB ? "正在热更新…" : "一键热更新离线库", systemImage: "arrow.down.doc.fill")
@@ -501,14 +519,23 @@ struct AppUpdateCenterSheet: View {
                                     .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.blue))
                             }
                             .buttonStyle(ScalePressStyle())
-                            .disabled(updater.isHotUpdatingDB)
+                            .disabled(updater.isHotUpdatingDB || isResettingDB)
 
-                            if UniverseDB.shared.isUsingHotUpdatedDB {
-                                Button("恢复内置") {
-                                    UniverseDB.shared.resetToBundledDatabase()
-                                    Task.detached(priority: .utility) { PinyinSearchEngine.shared.invalidate() }
-                                    store.showToast("已恢复内置离线库")
+                            if isUsingHotDB {
+                                Button(isResettingDB ? "恢复中…" : "恢复内置") {
+                                    guard !isResettingDB else { return }
+                                    isResettingDB = true
+                                    Task {
+                                        await Task.detached(priority: .userInitiated) {
+                                            UniverseDB.shared.resetToBundledDatabase()
+                                            PinyinSearchEngine.shared.invalidate()
+                                        }.value
+                                        await reloadDBStatus()
+                                        isResettingDB = false
+                                        store.showToast("已恢复内置离线库")
+                                    }
                                 }
+                                .disabled(isResettingDB || updater.isHotUpdatingDB)
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(theme.inkSecondary)
                                 .padding(.horizontal, 12).padding(.vertical, 10)
@@ -529,6 +556,7 @@ struct AppUpdateCenterSheet: View {
                 }
             }
             .task {
+                await reloadDBStatus()
                 if updater.latestRelease == nil {
                     await updater.checkForUpdates(silent: true, allowAutoPrompt: false)
                 }

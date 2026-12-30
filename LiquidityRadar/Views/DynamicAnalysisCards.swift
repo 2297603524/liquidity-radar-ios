@@ -319,7 +319,14 @@ struct ValuationDynamicAnalysisCard: View {
 struct IndexDriverAttributionCard: View {
     @Environment(\.radarTheme) private var theme
     let report: IndexDriverReport
+    var currentAssetId: String? = nil
     let onTapDriver: (String) -> Void
+
+    private func jumpTarget(for factor: IndexDriverFactor) -> String? {
+        guard let aid = factor.linkedAssetId, !aid.isEmpty else { return nil }
+        if let cur = currentAssetId, aid.lowercased() == cur.lowercased() { return nil }
+        return aid
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -372,8 +379,9 @@ struct IndexDriverAttributionCard: View {
             VStack(spacing: 8) {
                 ForEach(Array(report.factors.enumerated()), id: \.element.id) { idx, f in
                     let col: Color = f.tone > 0 ? theme.upRed : (f.tone < 0 ? theme.downGreen : theme.accent)
+                    let targetId = jumpTarget(for: f)
                     Button {
-                        if let aid = f.linkedAssetId {
+                        if let aid = targetId {
                             onTapDriver(aid)
                         }
                     } label: {
@@ -406,7 +414,7 @@ struct IndexDriverAttributionCard: View {
                                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(theme.ink)
                                 Spacer()
-                                if f.linkedAssetId != nil {
+                                if targetId != nil {
                                     Text("看该指标 ›")
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(theme.blue)
@@ -424,6 +432,7 @@ struct IndexDriverAttributionCard: View {
                         .liquidGlassInset(cornerRadius: 10)
                     }
                     .buttonStyle(.plain)
+                    .disabled(targetId == nil)
                 }
             }
         }

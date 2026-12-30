@@ -18,22 +18,51 @@ private struct PeriodFiling: Identifiable, Sendable {
 
 private extension UniverseDB {
     func reports(for symbol: String) -> [PeriodFiling] {
-        let key = symbol.lowercased()
+        let key = symbol.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return [] }
         lock.lock()
         defer { lock.unlock() }
         guard let db else { return [] }
+
+        // 先按 stocks_cn 主键 symbol 做 O(log N) 精确校验，杜绝 5,504 行全表扫描且防止指数代码串库
+        let resolvedCode: String? = {
+            func codeForSymbol(_ sym: String) -> String? {
+                var s: OpaquePointer?
+                defer { sqlite3_finalize(s) }
+                guard sqlite3_prepare_v2(db, "SELECT code FROM stocks_cn WHERE symbol = ? LIMIT 1", -1, &s, nil) == SQLITE_OK else { return nil }
+                sqlite3_bind_text(s, 1, sym, -1, transient)
+                guard sqlite3_step(s) == SQLITE_ROW else { return nil }
+                let c = colText(s, 0)
+                return c.isEmpty ? nil : c
+            }
+            if key.hasPrefix("sh") || key.hasPrefix("sz") || key.hasPrefix("bj") {
+                return codeForSymbol(key)
+            }
+            if key.count == 6 && key.allSatisfy(\.isNumber) {
+                let pfx = (key.hasPrefix("6") || key.hasPrefix("5")) ? "sh" : ((key.hasPrefix("4") || key.hasPrefix("8") || key.hasPrefix("92")) ? "bj" : "sz")
+                if let hit = codeForSymbol(pfx + key) { return hit }
+            }
+            var s: OpaquePointer?
+            defer { sqlite3_finalize(s) }
+            guard sqlite3_prepare_v2(db, "SELECT code FROM stocks_cn WHERE code = ? LIMIT 1", -1, &s, nil) == SQLITE_OK else { return nil }
+            sqlite3_bind_text(s, 1, key, -1, transient)
+            guard sqlite3_step(s) == SQLITE_ROW else { return nil }
+            let c = colText(s, 0)
+            return c.isEmpty ? nil : c
+        }()
+        guard let code = resolvedCode else { return [] }
+
         let sql = """
-        SELECT f.report_date,f.notice_date,f.available_date,f.revenue_yi,f.profit_yi,
-               f.revenue_yoy,f.profit_yoy,f.eps,f.core_eps,f.ocf_ps,f.bvps,f.roe
-        FROM a_share_filing_history f
-        WHERE f.code=(SELECT code FROM stocks_cn WHERE symbol=? OR code=? LIMIT 1)
-        ORDER BY f.report_date DESC LIMIT 32
+        SELECT report_date,notice_date,available_date,revenue_yi,profit_yi,
+               revenue_yoy,profit_yoy,eps,core_eps,ocf_ps,bvps,roe
+        FROM a_share_filing_history
+        WHERE code = ?
+        ORDER BY report_date DESC LIMIT 32
         """
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
-        sqlite3_bind_text(stmt, 1, key, -1, transient)
-        sqlite3_bind_text(stmt, 2, key, -1, transient)
+        sqlite3_bind_text(stmt, 1, code, -1, transient)
         func number(_ n: Int32) -> Double? {
             guard sqlite3_column_type(stmt, n) != SQLITE_NULL else { return nil }
             let x = sqlite3_column_double(stmt, n)

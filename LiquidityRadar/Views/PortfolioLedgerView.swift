@@ -105,7 +105,7 @@ final class PortfolioLedgerStore: ObservableObject {
     }
 
     static func todayStr() -> String {
-        FastDateFmt.ymd()
+        FastDateFmt.ymdShanghai()
     }
 
     private init() {
@@ -210,6 +210,12 @@ final class PortfolioLedgerStore: ObservableObject {
         if shares <= 0 {
             positions.remove(at: idx)
         } else {
+            let oldTodayShares = positions[idx].todayBuyShares
+            if oldTodayShares > 0 && shares < oldTodayShares {
+                let ratio = shares / oldTodayShares
+                positions[idx].todayBuyShares = shares
+                positions[idx].todayBuyCost *= ratio
+            }
             positions[idx].shares = shares
             positions[idx].costPrice = costPrice
             positions[idx].note = note
@@ -373,8 +379,10 @@ struct PortfolioLedgerView: View {
         guard let url = URL(string: "https://hq.sinajs.cn/list=fx_shkdcny") else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 5
+        req.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
         req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
               let txt = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
               let q1 = txt.firstIndex(of: "\""), let q2 = txt.lastIndex(of: "\""), q1 < q2 else { return nil }
         let parts = txt[txt.index(after: q1)..<q2].split(separator: ",")

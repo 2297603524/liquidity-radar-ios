@@ -107,24 +107,6 @@ struct SectorDynamicReport {
     let bullets: [String]
 }
 
-struct IndexDriverFactor: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let weightPct: Int           // 影响力权重 %（4 因子合计 100%）
-    let liveValueText: String    // 当前实时读数
-    let statusTag: String        // 顺风 / 中性 / 逆风
-    let tone: Int                // 1=顺风, 0=中性, -1=逆风
-    let mechanism: String        // 为什么影响该指数
-    let linkedAssetId: String?   // 可直达的 MarketStore.catalog ID
-}
-
-struct IndexDriverReport {
-    let indexName: String
-    let categoryLabel: String
-    let topDriverSummary: String // 一句话点明“受什么影响最大”
-    let factors: [IndexDriverFactor]
-}
-
 struct QuantTechFactor: Identifiable {
     let id: String
     let reading: String
@@ -692,78 +674,237 @@ enum DynamicAnalysisEngine {
         var tailwinds: [String] = []
         var headwinds: [String] = []
 
+        let kind = AssetDriverEngine.classify(codeOrId: dest.id, name: dest.title)
+        let isMacroIndicator: Bool = {
+            switch kind {
+            case .us10, .realYield, .usSpread, .breakeven, .vix, .netLiq, .gli, .debt,
+                 .bondCn10, .usCnSpread, .cli, .hs300Erp, .margin,
+                 .goldSilverRatio, .copperGoldRatio, .copperLme, .copperShfe, .goldReserve,
+                 .globalMacroGeneric:
+                return true
+            default:
+                return false
+            }
+        }()
+
         if let d = snapshot {
             let gli = d.liquidityV2.gli.score
             let cli = d.liquidityV2.cli.score
-            let tips = d.usMacro.realYield.series.last?.value ?? 2.0
-            let dxy = d.markets.dxy.series.last?.value ?? 102.0
-            let vix = d.markets.vix.series.last?.value ?? 16.0
-            let erp = d.cnMacro.hs300Erp?.series.last?.value ?? 5.5
+            let us10 = d.usMacro.us10.series.last?.value
+            let tips = d.usMacro.realYield.series.last?.value
+            let be = d.usMacro.breakeven.series.last?.value
+            let usSpread = d.usMacro.usSpread.series.last?.value
+            let debt = d.usMacro.debt.series.last?.value
+            let fedRate = d.fed.series.last?.value
+            let netLiq = d.netLiquidity.latest
+            let cn10 = d.cnMacro.bondCn10.series.last?.value
+            let usCnSpread = d.cnMacro.usCnSpread?.series.last?.value
+            let erp = d.cnMacro.hs300Erp?.series.last?.value
+            let dxy = d.markets.dxy.series.last?.value
+            let cnh = d.markets.usdcnh.series.last?.value
+            let eurusd = d.markets.extraSeries?["eurusd"]?.series.last?.value
+            let vix = d.markets.vix.series.last?.value
+            let oil = d.markets.oil.series.last?.value
+            let brent = d.markets.extraSeries?["brent"]?.series.last?.value
+            let copper = d.markets.copper.series.last?.value
             let upR = d.capital.breadth.upRatio
             let turnYi = d.capital.breadth.turnoverYi
-            let pmi = d.cnEconomy?.pmiMfg.last?.value ?? 50.0
+            let pmi = d.cnEconomy?.pmiMfg.last?.value
+            let cpi = d.cnEconomy?.cpiYoy.last?.value
 
-            // 完整匹配 MarketStore.catalog 中的全部 A 股宽基与行业 / 港股 / 美股 / 商品 / 利率汇率 ID！
-            let isCNAsset = [
-                "hs300", "sh000001", "sh000510", "sh000016", "sz399001", "sz399006",
-                "sh000688", "sh000698", "bj899050", "sh000905", "sh000852", "sz399303", "sh000922",
-                "sh000993", "sz399417", "sz399967", "sz399997", "sh000932", "sz399989", "sh000991",
-                "sz399975", "sz399986", "sh000819",
-                "hs300Erp", "margin", "cli", "bondCn10"
-            ].contains(dest.id)
-            let isHKAsset = ["hkHSI", "hkHSTECH"].contains(dest.id)
-            let isUSAsset = ["nasdaq", "usINX", "usDJI", "btc", "hyg", "tlt"].contains(dest.id)
-            let isGoldOrComm = ["gold", "silver", "copper", "oil", "brent", "natgas", "goldReserve"].contains(dest.id)
-
-            if isCNAsset {
+            switch kind {
+            case .aShareBroadCore, .aShareSmallCap, .aShareBroker, .aShareDividendBank,
+                 .aShareRealEstate, .aShareCoal, .aShareNonFerrous, .aShareNewEnergyEnv,
+                 .aShareDefense, .aShareTechGrowth, .aShareConsumerMed:
                 if cli >= 52 { score += 12; tailwinds.append("中国流动性 CLI \(Fmt.num(cli, digits: 1)) 处于偏宽区间，货币环境友好") }
                 else { score -= 8; headwinds.append("中国流动性 CLI \(Fmt.num(cli, digits: 1)) 仍偏谨慎") }
-                if erp >= 5.5 { score += 14; tailwinds.append("沪深300 股债 ERP \(Fmt.num(erp, digits: 2))% 位于高性价比配置带") }
-                else if erp < 4.0 { score -= 10; headwinds.append("股债性价比 ERP 回落至 \(Fmt.num(erp, digits: 2))%，权益安全垫收窄") }
+                if let erp = erp {
+                    if erp >= 5.5 { score += 14; tailwinds.append("沪深300 股债 ERP \(Fmt.num(erp, digits: 2))% 位于高性价比配置带") }
+                    else if erp < 4.0 { score -= 10; headwinds.append("股债性价比 ERP 回落至 \(Fmt.num(erp, digits: 2))%，权益安全垫收窄") }
+                }
                 if turnYi >= 12000 { score += 10; tailwinds.append("两市成交放量至 \(Fmt.num(turnYi, digits: 0)) 亿元，涨跌宽度 \(Fmt.num(upR, digits: 1))%") }
                 else { headwinds.append("两市成交 \(Fmt.num(turnYi, digits: 0)) 亿，留意存量博弈节奏") }
-                if pmi >= 50 { score += 6; tailwinds.append("官方制造业 PMI \(Fmt.num(pmi, digits: 1)) 站上荣枯线") }
-                else { headwinds.append("制造业 PMI \(Fmt.num(pmi, digits: 1)) 仍待需求端进一步修复") }
-            } else if isHKAsset {
+                if let pmi = pmi {
+                    if pmi >= 50 { score += 6; tailwinds.append("官方制造业 PMI \(Fmt.num(pmi, digits: 1)) 站上荣枯线") }
+                    else { headwinds.append("制造业 PMI \(Fmt.num(pmi, digits: 1)) 仍待需求端进一步修复") }
+                }
+
+            case .hkOffshoreCN:
                 if d.capital.southbound.sum20Yi > 150 { score += 14; tailwinds.append("南向资金近 20 日净流入 +\(Fmt.num(d.capital.southbound.sum20Yi, digits: 0)) 亿港元强势托底") }
                 if cli >= 50 { score += 10; tailwinds.append("国内 CLI \(Fmt.num(cli, digits: 1)) 支撑中资基本面预期") }
-                if tips >= 2.0 { score -= 10; headwinds.append("美债 10Y 实际利率 \(Fmt.num(tips, digits: 2))% 仍压制离岸分母估值") }
-                if dxy >= 103 { score -= 8; headwinds.append("美元指数 \(Fmt.num(dxy, digits: 1)) 偏强掣肘外资回流") }
-            } else if isUSAsset {
+                if let tips = tips, tips >= 2.0 { score -= 10; headwinds.append("美债 10Y 实际利率 \(Fmt.num(tips, digits: 2))% 仍压制离岸分母估值") }
+                if let dxy = dxy, dxy >= 103 { score -= 8; headwinds.append("美元指数 \(Fmt.num(dxy, digits: 1)) 偏强掣肘外资回流") }
+
+            case .usEquity, .europeEquity, .indiaEquity, .btc, .hyg:
                 if gli >= 50 { score += 12; tailwinds.append("全球流动性 GLI \(Fmt.num(gli, digits: 1)) 提供估值顺风") }
                 else { score -= 10; headwinds.append("全球流动性 GLI \(Fmt.num(gli, digits: 1)) 偏紧，高估值对利率敏感") }
-                if vix < 18 { score += 8; tailwinds.append("VIX 恐慌指数 \(Fmt.num(vix, digits: 1)) 处于低波风险偏好区间") }
-                else if vix >= 24 { score -= 12; headwinds.append("VIX 飙升至 \(Fmt.num(vix, digits: 1))，短期风险溢价抬升") }
-                if tips >= 2.1 { score -= 10; headwinds.append("10Y TIPS 实际利率 \(Fmt.num(tips, digits: 2))% 构成估值阻力") }
-                else { score += 8; tailwinds.append("10Y TIPS 实际利率 \(Fmt.num(tips, digits: 2))% 压力可控") }
-            } else if isGoldOrComm {
-                if dxy < 101 { score += 12; tailwinds.append("美元指数回落至 \(Fmt.num(dxy, digits: 1)) 利好美元计价商品") }
-                else { score -= 6; headwinds.append("美元指数 \(Fmt.num(dxy, digits: 1)) 对商品名义价格形成边际牵制") }
-                if tips >= 2.0 { headwinds.append("美债 10Y 实际利率 \(Fmt.num(tips, digits: 2))% 抬高无息资产持有机会成本") }
-                else { score += 12; tailwinds.append("实际利率回落至 \(Fmt.num(tips, digits: 2))% 驱动贵金属重估") }
-                if dest.id == "gold" || dest.id == "goldReserve" { tailwinds.append("美国联邦国债高企与全球央行持续增持黄金构成中长期信用底") }
-            } else {
-                tailwinds.append("最新全历史分位 \(Fmt.num(pctAll, digits: 1))%（Z-Score \(Fmt.signed(zScore, digits: 2, suffix: "σ"))），近 1 年分位 \(Fmt.num(pct1Y, digits: 1))%")
-                if ma60Dev > 0 { tailwinds.append("当前位于 60 日均线上方 +\(Fmt.num(ma60Dev, digits: 1))%，惯性偏强") }
-                else { headwinds.append("当前位于 60 日均线下方 \(Fmt.num(ma60Dev, digits: 1))%，趋势仍在消化") }
+                if let vix = vix {
+                    if vix < 18 { score += 8; tailwinds.append("VIX 恐慌指数 \(Fmt.num(vix, digits: 1)) 处于低波风险偏好区间") }
+                    else if vix >= 24 { score -= 12; headwinds.append("VIX 飙升至 \(Fmt.num(vix, digits: 1))，短期风险溢价抬升") }
+                }
+                if let tips = tips {
+                    if tips >= 2.1 { score -= 10; headwinds.append("10Y TIPS 实际利率 \(Fmt.num(tips, digits: 2))% 构成估值阻力") }
+                    else { score += 8; tailwinds.append("10Y TIPS 实际利率 \(Fmt.num(tips, digits: 2))% 压力可控") }
+                }
+
+            case .tlt:
+                if let us10 = us10 {
+                    if us10 <= 4.0 { score += 14; tailwinds.append("美债 10Y 收益率回落至 \(Fmt.num(us10, digits: 2))%，长久期资本利得顺风") }
+                    else if us10 >= 4.5 { score -= 12; headwinds.append("美债 10Y 高企于 \(Fmt.num(us10, digits: 2))%，高久期债券持续承压") }
+                }
+                if let be = be {
+                    if be <= 2.1 { score += 8; tailwinds.append("10Y 通胀预期 \(Fmt.num(be, digits: 2))% 温和可控，利好降息定价") }
+                    else if be >= 2.4 { score -= 8; headwinds.append("10Y 通胀预期抬升至 \(Fmt.num(be, digits: 2))%，侵蚀长债票息吸引力") }
+                }
+                if let vix = vix, vix >= 22 { score += 8; tailwinds.append("VIX 升至 \(Fmt.num(vix, digits: 1))，避险资金回流长端美债") }
+                if let debt = debt, debt >= 36 { headwinds.append("美国联邦国债达 $\(Fmt.num(debt, digits: 1))T，发债供给抬升长端期限溢价") }
+
+            case .gold, .silver:
+                if let dxy = dxy {
+                    if dxy < 101 { score += 12; tailwinds.append("美元指数回落至 \(Fmt.num(dxy, digits: 1)) 利好美元计价贵金属") }
+                    else { score -= 6; headwinds.append("美元指数 \(Fmt.num(dxy, digits: 1)) 对名义金银价形成边际牵制") }
+                }
+                if let tips = tips {
+                    if tips >= 2.0 { headwinds.append("美债 10Y 实际利率 \(Fmt.num(tips, digits: 2))% 抬高无息资产机会成本") }
+                    else { score += 12; tailwinds.append("实际利率回落至 \(Fmt.num(tips, digits: 2))% 驱动贵金属重估") }
+                }
+                if let debt = debt {
+                    tailwinds.append("美国联邦国债达 $\(Fmt.num(debt, digits: 1))T，主权信用对冲与央行购金构筑长期底仓")
+                }
+
+            case .crudeOil, .natgas, .copper:
+                if let dxy = dxy {
+                    if dxy < 101 { score += 10; tailwinds.append("美元指数 \(Fmt.num(dxy, digits: 1)) 偏弱，利好美元计价大宗商品") }
+                    else { score -= 6; headwinds.append("强美元（DXY \(Fmt.num(dxy, digits: 1))）抬高非美进口采购成本") }
+                }
+                if let pmi = pmi {
+                    if pmi >= 50 { score += 10; tailwinds.append("中国制造业 PMI \(Fmt.num(pmi, digits: 1)) 处扩张区间，支撑工业能源需求") }
+                    else { score -= 6; headwinds.append("中国制造业 PMI \(Fmt.num(pmi, digits: 1)) 偏弱，制约顺周期补库力度") }
+                }
+                if let be = be, be >= 2.2 { score += 6; tailwinds.append("美国 10Y 通胀预期 \(Fmt.num(be, digits: 2))% 支撑再通胀定价") }
+
+            case .dxy:
+                if let us10 = us10 {
+                    if us10 >= 4.2 { score += 12; tailwinds.append("美债 10Y 收益率维持 \(Fmt.num(us10, digits: 2))% 高位，利差优势支撑美元") }
+                    else if us10 <= 3.5 { score -= 10; headwinds.append("美债 10Y 回落至 \(Fmt.num(us10, digits: 2))%，美元利差支撑减弱") }
+                }
+                if let tips = tips {
+                    if tips >= 2.0 { score += 10; tailwinds.append("10Y TIPS 实际利率 \(Fmt.num(tips, digits: 2))% 偏高，增强美元真实收益吸引力") }
+                    else if tips <= 1.2 { score -= 8; headwinds.append("实际利率回落至 \(Fmt.num(tips, digits: 2))%，削弱美元强势基础") }
+                }
+                if let eurusd = eurusd {
+                    if eurusd <= 1.07 { score += 8; tailwinds.append("欧元/美元走弱至 \(Fmt.num(eurusd, digits: 4))（占篮子 57.6%），直接托举 DXY") }
+                    else if eurusd >= 1.12 { score -= 8; headwinds.append("欧元走强至 \(Fmt.num(eurusd, digits: 4))，压制美元指数上行空间") }
+                }
+                if let vix = vix, vix >= 22 { score += 6; tailwinds.append("VIX 升至 \(Fmt.num(vix, digits: 1))，全球避险需求回流美元") }
+
+            case .usdcnh:
+                if let dxy = dxy {
+                    if dxy >= 103 { score += 10; tailwinds.append("美元指数 \(Fmt.num(dxy, digits: 1)) 偏强，对 USD/CNH 形成上行推力") }
+                    else if dxy <= 100 { score -= 10; headwinds.append("美元指数回落至 \(Fmt.num(dxy, digits: 1))，利好人民币走强（压低 USD/CNH）") }
+                }
+                if let sp = usCnSpread {
+                    if sp <= -2.0 { score += 8; tailwinds.append("中美 10Y 利差倒挂 \(Fmt.num(sp, digits: 2))%，套息端施压人民币") }
+                    else { headwinds.append("中美利差倒挂收窄至 \(Fmt.num(sp, digits: 2))%，贬值压力缓释") }
+                }
+                if let pmi = pmi, pmi >= 50 { score -= 6; headwinds.append("中国制造业 PMI \(Fmt.num(pmi, digits: 1)) 改善，基本面支撑人民币企稳") }
+
+            case .jpy:
+                if let us10 = us10 {
+                    if us10 >= 4.2 { score += 12; tailwinds.append("美债 10Y \(Fmt.num(us10, digits: 2))% 维持高美日利差，套息资金推升 USD/JPY") }
+                    else { score -= 8; headwinds.append("美债收益率回落收窄美日利差，制约 USD/JPY 上行") }
+                }
+                if let vix = vix {
+                    if vix >= 22 { score -= 10; headwinds.append("VIX 升至 \(Fmt.num(vix, digits: 1))，警惕套息平仓引发日元急升") }
+                    else if vix < 16 { score += 6; tailwinds.append("低 VIX（\(Fmt.num(vix, digits: 1))）环境利于日元套息交易延续") }
+                }
+
+            case .eurusd, .gbpusd, .audusd:
+                if let dxy = dxy {
+                    if dxy <= 100 { score += 12; tailwinds.append("美元指数回落至 \(Fmt.num(dxy, digits: 1))，释放非美货币反弹空间") }
+                    else if dxy >= 103 { score -= 10; headwinds.append("强美元（DXY \(Fmt.num(dxy, digits: 1))）直接压制非美汇率表现") }
+                }
+                if let us10 = us10, us10 >= 4.3 { score -= 8; headwinds.append("美债 10Y 高企于 \(Fmt.num(us10, digits: 2))%，利差端偏向美元") }
+                if kind == .audusd, let copper = copper {
+                    tailwinds.append("工业金属锚 COMEX 铜 $\(Fmt.num(copper, digits: 0))/t，主导商品货币贸易条件")
+                } else if kind == .eurusd, let brent = brent, brent >= 85 {
+                    headwinds.append("布伦特原油 $\(Fmt.num(brent, digits: 1)) 偏高，抬升欧洲能源进口成本")
+                } else if let vix = vix, vix < 18 {
+                    score += 6; tailwinds.append("低 VIX（\(Fmt.num(vix, digits: 1))）支持顺周期外币风险偏好")
+                }
+
+            case .us10, .realYield, .usSpread, .breakeven, .vix, .netLiq, .gli, .debt:
+                if let fedRate = fedRate {
+                    tailwinds.append("美联储政策利率基准 \(Fmt.num(fedRate, digits: 2))%，当前全球流动性 GLI \(Fmt.num(gli, digits: 1)) 分")
+                }
+                if let netLiq = netLiq, kind != .netLiq {
+                    if netLiq >= 5.8 { tailwinds.append("美元净流动性 $\(Fmt.num(netLiq, digits: 2))T 处于相对宽裕区间") }
+                    else { headwinds.append("美元净流动性 $\(Fmt.num(netLiq, digits: 2))T 偏紧，制约风险资产扩张") }
+                }
+                if let tips = tips, kind != .realYield {
+                    if tips >= 2.2 { headwinds.append("10Y TIPS 实际利率 \(Fmt.num(tips, digits: 2))% 维持高位紧缩") }
+                    else { tailwinds.append("10Y TIPS 实际利率 \(Fmt.num(tips, digits: 2))% 处于相对温和区间") }
+                }
+                if let oil = oil, kind == .breakeven {
+                    tailwinds.append("WTI 原油 $\(Fmt.num(oil, digits: 2)) 与大宗能源价格直接牵引长期通胀预期")
+                }
+
+            case .bondCn10, .usCnSpread, .cli, .hs300Erp, .margin:
+                if let cn10 = cn10, kind != .bondCn10 {
+                    tailwinds.append("中国 10Y 国债收益率 \(Fmt.num(cn10, digits: 2))%（国内无风险定价基准）")
+                }
+                if let pmi = pmi {
+                    if pmi >= 50 { tailwinds.append("官方制造业 PMI \(Fmt.num(pmi, digits: 1)) 站上荣枯线，经济动能企稳") }
+                    else { headwinds.append("制造业 PMI \(Fmt.num(pmi, digits: 1)) 偏弱，宽货币托底需求仍在") }
+                }
+                if let cpi = cpi, kind == .bondCn10 {
+                    tailwinds.append("国内 CPI 同比 \(Fmt.num(cpi, digits: 1))% 处于温和低通胀带，支撑低利率环境")
+                }
+                if let cnh = cnh, kind != .usdcnh {
+                    if cnh >= 7.2 { headwinds.append("离岸人民币 \(Fmt.num(cnh, digits: 4)) 偏弱，对国内利率与外资形成边际制约") }
+                    else { tailwinds.append("离岸人民币 \(Fmt.num(cnh, digits: 4)) 相对平稳，外部政策空间友好") }
+                }
+
+            case .goldSilverRatio, .copperGoldRatio, .copperLme, .copperShfe, .goldReserve, .globalMacroGeneric:
+                if let dxy = dxy {
+                    tailwinds.append("外部计价锚 DXY \(Fmt.num(dxy, digits: 2))，全球流动性 GLI \(Fmt.num(gli, digits: 1)) 分")
+                }
+                if let pmi = pmi {
+                    if pmi >= 50 { tailwinds.append("中国制造业 PMI \(Fmt.num(pmi, digits: 1)) 处于扩张区间，工业补库偏暖") }
+                    else { headwinds.append("中国制造业 PMI \(Fmt.num(pmi, digits: 1)) 弱于荣枯线，实体需求仍在磨底") }
+                }
             }
         }
 
-        // 技术面与极值均值回归补充
-        if ma60Dev > 1.5 && dest.unit != "%" { score += 8; tailwinds.append("趋势站稳 60 日线（乖离 +\(Fmt.num(ma60Dev, digits: 1))%，20日\(Fmt.signed(ret20, digits: 1, suffix: "%"))），RSI \(Fmt.num(rsi14, digits: 1))") }
-        else if ma60Dev < -3.0 && dest.unit != "%" { score -= 6; headwinds.append("偏离 60 日线 \(Fmt.num(ma60Dev, digits: 1))%，需观察放量企稳信号") }
-        if pct1Y <= 22 && dest.unit != "%" { score += 8; tailwinds.append("近 1 年分位仅 \(Fmt.num(pct1Y, digits: 0))%（Z-Score \(Fmt.signed(zScore, digits: 2, suffix: "σ"))），低位赔率占优") }
-        else if pct1Y >= 85 && dest.unit != "%" { headwinds.append("近 1 年分位达 \(Fmt.num(pct1Y, digits: 0))%（Z-Score \(Fmt.signed(zScore, digits: 2, suffix: "σ"))），追高盈亏比收窄") }
+        // 技术面与极值均值回归补充（避免与上方重复，且仅在非百分比利率序列时按均线趋势加减分）
+        if dest.unit != "%" {
+            if ma60Dev > 1.5 { score += 8; tailwinds.append("趋势站稳 60 日线（乖离 +\(Fmt.num(ma60Dev, digits: 1))%，20日\(Fmt.signed(ret20, digits: 1, suffix: "%"))），RSI \(Fmt.num(rsi14, digits: 1))") }
+            else if ma60Dev < -3.0 { score -= 6; headwinds.append("位于 60 日线下方 \(Fmt.num(ma60Dev, digits: 1))%（20日\(Fmt.signed(ret20, digits: 1, suffix: "%"))），观察企稳信号") }
+            if pct1Y <= 22 { score += 8; tailwinds.append("近 1 年分位仅 \(Fmt.num(pct1Y, digits: 0))%（Z-Score \(Fmt.signed(zScore, digits: 2, suffix: "σ"))），处阶段低位区") }
+            else if pct1Y >= 85 { headwinds.append("近 1 年分位达 \(Fmt.num(pct1Y, digits: 0))%（Z-Score \(Fmt.signed(zScore, digits: 2, suffix: "σ"))），处阶段高位极值区") }
+        }
 
         score = min(max(score, 15), 95)
-        let (label, tone): (String, Int) = score >= 66 ? ("宏观与趋势共振顺风", 1) : (score <= 40 ? ("逆风压制谨慎防守", -1) : ("多空因子交织震荡", 0))
+        let (label, tone): (String, Int) = {
+            if isMacroIndicator {
+                if score >= 66 { return ("宏观读数偏高/扩张", 1) }
+                if score <= 40 { return ("宏观读数偏紧/回落", -1) }
+                return ("宏观信号中性均衡", 0)
+            }
+            if score >= 66 { return ("宏观与趋势共振顺风", 1) }
+            if score <= 40 { return ("逆风压制谨慎防守", -1) }
+            return ("多空因子交织震荡", 0)
+        }()
         let advice: String = {
+            if isMacroIndicator {
+                return "宏观信号解读：该指标属跨资产定价锚或结构观测指标（非直接权益建仓标的），建议结合下方「核心驱动归因」跟踪其对股市、债券、黄金与汇率的传导方向。"
+            }
             if score >= 68 { return "配置建议：宏观与动量形成正向共振，回调至 60 日线附近具备较高胜率，适合维持标准偏多仓位。" }
             if score <= 42 { return "配置建议：宏观逆风与趋势承压并存，宜控制敞口、以防御/观察为主，静待利率或流动性拐点确认。" }
-            return "配置建议：多空力量均衡，宜采用分批定投或高抛低吸波段策略，切忌情绪化追涨杀跌。"
+            return "配置建议：多空力量均衡，宜采用分批节奏或高抛低吸波段策略，切忌情绪化追涨杀跌。"
         }()
         let verdict = "\(dest.title) 最新 \(Fmt.num(last, digits: dest.digits))\(dest.unit)，处于近 1 年 \(Fmt.num(pct1Y, digits: 1))% 分位（全历史 \(Fmt.num(pctAll, digits: 1))%，Z-Score \(Fmt.signed(zScore, digits: 2, suffix: "σ"))），"
-            + "距 52 周高点回撤 \(Fmt.num(dd52, digits: 1))%。当前顺风因子 \(tailwinds.count) 项、逆风约束 \(headwinds.count) 项，整体定性为「\(label)」。"
+            + "距 52 周高点回撤 \(Fmt.num(dd52, digits: 1))%。当前正向/支撑因子 \(tailwinds.count) 项、制约/反向因子 \(headwinds.count) 项，整体定性为「\(label)」。"
 
         return IndexDynamicReport(
             macroScore: score, regimeLabel: label, regimeTone: tone,
@@ -814,129 +955,9 @@ enum DynamicAnalysisEngine {
         return SectorDynamicReport(score: score, stanceLabel: label, tone: tone, breadthUpPct: breadthPct, valuationTag: valTag, verdict: verdict, bullets: bullets)
     }
 
-    // MARK: 5. 指数核心驱动归因引擎（「本指数受什么影响最大？」· 全实时数据联动）
+    // MARK: 5. 全市场核心驱动归因引擎（「受什么影响最大？」· 委托 AssetDriverEngine 全 61 跨资产 + 57 估值指数精准覆盖）
     static func analyzeIndexDrivers(codeOrId: String, name: String, snapshot: V5Snapshot?) -> IndexDriverReport {
-        let k = codeOrId.lowercased()
-        let n = name
-        let gli = snapshot?.liquidityV2.gli.score ?? 52.0
-        let cli = snapshot?.liquidityV2.cli.score ?? 55.0
-        let tips = snapshot?.usMacro.realYield.series.last?.value ?? 2.5
-        let cn10 = snapshot?.cnMacro.bondCn10.series.last?.value ?? 1.75
-        let erp = snapshot?.cnMacro.hs300Erp?.series.last?.value ?? 5.8
-        let dxy = snapshot?.markets.dxy.series.last?.value ?? 104.0
-        let vix = snapshot?.markets.vix.series.last?.value ?? 16.0
-        let netLiq = snapshot?.netLiquidity.latest ?? 5.47
-        let turnYi = snapshot?.capital.breadth.turnoverYi ?? 12000.0
-        let sb20 = snapshot?.capital.southbound.sum20Yi ?? 180.0
-        let pmi = snapshot?.cnEconomy?.pmiMfg.last?.value ?? 50.0
-        let marginYi = snapshot?.capital.margin.financing.last?.value ?? 21000.0
-
-        // 1) 北证50 / 国证2000 / 中证1000（小微盘高弹性宽基）
-        if k.contains("899050") || k.contains("399303") || k.contains("000852") || n.contains("北证") || n.contains("2000") || n.contains("1000") {
-            let f1 = IndexDriverFactor(
-                id: "turn", name: "两市成交额与小微盘流动性", weightPct: 38,
-                liveValueText: "\(Fmt.num(turnYi, digits: 0)) 亿元",
-                statusTag: turnYi >= 13000 ? "强顺风" : (turnYi >= 9000 ? "中性" : "缩量逆风"),
-                tone: turnYi >= 13000 ? 1 : (turnYi >= 9000 ? 0 : -1),
-                mechanism: "小微盘与北证 50 弹性极度依赖活跃增量成交额与游资/量化流动性，放量万亿以上时超额收益最显著。",
-                linkedAssetId: "margin"
-            )
-            let f2 = IndexDriverFactor(
-                id: "cli", name: "中国货币流动性 CLI", weightPct: 26,
-                liveValueText: "\(Fmt.num(cli, digits: 1)) 分",
-                statusTag: cli >= 52 ? "宽松顺风" : "偏紧承压",
-                tone: cli >= 52 ? 1 : -1,
-                mechanism: "国内广义流动性（M1/M2 与利率）决定小盘估值扩张上限与题材持续性。",
-                linkedAssetId: "cli"
-            )
-            let f3 = IndexDriverFactor(
-                id: "margin", name: "两融杠杆风险偏好", weightPct: 20,
-                liveValueText: "\(Fmt.num(marginYi, digits: 0)) 亿",
-                statusTag: marginYi >= 18000 ? "活跃顺风" : "中性",
-                tone: marginYi >= 18000 ? 1 : 0,
-                mechanism: "高风偏杠杆资金是专精特新与中小盘主题行情的直接推手。",
-                linkedAssetId: "margin"
-            )
-            let f4 = IndexDriverFactor(
-                id: "erp", name: "A 股整体股债性价比 ERP", weightPct: 16,
-                liveValueText: "\(Fmt.num(erp, digits: 2))%",
-                statusTag: erp >= 5.5 ? "底部安全垫" : "中性",
-                tone: erp >= 5.5 ? 1 : 0,
-                mechanism: "全市场 ERP 处高位时跌无可跌，小盘弹性往往率先爆发修复。",
-                linkedAssetId: "hs300Erp"
-            )
-            return IndexDriverReport(indexName: name, categoryLabel: "A 股小微盘高弹性宽基", topDriverSummary: "受「两市成交额与小微盘流动性（38%）」及「中国流动性 CLI（26%）」影响最大，属于典型流动性与风偏驱动型指数。", factors: [f1, f2, f3, f4])
-        }
-
-        // 2) 证券公司（牛市旗手）
-        if k.contains("399975") || n.contains("证券") || n.contains("券商") {
-            let f1 = IndexDriverFactor(id: "turn", name: "A 股两市日成交额", weightPct: 45, liveValueText: "\(Fmt.num(turnYi, digits: 0)) 亿", statusTag: turnYi >= 13000 ? "业绩爆发" : (turnYi >= 9500 ? "稳健" : "低迷逆风"), tone: turnYi >= 13000 ? 1 : (turnYi >= 9500 ? 0 : -1), mechanism: "经纪佣金与两融利息直接挂钩两市成交量，是券商盈利与估值的第一核心命门！", linkedAssetId: "margin")
-            let f2 = IndexDriverFactor(id: "margin", name: "融资融券杠杆规模", weightPct: 25, liveValueText: "\(Fmt.num(marginYi, digits: 0)) 亿", statusTag: marginYi >= 18000 ? "顺风" : "中性", tone: marginYi >= 18000 ? 1 : 0, mechanism: "两融余额扩张直接增厚券商信用业务净收入，并放大市场贝塔情绪。", linkedAssetId: "margin")
-            let f3 = IndexDriverFactor(id: "cli", name: "中国流动性 CLI 与政策", weightPct: 18, liveValueText: "\(Fmt.num(cli, digits: 1)) 分", statusTag: cli >= 52 ? "顺风" : "偏紧", tone: cli >= 52 ? 1 : -1, mechanism: "降准降息与资本市场并购重组政策往往成为券商脉冲行情的催化剂。", linkedAssetId: "cli")
-            let f4 = IndexDriverFactor(id: "hs300", name: "权益牛熊趋势与自营弹性", weightPct: 12, liveValueText: "ERP \(Fmt.num(erp, digits: 2))%", statusTag: erp >= 5.5 ? "高赔率" : "中性", tone: erp >= 5.5 ? 1 : 0, mechanism: "市场转牛时券商自营权益投资收益成倍放大，呈现极强戴维斯双击。", linkedAssetId: "hs300")
-            return IndexDriverReport(indexName: name, categoryLabel: "A 股强周期非银行业", topDriverSummary: "受「A 股两市日成交额（45%）」与「两融杠杆规模（25%）」影响最大，成交量放大即是最强右侧信号。", factors: [f1, f2, f3, f4])
-        }
-
-        // 3) 红利 / 银行 / 低波价值
-        if k.contains("000922") || k.contains("000015") || k.contains("399986") || k.contains("30269") || n.contains("红利") || n.contains("银行") || n.contains("价值") {
-            let f1 = IndexDriverFactor(id: "cn10", name: "中国 10Y 无风险国债利率", weightPct: 40, liveValueText: "\(Fmt.num(cn10, digits: 2))%", statusTag: cn10 <= 2.2 ? "低利率强顺风" : "利率抬升承压", tone: cn10 <= 2.2 ? 1 : -1, mechanism: "高股息红利本质是“含权永续债”，中债 10Y 收益率越低，4%+ 股息的替代吸引力越强！", linkedAssetId: "bondCn10")
-            let f2 = IndexDriverFactor(id: "erp", name: "股息率相对国债超额利差", weightPct: 25, liveValueText: "中债 \(Fmt.num(cn10, digits: 2))%", statusTag: cn10 <= 2.2 ? "高利差保护" : "中性", tone: cn10 <= 2.2 ? 1 : 0, mechanism: "险资、社保等长线配置资金紧盯股息率与国债利差，利差 >2% 构成坚实买盘底。", linkedAssetId: "hs300Erp")
-            let f3 = IndexDriverFactor(id: "pmi", name: "宏观风险偏好（逆向防御）", weightPct: 20, liveValueText: "PMI \(Fmt.num(pmi, digits: 1))", statusTag: pmi < 50.5 ? "防御占优" : "成长分流", tone: pmi < 50.5 ? 1 : 0, mechanism: "经济弱复苏或市场避险期红利跑赢显著；强牛市弹性阶段容易阶段性跑输成长股。", linkedAssetId: "cli")
-            let f4 = IndexDriverFactor(id: "cli", name: "国内宽货币流动性 CLI", weightPct: 15, liveValueText: "\(Fmt.num(cli, digits: 1)) 分", statusTag: cli >= 50 ? "友好" : "中性", tone: cli >= 50 ? 1 : 0, mechanism: "低资金成本推动银行理财与绝对收益资金持续增配低波红利。", linkedAssetId: "cli")
-            return IndexDriverReport(indexName: name, categoryLabel: "红利高股息防御策略", topDriverSummary: "受「中国 10Y 无风险国债利率（40%）」与「股息-国债利差（25%）」影响最大，利率下行周期最占优。", factors: [f1, f2, f3, f4])
-        }
-
-        // 4) 科创50 / 科创100 / 创业板 / 科技 / 信息 / 半导体 / 新能源 / 军工
-        if k.contains("000688") || k.contains("000698") || k.contains("399006") || k.contains("000993") || k.contains("399417") || k.contains("399967") || n.contains("科创") || n.contains("创业") || n.contains("科技") || n.contains("电子") || n.contains("信息") || n.contains("5G") || n.contains("TMT") || n.contains("新能源") || n.contains("军工") || n.contains("传媒") {
-            let f1 = IndexDriverFactor(id: "tips", name: "美债 10Y TIPS 实际利率与全球 GLI", weightPct: 32, liveValueText: "TIPS \(Fmt.num(tips, digits: 2))% · GLI \(Fmt.num(gli, digits: 0))", statusTag: tips <= 2.0 ? "贴现顺风" : "高利率杀估值", tone: tips <= 2.0 ? 1 : -1, mechanism: "高估值长久期成长股对无风险贴现率最敏感，TIPS 实际利率下行直接打开估值天花板。", linkedAssetId: "realYield")
-            let f2 = IndexDriverFactor(id: "cli", name: "中国流动性 CLI 与两市成交", weightPct: 28, liveValueText: "CLI \(Fmt.num(cli, digits: 1)) · \(Fmt.num(turnYi, digits: 0))亿", statusTag: (cli >= 52 && turnYi >= 11000) ? "充裕顺风" : "存量博弈", tone: (cli >= 52 && turnYi >= 11000) ? 1 : 0, mechanism: "科技成长极需充裕成交量与国内宽松流动性支撑高换手与主题轮动。", linkedAssetId: "cli")
-            let f3 = IndexDriverFactor(id: "nasdaq", name: "全球 AI/科技产业链映射", weightPct: 22, liveValueText: "纳指联动", statusTag: gli >= 50 ? "景气共振" : "承压", tone: gli >= 50 ? 1 : -1, mechanism: "海外算力/半导体周期与纳指 100 趋势直接向 A 股硬科技链条传导估值预期。", linkedAssetId: "nasdaq")
-            let f4 = IndexDriverFactor(id: "margin", name: "两融风险偏好与产业政策", weightPct: 18, liveValueText: "两融 \(Fmt.num(marginYi, digits: 0))亿", statusTag: marginYi >= 18000 ? "风偏高涨" : "中性", tone: marginYi >= 18000 ? 1 : 0, mechanism: "自主可控、国产替代政策与杠杆风险偏好共同决定阶段弹性上限。", linkedAssetId: "margin")
-            return IndexDriverReport(indexName: name, categoryLabel: "科技与高弹性成长指数", topDriverSummary: "受「美债 10Y 实际利率与全球流动性 GLI（32%）」及「国内流动性 CLI 与成交额（28%）」双分母影响最大。", factors: [f1, f2, f3, f4])
-        }
-
-        // 5) 有色金属 / 煤炭 / 大宗商品（黄金/白银/铜/油）
-        if k.contains("000819") || k.contains("399998") || ["gold", "silver", "copper", "oil", "brent", "natgas"].contains(k) || n.contains("有色") || n.contains("煤炭") || n.contains("黄金") || n.contains("铜") || n.contains("油") {
-            let f1 = IndexDriverFactor(id: "dxy", name: "美元指数 DXY 与全球定价", weightPct: 36, liveValueText: "DXY \(Fmt.num(dxy, digits: 2))", statusTag: dxy <= 101 ? "弱美元强顺风" : "强美元牵制", tone: dxy <= 101 ? 1 : -1, mechanism: "国际大宗商品以美元计价，美元走弱直接推升铜/金/油名义价格与资源股盈利。", linkedAssetId: "dxy")
-            let f2 = IndexDriverFactor(id: "tips", name: "美债 10Y TIPS 实际利率与通胀", weightPct: 28, liveValueText: "TIPS \(Fmt.num(tips, digits: 2))%", statusTag: tips <= 2.0 ? "顺风" : "压制", tone: tips <= 2.0 ? 1 : -1, mechanism: "实际利率决定贵金属机会成本，通胀预期抬升则催化顺周期资源重估。", linkedAssetId: "realYield")
-            let f3 = IndexDriverFactor(id: "pmi", name: "全球与中国制造业补库周期", weightPct: 22, liveValueText: "中国PMI \(Fmt.num(pmi, digits: 1))", statusTag: pmi >= 50 ? "扩张需求" : "弱需求", tone: pmi >= 50 ? 1 : -1, mechanism: "中美制造业 PMI 站上荣枯线驱动工业金属（铜/铝）与能源需求扩张。", linkedAssetId: "copper")
-            let f4 = IndexDriverFactor(id: "debt", name: "全球央行购金与财政信用周期", weightPct: 14, liveValueText: "美债 $\(Fmt.num(snapshot?.usMacro.debt.series.last?.value ?? 40.8, digits: 1))T", statusTag: "长期顺风", tone: 1, mechanism: "高债务财政主导与去美元化央行购金构筑黄金与稀缺资源长期中枢上移。", linkedAssetId: "debt")
-            return IndexDriverReport(indexName: name, categoryLabel: "周期资源与大宗商品", topDriverSummary: "受「美元指数 DXY（36%）」与「美债 10Y 实际利率及通胀预期（28%）」影响最大，兼受制造业补库周期牵引。", factors: [f1, f2, f3, f4])
-        }
-
-        // 6) 港股 / 恒生科技 / 中概互联 / 恒生指数
-        if k.hasPrefix("hk") || k.contains("30533") || k.contains("11136") || k.contains("hsf") || k.contains("sph") || n.contains("恒生") || n.contains("香港") || n.contains("中概") || n.contains("互联") || n.contains("国企") {
-            let f1 = IndexDriverFactor(id: "tips", name: "全球美元流动性 GLI 与 10Y TIPS", weightPct: 36, liveValueText: "GLI \(Fmt.num(gli, digits: 1)) · TIPS \(Fmt.num(tips, digits: 2))%", statusTag: (gli >= 50 && tips < 2.2) ? "离岸顺风" : "分母承压", tone: (gli >= 50 && tips < 2.2) ? 1 : -1, mechanism: "港股实行联系汇率制，外资定价分母直接绑定美债收益率与美元全球流动性！", linkedAssetId: "realYield")
-            let f2 = IndexDriverFactor(id: "sb", name: "南向港股通 20 日净流入", weightPct: 26, liveValueText: Fmt.signed(sb20, digits: 0, suffix: " 亿HKD"), statusTag: sb20 >= 150 ? "内资强承接" : (sb20 >= 0 ? "温和流入" : "流出"), tone: sb20 >= 150 ? 1 : (sb20 >= 0 ? 0 : -1), mechanism: "南向资金已成为港股核心边际定价力量，持续大幅净买入显著封杀下行空间。", linkedAssetId: "hkHSI")
-            let f3 = IndexDriverFactor(id: "cnh", name: "美元指数 DXY 与人民币汇率", weightPct: 20, liveValueText: "DXY \(Fmt.num(dxy, digits: 1))", statusTag: dxy <= 102 ? "汇兑顺风" : "强美元压制", tone: dxy <= 102 ? 1 : -1, mechanism: "离岸中资盈利以人民币计价、港币/美元交易，汇率企稳升值触发外资回流。", linkedAssetId: "usdcnh")
-            let f4 = IndexDriverFactor(id: "cli", name: "中国内需盈利与互联网回购", weightPct: 18, liveValueText: "CLI \(Fmt.num(cli, digits: 1))", statusTag: cli >= 52 ? "基本面托底" : "温和", tone: cli >= 52 ? 1 : 0, mechanism: "国内社零消费与头部互联网巨额回购分红构成分子端盈利底。", linkedAssetId: "cli")
-            return IndexDriverReport(indexName: name, categoryLabel: "港股与离岸中国资产", topDriverSummary: "受「全球美元流动性 GLI & 美债 TIPS（36%）」与「南向资金净流入（26%）」双轮影响最大（分子看中国、分母看美国）。", factors: [f1, f2, f3, f4])
-        }
-
-        // 7) 美股 / 海外发达市场（纳指100 / 标普500 / 道指 / 德国DAX / BTC）
-        if ["nasdaq", "usinx", "usdji", "sp500", "ndx", "gdaxi", "935600", "btc"].contains(k) || n.contains("纳指") || n.contains("标普") || n.contains("道琼斯") || n.contains("德国") || n.contains("印度") || n.contains("比特币") {
-            let f1 = IndexDriverFactor(id: "netLiq", name: "美元净流动性 (Fed−TGA−RRP)", weightPct: 36, liveValueText: "$\(Fmt.num(netLiq, digits: 2))T · GLI \(Fmt.num(gli, digits: 1))", statusTag: gli >= 50 ? "流动性顺风" : "抽水逆风", tone: gli >= 50 ? 1 : -1, mechanism: "华尔街最硬核的水龙头指标：美联储资产负债表与财政部 TGA 释放直接推升纳指与风险资产！", linkedAssetId: "netLiq")
-            let f2 = IndexDriverFactor(id: "tips", name: "美债 10Y TIPS 与美联储利率路径", weightPct: 30, liveValueText: "TIPS \(Fmt.num(tips, digits: 2))%", statusTag: tips <= 2.1 ? "温和可控" : "高压贴现", tone: tips <= 2.1 ? 1 : -1, mechanism: "10Y 实际利率突破 2.5%+ 将显著抬升科技巨头估值贴现门槛。", linkedAssetId: "realYield")
-            let f3 = IndexDriverFactor(id: "vix", name: "VIX 波动率与高收益信用利差 HYG", weightPct: 18, liveValueText: "VIX \(Fmt.num(vix, digits: 1))", statusTag: vix < 18 ? "低波风险偏好" : (vix >= 24 ? "恐慌警戒" : "中性"), tone: vix < 18 ? 1 : (vix >= 24 ? -1 : 0), mechanism: "低 VIX 叠加 HYG 稳定代表系统性信用无忧，利于被动资金与回购持续推升。", linkedAssetId: "vix")
-            let f4 = IndexDriverFactor(id: "dxy", name: "美元指数 DXY 与跨国盈利", weightPct: 16, liveValueText: "DXY \(Fmt.num(dxy, digits: 1))", statusTag: dxy <= 103 ? "有利汇兑" : "汇兑逆风", tone: dxy <= 103 ? 1 : -1, mechanism: "标普与纳指巨头超 40% 营收来自海外，过强美元会拖累美元折算 EPS。", linkedAssetId: "dxy")
-            return IndexDriverReport(indexName: name, categoryLabel: "美股与全球核心风险资产", topDriverSummary: "受「美元净流动性与 GLI（36%）」及「美债 10Y 实际利率 TIPS（30%）」影响最大，属于典型的全球美元水龙头资产。", factors: [f1, f2, f3, f4])
-        }
-
-        // 8) 消费 / 白酒 / 食品 / 医药医疗
-        if k.contains("399997") || k.contains("000932") || k.contains("399396") || k.contains("399989") || k.contains("000991") || n.contains("白酒") || n.contains("消费") || n.contains("食品") || n.contains("医药") || n.contains("医疗") || n.contains("养老") {
-            let f1 = IndexDriverFactor(id: "pmi", name: "中国内需景气（PMI/社零/CPI）", weightPct: 34, liveValueText: "PMI \(Fmt.num(pmi, digits: 1))", statusTag: pmi >= 50 ? "温和复苏" : "需求偏弱", tone: pmi >= 50 ? 1 : -1, mechanism: "居民收入预期、社零消费增速与温和 CPI 直接决定必选消费与医疗服务盈利弹性。", linkedAssetId: "hs300")
-            let f2 = IndexDriverFactor(id: "tips", name: "美债实际利率与外资重仓流向", weightPct: 26, liveValueText: "TIPS \(Fmt.num(tips, digits: 2))%", statusTag: tips <= 2.1 ? "外资友好" : "折现压制", tone: tips <= 2.1 ? 1 : -1, mechanism: "白酒/医药是外资传统核心重仓，美债长端利率下行触发全球长线资金回流增配。", linkedAssetId: "realYield")
-            let f3 = IndexDriverFactor(id: "cli", name: "国内流动性 CLI 与资金轮动", weightPct: 22, liveValueText: "CLI \(Fmt.num(cli, digits: 1)) 分", statusTag: cli >= 52 ? "宽松友好" : "中性", tone: cli >= 52 ? 1 : 0, mechanism: "国内宽松货币环境有助于估值向历史中枢修复。", linkedAssetId: "cli")
-            let f4 = IndexDriverFactor(id: "erp", name: "股债性价比 ERP 安全边际", weightPct: 18, liveValueText: "ERP \(Fmt.num(erp, digits: 2))%", statusTag: erp >= 5.5 ? "高性价比" : "中性", tone: erp >= 5.5 ? 1 : 0, mechanism: "高 ROE 消费医药跌至低分位叠加高 ERP 时，中长期盈亏比极具吸引力。", linkedAssetId: "hs300Erp")
-            return IndexDriverReport(indexName: name, categoryLabel: "消费与医药内需赛道", topDriverSummary: "受「中国内需景气周期（34%）」与「美债实际利率/外资流向（26%）」影响最大，盈利复苏与利率见顶共振时弹性最佳。", factors: [f1, f2, f3, f4])
-        }
-
-        // 9) 默认：A 股核心大盘宽基（沪深300 / 中证A500 / 上证指数 / 上证50 / 中证500 / 深证成指）
-        let f1 = IndexDriverFactor(id: "cli", name: "中国流动性 CLI（货币+信贷）", weightPct: 32, liveValueText: "\(Fmt.num(cli, digits: 1)) 分", statusTag: cli >= 52 ? "宽松顺风" : "偏紧承压", tone: cli >= 52 ? 1 : -1, mechanism: "国内 M1/M2 活化度、中债利率与宽基 ETF 增量申购构成 A 股核心宽基的定价主轴。", linkedAssetId: "cli")
-        let f2 = IndexDriverFactor(id: "erp", name: "沪深 300 股债性价比 ERP", weightPct: 26, liveValueText: "\(Fmt.num(erp, digits: 2))%", statusTag: erp >= 5.5 ? "极高性价比" : (erp >= 4.5 ? "中性" : "偏贵"), tone: erp >= 5.5 ? 1 : (erp >= 4.5 ? 0 : -1), mechanism: "盈利收益率减去中债 10Y 的超额风险溢价，精准刻画大盘中长期底部赔率。", linkedAssetId: "hs300Erp")
-        let f3 = IndexDriverFactor(id: "pmi", name: "国内宏观盈利周期（PMI/成交）", weightPct: 24, liveValueText: "PMI \(Fmt.num(pmi, digits: 1)) · \(Fmt.num(turnYi, digits: 0))亿", statusTag: (pmi >= 50 || turnYi >= 12000) ? "景气支撑" : "待修复", tone: (pmi >= 50 || turnYi >= 12000) ? 1 : -1, mechanism: "制造业 PMI 扩张与两市成交放量直接驱动蓝筹企业盈利预期上修。", linkedAssetId: "hs300")
-        let f4 = IndexDriverFactor(id: "cnh", name: "中美利差与人民币汇率", weightPct: 18, liveValueText: "DXY \(Fmt.num(dxy, digits: 1)) · TIPS \(Fmt.num(tips, digits: 2))%", statusTag: dxy <= 102 ? "外部缓释" : "外部制约", tone: dxy <= 102 ? 1 : -1, mechanism: "强美元与中美利差深度倒挂制约外资回流与国内宽货币空间，汇率企稳则是重要顺风。", linkedAssetId: "usCnSpread")
-        return IndexDriverReport(indexName: name, categoryLabel: "A 股核心宽基指数", topDriverSummary: "受「中国流动性 CLI（32%）」与「沪深 300 股债性价比 ERP（26%）」影响最大，呈现流动性与盈利周期双核驱动。", factors: [f1, f2, f3, f4])
+        AssetDriverEngine.analyze(codeOrId: codeOrId, name: name, snapshot: snapshot)
     }
 
     // MARK: 3. 63 指数估值 × 流动性动态定价与智能定投倍率建议（统一委托 ValuationDCAEngine 多维算法）

@@ -47,9 +47,12 @@ final class FullHistoryKlineLoader {
 
     private init() {}
 
-    static let offlineAliases = ["gold":"GC", "silver":"SI", "oil":"CL", "brent":"OIL", "natgas":"NG",
-                           "copper":"HG", "dxy":"DINIW", "usdcnh":"fx_susdcnh", "gbpusd":"fx_sgbpusd",
-                           "audusd":"fx_saudusd", "eurusd":"fx_seurusd"]
+    static let offlineAliases = [
+        "gold": "GC", "silver": "SI", "oil": "CL", "brent": "OIL", "natgas": "NG",
+        "copper": "HG", "dxy": "DINIW", "usdcnh": "fx_susdcnh", "gbpusd": "fx_sgbpusd",
+        "audusd": "fx_saudusd", "eurusd": "fx_seurusd", "jpy": "fx_susdjpy",
+        "hyg": "HYG", "tlt": "TLT", "btc": "BTC-USD"
+    ]
 
     static func offlineSymbol(for id: String) -> String? {
         tencentSymbol(forCatalogId: id)?.sym ?? offlineAliases[id]

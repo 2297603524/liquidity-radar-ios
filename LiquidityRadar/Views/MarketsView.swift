@@ -24,7 +24,7 @@ struct MarketsView: View {
         Group {
             if let d = store.data {
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 14) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
                             options: [(0, "分类股指"), (1, "大宗金属"), (2, "外汇加密"), (3, "相关性")],
                             selection: $segment
@@ -253,7 +253,7 @@ struct MarketsView: View {
                     Text(series.last?.dateStr ?? "—").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                 }.frame(minWidth: 108, alignment: .leading)
                 Spacer(minLength: 4)
-                SparklineChart(points: series, color: col).frame(width: 58, height: 26)
+                SparklineChart(points: series, color: col).equatable().frame(width: 58, height: 26)
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(Fmt.num(series.last?.value, digits: asset.digits) + (asset.unit.isEmpty ? "" : " \(asset.unit)"))
                         .font(.system(size: 13, weight: .bold, design: .monospaced)).monospacedDigit().foregroundStyle(theme.ink).lineLimit(1)

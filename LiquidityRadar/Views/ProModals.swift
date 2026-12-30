@@ -748,6 +748,7 @@ private enum AlertSheetMode: Identifiable {
 
 struct AlertCenterSheet: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var alertStatus: MarketAlertStatusStore
     @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -920,7 +921,7 @@ struct AlertCenterSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("预警与手机通知").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
-                    Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 上次核验 \(store.lastAlertCheckAt.map { FastDateFmt.hms($0) } ?? "待检测")")
+                    Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 上次核验 \(alertStatus.lastAlertCheckAt.map { FastDateFmt.hms($0) } ?? "待检测")")
                         .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                 }
                 Spacer()
@@ -973,14 +974,14 @@ struct AlertCenterSheet: View {
             }
 
             HStack {
-                Text(store.notificationDiagnosis).font(.caption.monospacedDigit())
+                Text(alertStatus.notificationDiagnosis).font(.caption.monospacedDigit())
                 Spacer()
                 Button("系统设置") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }.font(.caption.bold())
             }.foregroundStyle(theme.accent)
-            if !store.alertDeliveryStatus.isEmpty {
-                Text(store.alertDeliveryStatus).font(.caption).foregroundStyle(theme.inkSecondary)
+            if !alertStatus.alertDeliveryStatus.isEmpty {
+                Text(alertStatus.alertDeliveryStatus).font(.caption).foregroundStyle(theme.inkSecondary)
             }
             Text("前台约每分钟核验行情，评分和 RSI 使用日线快照。后台由 iOS 决定唤醒时间，退出后不持续盯盘。定时通知独立运行，Webhook 仅在客户端执行时转发。")
                 .font(.system(size: 10))

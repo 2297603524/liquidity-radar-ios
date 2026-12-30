@@ -18,6 +18,10 @@ struct AssetDetailView: View {
     @State private var cachedAssetReport: IndexDynamicReport? = nil
     @State private var cachedDriverReport: IndexDriverReport? = nil
     @State private var cachedQuantDiag: QuantTechDiagnosis? = nil
+    @State private var cachedEvaReport: ComprehensiveValuationReport? = nil
+    @State private var cachedSeriesHigh: Double? = nil
+    @State private var cachedSeriesLow: Double? = nil
+    @State private var cachedSeriesPctAll: Double? = nil
 
     private var linkedEvaItem: EvaItem? {
         guard let items = store.data?.eva.items else { return nil }
@@ -55,7 +59,8 @@ struct AssetDetailView: View {
         let baseS = baseSeries
         let baseBars = baseOhlcvBars
         let snap = store.data
-        let result = await Task.detached(priority: .userInitiated) { () -> ([TimePoint], IndexDynamicReport?, IndexDriverReport, QuantTechDiagnosis?) in
+        let evaIt = linkedEvaItem
+        let result = await Task.detached(priority: .userInitiated) { () -> ([TimePoint], IndexDynamicReport?, IndexDriverReport, QuantTechDiagnosis?, ComprehensiveValuationReport?, Double?, Double?, Double?) in
             let mergedS: [TimePoint]
             if let fb = bundle {
                 let extraPts = fb.daily.count >= 50 ? fb.daily.closePoints() : fb.weekly.closePoints()
@@ -73,13 +78,25 @@ struct AssetDetailView: View {
             let diag = DynamicAnalysisEngine.computeInstitutionalTech(bars: activeBars)
             let assetRep = mergedS.isEmpty ? nil : DynamicAnalysisEngine.analyzeAsset(dest: destCopy, series: mergedS, ohlcv: diag?.bars ?? activeBars, snapshot: snap)
             let driverRep = DynamicAnalysisEngine.analyzeIndexDrivers(codeOrId: destCopy.id, name: destCopy.title, snapshot: snap)
-            return (mergedS, assetRep, driverRep, diag)
+            let evaRep = evaIt.map { ValuationDCAEngine.analyze(item: $0, snapshot: snap) }
+            var hi: Double? = nil
+            var lo: Double? = nil
+            for pt in mergedS {
+                if hi == nil || pt.value > (hi ?? pt.value) { hi = pt.value }
+                if lo == nil || pt.value < (lo ?? pt.value) { lo = pt.value }
+            }
+            let pctAll = mergedS.latestPercentile()
+            return (mergedS, assetRep, driverRep, diag, evaRep, hi, lo, pctAll)
         }.value
         guard !Task.isCancelled else { return }
         cachedMergedSeries = result.0
         cachedAssetReport = result.1
         cachedDriverReport = result.2
         cachedQuantDiag = result.3
+        cachedEvaReport = result.4
+        cachedSeriesHigh = result.5
+        cachedSeriesLow = result.6
+        cachedSeriesPctAll = result.7
     }
 
     private var refLines: [ChartRefLine] {
@@ -94,20 +111,49 @@ struct AssetDetailView: View {
         case "gold":       return "realYield"
         case "silver":     return "gold"
         case "oil":        return "dxy"
+        case "brent":      return "oil"
+        case "natgas":     return "oil"
         case "realYield":  return "gold"
+        case "us10":       return "tlt"
+        case "tlt":        return "us10"
+        case "usSpread":   return "us10"
+        case "breakeven":  return "oil"
+        case "dxy":        return "eurusd"
+        case "eurusd":     return "dxy"
+        case "gbpusd":     return "dxy"
+        case "audusd":     return "copper"
+        case "jpy":        return "us10"
+        case "usdcnh":     return "usCnSpread"
+        case "hyg":        return "vix"
+        case "vix":        return "usINX"
+        case "netLiq":     return "nasdaq"
+        case "gli":        return "nasdaq"
+        case "cli":        return "hs300"
+        case "bondCn10":   return "sh000922"
+        case "debt":       return "gold"
         case "btc":        return "nasdaq"
         case "nasdaq":     return "btc"
+        case "usINX":      return "realYield"
+        case "usDJI":      return "usINX"
+        case "hkHSI":      return "realYield"
+        case "hkHSTECH":   return "realYield"
         case "hs300":      return "hs300Erp"
         case "hs300Erp":   return "hs300"
         case "usCnSpread": return "usdcnh"
         case "margin":     return "hs300"
         case "copper":     return "gold"
-        default:           return "gold"
+        case "copperLme":  return "copper"
+        case "copperShfe": return "copper"
+        case "goldSilverRatio": return "vix"
+        case "copperGoldRatio": return "us10"
+        case "goldReserve": return "gold"
+        default:           return "hs300"
         }
     }
 
     private var shareSummary: String {
-        "【观潮 v10.0 TITAN】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
+        let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "11.0"
+        return "【观潮 v\(ver)】\(dest.title)：\(Fmt.num(series.last?.value, digits: dest.digits))\(dest.unit)（\(series.last?.dateStr ?? "")）\n\(dest.summary)"
     }
 
     var body: some View {
@@ -163,9 +209,8 @@ struct AssetDetailView: View {
                     }
                 }
 
-                // 实时估值温度 & 智能定投直达卡（当该资产为估值矩阵主流指数时自动显现）
-                if let evaIt = linkedEvaItem {
-                    let rep = ValuationDCAEngine.analyze(item: evaIt, snapshot: store.data)
+                // 实时估值温度 & 智能定投直达卡（当该资产为估值矩阵主流指数时自动显现，结果已后台缓存）
+                if let evaIt = linkedEvaItem, let rep = cachedEvaReport {
                     let tCol: Color = rep.stage.tone >= 1 ? theme.rawGreen : (rep.stage.tone == 0 ? theme.accent : theme.rawRed)
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
@@ -204,9 +249,9 @@ struct AssetDetailView: View {
                     IndexDynamicAnalysisCard(report: assetRep)
                 }
 
-                // 核心驱动归因卡（「本指数受什么影响最大？」· 实时权重与多空灯 · 点因子直达）
+                // 核心驱动归因卡（「受什么影响最大？」· 实时权重与多空灯 · 点因子直达）
                 if let driverRep = cachedDriverReport {
-                    IndexDriverAttributionCard(report: driverRep) { linkedId in
+                    IndexDriverAttributionCard(report: driverRep, currentAssetId: dest.id) { linkedId in
                         if linkedId != dest.id {
                             router.push(.assetDetail(id: linkedId))
                         }
@@ -240,9 +285,9 @@ struct AssetDetailView: View {
                 }
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    StatTile(title: "全历史最高", value: Fmt.num(series.map(\.value).max(), digits: dest.digits), suffix: dest.unit)
-                    StatTile(title: "全历史最低", value: Fmt.num(series.map(\.value).min(), digits: dest.digits), suffix: dest.unit)
-                    StatTile(title: "全历史分位", value: series.latestPercentile().map { "\(Fmt.num($0, digits: 1))%" } ?? "—", suffix: "")
+                    StatTile(title: "全历史最高", value: Fmt.num(cachedSeriesHigh, digits: dest.digits), suffix: dest.unit)
+                    StatTile(title: "全历史最低", value: Fmt.num(cachedSeriesLow, digits: dest.digits), suffix: dest.unit)
+                    StatTile(title: "全历史分位", value: cachedSeriesPctAll.map { "\(Fmt.num($0, digits: 1))%" } ?? "—", suffix: "")
                     StatTile(title: "最新日期", value: series.last?.dateStr ?? "—", suffix: "")
                 }
 
@@ -347,27 +392,41 @@ struct EtfDetailView: View {
     let fund: EtfFund
     var hidesDock: Bool = true
 
-    private var etfSymbol: String {
-        fund.code.hasPrefix("5") ? "sh\(fund.code)" : "sz\(fund.code)"
-    }
+    private let etfSymbol: String
+    private let chg1d: Double?
+    private let chg5d: Double?
+    private let chg20d: Double?
+    private let chg60d: Double?
+    private let deltaSeries: [TimePoint]
+    private let latestPercentile: Double?
+    private let seriesMax: Double?
+    private let recentHistoryRows: [(date: String, shares: Double, delta: Double?)]
 
-    private var chg1d: Double? { NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 1) }
-    private var chg5d: Double? { NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 7, maxToleranceDays: 10) }
-    private var chg20d: Double? { NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 28, maxToleranceDays: 18) }
-    private var chg60d: Double? { NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 88, maxToleranceDays: 35) }
-    private var deltaSeries: [TimePoint] { NationalTeamEngine.buildDeltaSeries(from: fund.series) }
-
-    private var recentHistoryRows: [(date: String, shares: Double, delta: Double?)] {
+    init(fund: EtfFund, hidesDock: Bool = true) {
+        self.fund = fund
+        self.hidesDock = hidesDock
+        self.etfSymbol = fund.code.hasPrefix("5") ? "sh\(fund.code)" : "sz\(fund.code)"
+        self.chg1d = NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 1)
+        self.chg5d = NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 7, maxToleranceDays: 10)
+        self.chg20d = NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 28, maxToleranceDays: 18)
+        self.chg60d = NationalTeamEngine.changeOverDays(series: fund.series, calendarDays: 88, maxToleranceDays: 35)
+        self.deltaSeries = NationalTeamEngine.buildDeltaSeries(from: fund.series)
+        self.latestPercentile = fund.series.latestPercentile()
+        self.seriesMax = fund.series.map(\.value).max()
         let total = fund.series.count
-        guard total > 0 else { return [] }
-        let start = max(0, total - 25)
-        var out: [(String, Double, Double?)] = []
-        for idx in stride(from: total - 1, through: start, by: -1) {
-            let pt = fund.series[idx]
-            let d: Double? = idx > 0 ? (pt.value - fund.series[idx - 1].value) : nil
-            out.append((pt.dateStr, pt.value, d))
+        if total > 0 {
+            let start = max(0, total - 25)
+            var out: [(String, Double, Double?)] = []
+            out.reserveCapacity(total - start)
+            for idx in stride(from: total - 1, through: start, by: -1) {
+                let pt = fund.series[idx]
+                let d: Double? = idx > 0 ? (pt.value - fund.series[idx - 1].value) : nil
+                out.append((pt.dateStr, pt.value, d))
+            }
+            self.recentHistoryRows = out
+        } else {
+            self.recentHistoryRows = []
         }
-        return out
     }
 
     var body: some View {
@@ -411,8 +470,8 @@ struct EtfDetailView: View {
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     StatTile(title: "最新份额", value: Fmt.num(fund.series.last?.value, digits: 2), suffix: "亿份")
-                    StatTile(title: "历史分位", value: fund.series.latestPercentile().map { "\(Fmt.num($0, digits: 1))%" } ?? "—", suffix: "")
-                    StatTile(title: "期间最高", value: Fmt.num(fund.series.map(\.value).max(), digits: 2), suffix: "亿份")
+                    StatTile(title: "历史分位", value: latestPercentile.map { "\(Fmt.num($0, digits: 1))%" } ?? "—", suffix: "")
+                    StatTile(title: "期间最高", value: Fmt.num(seriesMax, digits: 2), suffix: "亿份")
                     StatTile(title: "最新日期", value: fund.series.last?.dateStr ?? "—", suffix: "")
                 }
 
@@ -515,6 +574,9 @@ struct ValuationDetailView: View {
     @State private var linkedETFs: [CNFundItem] = []
     @State private var latestRegime: AShareMarketRegimeDay? = nil
     @State private var forwardStats: [IndexValuationStatRow] = []
+    @State private var cachedDriverReport: IndexDriverReport? = nil
+    @State private var cachedPeQuantiles: (q20: Double?, q50: Double?, q80: Double?) = (nil, nil, nil)
+    @State private var cachedPbQuantiles: (q20: Double?, q50: Double?, q80: Double?) = (nil, nil, nil)
 
     private var linkedCatalogId: String? {
         let up = item.code.uppercased()
@@ -542,11 +604,11 @@ struct ValuationDetailView: View {
     }
 
     private var activeRefs: [ChartRefLine] {
-        guard activeSeries.count >= 10 else { return [] }
+        let q = (metricTab == 0) ? cachedPeQuantiles : cachedPbQuantiles
         var lines: [ChartRefLine] = []
-        if let q20 = activeSeries.quantile(0.2) { lines.append(ChartRefLine(value: q20, label: "20%极低 \(Fmt.num(q20, digits: 1))", color: theme.rawGreen)) }
-        if let q50 = activeSeries.quantile(0.5) { lines.append(ChartRefLine(value: q50, label: "中位 \(Fmt.num(q50, digits: 1))", color: theme.accent)) }
-        if let q80 = activeSeries.quantile(0.8) { lines.append(ChartRefLine(value: q80, label: "80%警戒 \(Fmt.num(q80, digits: 1))", color: theme.rawRed)) }
+        if let q20 = q.q20 { lines.append(ChartRefLine(value: q20, label: "20%极低 \(Fmt.num(q20, digits: 1))", color: theme.rawGreen)) }
+        if let q50 = q.q50 { lines.append(ChartRefLine(value: q50, label: "中位 \(Fmt.num(q50, digits: 1))", color: theme.accent)) }
+        if let q80 = q.q80 { lines.append(ChartRefLine(value: q80, label: "80%警戒 \(Fmt.num(q80, digits: 1))", color: theme.rawRed)) }
         return lines
     }
 
@@ -635,13 +697,14 @@ struct ValuationDetailView: View {
                     }.radarCard(padding: 11)
                 }
 
-                // 1.5 核心驱动归因卡（「本指数受什么影响最大？」· 流动性/利率/成交/汇率实时权重）
-                IndexDriverAttributionCard(
-                    report: DynamicAnalysisEngine.analyzeIndexDrivers(
-                        codeOrId: item.code, name: item.name, snapshot: store.data
-                    )
-                ) { linkedId in
-                    router.push(.assetDetail(id: linkedId))
+                // 1.5 核心驱动归因卡（「受什么影响最大？」· 后台缓存零主线程重算）
+                if let driverRep = cachedDriverReport {
+                    IndexDriverAttributionCard(
+                        report: driverRep,
+                        currentAssetId: linkedCatalogId
+                    ) { linkedId in
+                        router.push(.assetDetail(id: linkedId))
+                    }
                 }
 
                 // 2. 交互式专属智能定投作战台（预算/频率/风险偏好实时演算 + 止盈方案 + 一键回测）
@@ -717,17 +780,30 @@ struct ValuationDetailView: View {
         }
         .task(id: item.code) {
             let target = item
-            let (funds, reg, fStats) = await Task.detached(priority: .userInitiated) {
-                (
+            let snap = store.data
+            let peS = peSeries
+            let pbS = pbSeries
+            let (funds, reg, fStats, drv, peQ, pbQ) = await Task.detached(priority: .userInitiated) {
+                let peQRes: (Double?, Double?, Double?) = peS.count >= 10
+                    ? (peS.quantile(0.2), peS.quantile(0.5), peS.quantile(0.8)) : (nil, nil, nil)
+                let pbQRes: (Double?, Double?, Double?) = pbS.count >= 10
+                    ? (pbS.quantile(0.2), pbS.quantile(0.5), pbS.quantile(0.8)) : (nil, nil, nil)
+                return (
                     ValuationDCAEngine.resolveETFs(for: target),
                     UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first,
-                    UniverseDB.shared.fetchIndexValuationStats(code: target.code)
+                    UniverseDB.shared.fetchIndexValuationStats(code: target.code),
+                    DynamicAnalysisEngine.analyzeIndexDrivers(codeOrId: target.code, name: target.name, snapshot: snap),
+                    peQRes,
+                    pbQRes
                 )
             }.value
             guard !Task.isCancelled else { return }
             linkedETFs = funds
             latestRegime = reg
             forwardStats = fStats
+            cachedDriverReport = drv
+            cachedPeQuantiles = peQ
+            cachedPbQuantiles = pbQ
         }
         .onAppear {
             if rep.hasPeDistortion && !pbSeries.isEmpty {

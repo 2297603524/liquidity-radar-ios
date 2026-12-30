@@ -5,6 +5,7 @@ import UIKit
 
 struct NewsWireView: View {
     @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var newsStore: MarketNewsStore
     @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
 
@@ -19,7 +20,7 @@ struct NewsWireView: View {
 
     private var filtered: [NewsWireItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return store.newsItems.filter { it in
+        return newsStore.newsItems.filter { it in
             (selectedCat == "全部" || it.category == selectedCat) &&
             (!importantOnly || it.important) &&
             (q.isEmpty || it.title.lowercased().contains(q) || it.body.lowercased().contains(q))
@@ -79,34 +80,34 @@ struct NewsWireView: View {
                 }
 
                 HStack {
-                    FreshnessPill(text: "金十/见闻高信噪比流 · 共 \(filtered.count) 条", isLive: !store.newsItems.isEmpty)
+                    FreshnessPill(text: "金十/见闻高信噪比流 · 共 \(filtered.count) 条", isLive: !newsStore.newsItems.isEmpty)
                     Spacer()
                     Button {
                         RadarHaptics.light()
                         Task { await store.refreshNewsWire(force: true) }
                     } label: {
-                        Label(store.isLoadingNews ? "同步中…" : "刷新电报", systemImage: "arrow.clockwise")
+                        Label(newsStore.isLoadingNews ? "同步中…" : "刷新电报", systemImage: "arrow.clockwise")
                             .font(.system(size: 11.5, weight: .bold)).foregroundStyle(theme.accent)
-                    }.disabled(store.isLoadingNews)
+                    }.disabled(newsStore.isLoadingNews)
                 }
 
-                if let err = store.newsError, store.newsItems.isEmpty {
+                if let err = newsStore.newsError, newsStore.newsItems.isEmpty {
                     RadarErrorBanner(title: "7×24 财经电报通道暂时波动", message: err) {
                         Task { await store.refreshNewsWire(force: true) }
                     }
                 }
 
-                if store.isLoadingNews && store.newsItems.isEmpty {
+                if newsStore.isLoadingNews && newsStore.newsItems.isEmpty {
                     RadarLoadingSkeletonView(rows: 6, message: "正在直连金十数据 / 华尔街见闻 7×24 电报…")
                 } else if filtered.isEmpty {
                     RadarEmptyStateView(
                         icon: "newspaper",
-                        title: store.newsItems.isEmpty ? "暂无快讯数据" : "没有匹配的电报",
+                        title: newsStore.newsItems.isEmpty ? "暂无快讯数据" : "没有匹配的电报",
                         message: "已自动过滤广告、互动易与杂讯；可关闭「只看重要」或重置分类查看全部高价值电报。",
                         primaryTitle: "查看全部电报",
                         primaryAction: {
                             selectedCat = "全部"; importantOnly = false; query = ""
-                            if store.newsItems.isEmpty {
+                            if newsStore.newsItems.isEmpty {
                                 Task { await store.refreshNewsWire(force: true) }
                             }
                         }

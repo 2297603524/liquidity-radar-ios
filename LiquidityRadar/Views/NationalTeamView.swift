@@ -26,6 +26,20 @@ struct NationalTeamView: View {
     @State private var sortMode: Int = 0
     @State private var isLoadingHoldings: Bool = false
     @State private var didInit: Bool = false
+    @State private var cachedRows: [NationalTeamETFComputedRow] = []
+    @State private var cachedAllAgg: NationalTeamAggregateStats? = nil
+    @State private var cachedActiveAgg: NationalTeamAggregateStats? = nil
+    @State private var cachedCatSummaries: [NationalTeamCategorySummary] = []
+
+    private var etfComputeKey: String {
+        let baseDate = store.data?.capital.etf.updated ?? ""
+        let baseCnt = store.data?.capital.etf.funds.count ?? 0
+        let liveCnt = liveShares.count
+        let liveStamp = liveShares.values.map(\.updatedDate).max() ?? ""
+        let snapCnt = fundSnapshots.count
+        let qCnt = NationalTeamEngine.coreBroadETFs.reduce(0) { $0 + (store.liveQuote(for: $1.symbol) != nil ? 1 : 0) }
+        return "\(baseDate)|\(baseCnt)|\(liveCnt)|\(liveStamp)|\(snapCnt)|\(qCnt)|\(categoryFilter)"
+    }
 
     private let tabs: [(Int, String)] = [
         (0, "份额走势"),
@@ -36,6 +50,7 @@ struct NationalTeamView: View {
     private let holdingGroups: [String] = ["全部", "中央汇金", "证金公司", "国新/诚通", "梧桐树"]
 
     private var computedRows: [NationalTeamETFComputedRow] {
+        if !cachedRows.isEmpty { return cachedRows }
         let baseFunds = store.data?.capital.etf.funds ?? []
         var quotesMap: [String: LiveQuotePatch] = [:]
         for etf in NationalTeamEngine.coreBroadETFs {
@@ -85,12 +100,10 @@ struct NationalTeamView: View {
     }
 
     var body: some View {
-        let rows = computedRows
-        let allAgg = NationalTeamEngine.computeAggregate(rows: rows, categoryFilter: "全部12只")
-        let activeAgg = categoryFilter == "全部12只"
-            ? allAgg
-            : NationalTeamEngine.computeAggregate(rows: rows, categoryFilter: categoryFilter)
-        let catSummaries = NationalTeamEngine.computeCategorySummaries(rows: rows)
+        let rows = cachedRows.isEmpty ? computedRows : cachedRows
+        let allAgg = cachedAllAgg ?? NationalTeamEngine.computeAggregate(rows: rows, categoryFilter: "全部12只")
+        let activeAgg = cachedActiveAgg ?? (categoryFilter == "全部12只" ? allAgg : NationalTeamEngine.computeAggregate(rows: rows, categoryFilter: categoryFilter))
+        let catSummaries = cachedCatSummaries.isEmpty ? NationalTeamEngine.computeCategorySummaries(rows: rows) : cachedCatSummaries
 
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 14) {
@@ -109,6 +122,35 @@ struct NationalTeamView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, hidesDock ? 36 : 98)
+        }
+        .task(id: etfComputeKey) {
+            let baseFunds = store.data?.capital.etf.funds ?? []
+            var quotesMap: [String: LiveQuotePatch] = [:]
+            for etf in NationalTeamEngine.coreBroadETFs {
+                if let q = store.liveQuote(for: etf.symbol) {
+                    quotesMap[etf.symbol] = q
+                }
+            }
+            let liveCopy = liveShares
+            let snapCopy = fundSnapshots
+            let catCopy = categoryFilter
+            let built = await Task.detached(priority: .userInitiated) {
+                let r = NationalTeamEngine.computeRows(
+                    baseFunds: baseFunds,
+                    liveShares: liveCopy,
+                    liveQuotes: quotesMap,
+                    dbSnapshots: snapCopy
+                )
+                let allA = NationalTeamEngine.computeAggregate(rows: r, categoryFilter: "全部12只")
+                let actA = catCopy == "全部12只" ? allA : NationalTeamEngine.computeAggregate(rows: r, categoryFilter: catCopy)
+                let cats = NationalTeamEngine.computeCategorySummaries(rows: r)
+                return (r, allA, actA, cats)
+            }.value
+            guard !Task.isCancelled else { return }
+            cachedRows = built.0
+            cachedAllAgg = built.1
+            cachedActiveAgg = built.2
+            cachedCatSummaries = built.3
         }
         .refreshable {
             await loadETFData(force: true)
@@ -476,6 +518,7 @@ struct NationalTeamView: View {
                                 Spacer(minLength: 4)
                                 if row.series.count >= 2 {
                                     SparklineChart(points: row.series, color: trendCol)
+                                        .equatable()
                                         .frame(width: 68, height: 28)
                                 }
                                 Image(systemName: "chevron.right")

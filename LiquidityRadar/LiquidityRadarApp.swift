@@ -28,6 +28,7 @@ struct LiquidityRadarApp: App {
     @StateObject private var store: MarketStore
     @StateObject private var router = AppRouter()
     @StateObject private var updater = AppUpdateManager()
+    @StateObject private var dockState = DockVisibilityState()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("lr.v5.theme") private var themeRaw: String = AppTheme.obsidian.rawValue
     @AppStorage("lr.v5.intlColors") private var intlColors: Bool = false
@@ -86,8 +87,12 @@ struct LiquidityRadarApp: App {
                 compactDensity: $compactDensity
             )
             .environmentObject(store)
+            .environmentObject(store.overlayStore)
+            .environmentObject(store.newsStore)
+            .environmentObject(store.alertStatusStore)
             .environmentObject(router)
             .environmentObject(updater)
+            .environmentObject(dockState)
             .onAppear {
                 configureLiquidGlassNavigationChrome()
                 if scenePhase == .active {

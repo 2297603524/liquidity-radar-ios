@@ -869,7 +869,7 @@ struct MacroView: View {
         let active = evaZone == key
         return Button {
             RadarHaptics.selection()
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { evaZone = key }
+            evaZone = key
         } label: {
             Text(title).font(.system(size: 11.5, weight: .bold))
                 .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)

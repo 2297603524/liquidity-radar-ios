@@ -137,55 +137,124 @@ enum AppFullModal: Identifiable {
 }
 
 @MainActor
-final class AppRouter: ObservableObject {
+final class RouterTabState: ObservableObject {
     @Published var selectedTab: RootTab = .overview
+}
 
-    // 6 个主 Tab 各自维护独立 NavigationPath，切 Tab 永不丢失多级下钻栈
-    @Published var pathOverview = NavigationPath()
-    @Published var pathWatchlist = NavigationPath()
-    @Published var pathLiquidity = NavigationPath()
-    @Published var pathCapital = NavigationPath()
-    @Published var pathMarkets = NavigationPath()
-    @Published var pathMacro = NavigationPath()
-
-    // 统一容器调度：Bottom Sheet vs Full-Screen Modal
+@MainActor
+final class RouterSheetState: ObservableObject {
     @Published var activeSheet: AppBottomSheet? = nil
     @Published var activeModal: AppFullModal? = nil
+}
+
+@MainActor
+final class RouterNavPathStore: ObservableObject {
+    @Published var path = NavigationPath()
+}
+
+@MainActor
+final class RouterDockState: ObservableObject {
+    @Published var shouldHideDock: Bool = false
+}
+
+@MainActor
+final class AppRouter: ObservableObject {
+    // 细粒度状态分区：AppRouter 本身不持有 @Published，切 Tab / Push / 弹窗绝不触发全部 6 个挂载 Tab 同步重绘
+    let tabState = RouterTabState()
+    let sheetState = RouterSheetState()
+    let dockState = RouterDockState()
+
+    // 6 个主 Tab 各自维护独立 NavigationPath 容器，单个 Tab 入栈/出栈仅刷新自身 NavigationStack
+    let pathOverviewStore = RouterNavPathStore()
+    let pathWatchlistStore = RouterNavPathStore()
+    let pathLiquidityStore = RouterNavPathStore()
+    let pathCapitalStore = RouterNavPathStore()
+    let pathMarketsStore = RouterNavPathStore()
+    let pathMacroStore = RouterNavPathStore()
+
+    var selectedTab: RootTab {
+        get { tabState.selectedTab }
+        set {
+            if tabState.selectedTab != newValue {
+                tabState.selectedTab = newValue
+            }
+            syncDockHidden()
+        }
+    }
+
+    var pathOverview: NavigationPath {
+        get { pathOverviewStore.path }
+        set { pathOverviewStore.path = newValue; syncDockHidden() }
+    }
+    var pathWatchlist: NavigationPath {
+        get { pathWatchlistStore.path }
+        set { pathWatchlistStore.path = newValue; syncDockHidden() }
+    }
+    var pathLiquidity: NavigationPath {
+        get { pathLiquidityStore.path }
+        set { pathLiquidityStore.path = newValue; syncDockHidden() }
+    }
+    var pathCapital: NavigationPath {
+        get { pathCapitalStore.path }
+        set { pathCapitalStore.path = newValue; syncDockHidden() }
+    }
+    var pathMarkets: NavigationPath {
+        get { pathMarketsStore.path }
+        set { pathMarketsStore.path = newValue; syncDockHidden() }
+    }
+    var pathMacro: NavigationPath {
+        get { pathMacroStore.path }
+        set { pathMacroStore.path = newValue; syncDockHidden() }
+    }
+
+    var activeSheet: AppBottomSheet? {
+        get { sheetState.activeSheet }
+        set { sheetState.activeSheet = newValue }
+    }
+    var activeModal: AppFullModal? {
+        get { sheetState.activeModal }
+        set { sheetState.activeModal = newValue }
+    }
+
+    func pathStore(for tab: RootTab) -> RouterNavPathStore {
+        switch tab {
+        case .overview:  return pathOverviewStore
+        case .watchlist: return pathWatchlistStore
+        case .liquidity: return pathLiquidityStore
+        case .capital:   return pathCapitalStore
+        case .markets:   return pathMarketsStore
+        case .macro:     return pathMacroStore
+        }
+    }
 
     var currentDepth: Int {
-        switch selectedTab {
-        case .overview:  return pathOverview.count
-        case .watchlist: return pathWatchlist.count
-        case .liquidity: return pathLiquidity.count
-        case .capital:   return pathCapital.count
-        case .markets:   return pathMarkets.count
-        case .macro:     return pathMacro.count
-        }
+        pathStore(for: selectedTab).path.count
     }
 
     var shouldHideDock: Bool { currentDepth > 0 }
 
-    func bindingForTab(_ tab: RootTab) -> Binding<NavigationPath> {
-        switch tab {
-        case .overview:  return Binding(get: { self.pathOverview }, set: { self.pathOverview = $0 })
-        case .watchlist: return Binding(get: { self.pathWatchlist }, set: { self.pathWatchlist = $0 })
-        case .liquidity: return Binding(get: { self.pathLiquidity }, set: { self.pathLiquidity = $0 })
-        case .capital:   return Binding(get: { self.pathCapital }, set: { self.pathCapital = $0 })
-        case .markets:   return Binding(get: { self.pathMarkets }, set: { self.pathMarkets = $0 })
-        case .macro:     return Binding(get: { self.pathMacro }, set: { self.pathMacro = $0 })
+    func syncDockHidden() {
+        let hide = currentDepth > 0
+        if dockState.shouldHideDock != hide {
+            dockState.shouldHideDock = hide
         }
+    }
+
+    func bindingForTab(_ tab: RootTab) -> Binding<NavigationPath> {
+        let store = pathStore(for: tab)
+        return Binding(
+            get: { store.path },
+            set: { newVal in
+                store.path = newVal
+                self.syncDockHidden()
+            }
+        )
     }
 
     func push(_ route: AppRoute) {
         RadarHaptics.light()
-        switch selectedTab {
-        case .overview:  pathOverview.append(route)
-        case .watchlist: pathWatchlist.append(route)
-        case .liquidity: pathLiquidity.append(route)
-        case .capital:   pathCapital.append(route)
-        case .markets:   pathMarkets.append(route)
-        case .macro:     pathMacro.append(route)
-        }
+        pathStore(for: selectedTab).path.append(route)
+        syncDockHidden()
     }
 
     /// 跨 Tab 直达多级页面（自动关闭当前弹窗/抽屉，切 Tab 后流畅推入目标页）
@@ -218,14 +287,11 @@ final class AppRouter: ObservableObject {
 
     func popToRoot(tab: RootTab? = nil) {
         let target = tab ?? selectedTab
-        switch target {
-        case .overview:  pathOverview = NavigationPath()
-        case .watchlist: pathWatchlist = NavigationPath()
-        case .liquidity: pathLiquidity = NavigationPath()
-        case .capital:   pathCapital = NavigationPath()
-        case .markets:   pathMarkets = NavigationPath()
-        case .macro:     pathMacro = NavigationPath()
+        let store = pathStore(for: target)
+        if !store.path.isEmpty {
+            store.path = NavigationPath()
         }
+        syncDockHidden()
     }
 
     func presentSheet(_ sheet: AppBottomSheet) {

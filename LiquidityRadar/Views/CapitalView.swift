@@ -426,7 +426,7 @@ struct CapitalView: View {
                             Text("\(fund.code) · \(fund.cat)").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer(minLength: 6)
-                        SparklineChart(points: fund.series, color: (chg20 ?? 0) >= 0 ? theme.upRed : theme.downGreen).frame(width: 56, height: 26)
+                        SparklineChart(points: fund.series, color: (chg20 ?? 0) >= 0 ? theme.upRed : theme.downGreen).equatable().frame(width: 56, height: 26)
                         VStack(alignment: .trailing, spacing: 3) {
                             Text("\(Fmt.num(latest, digits: 2)) 亿份").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
                             if let c = chg20 { DeltaPill(text: "20日 \(Fmt.signed(c, digits: 1))", direction: c > 0 ? 1 : (c < 0 ? -1 : 0)) }

@@ -181,6 +181,7 @@ final class UniverseDB {
     let lock = NSLock()
     let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private(set) var isUsingHotUpdatedDB: Bool = false
+    private(set) var currentDatabasePath: String? = nil
 
     // 高频只读小表内存缓存（热更或重置数据库时自动失效，彻底消除重复磁盘 I/O 与锁竞争）
     private var cachedStats: UniverseDBStats? = nil
@@ -188,6 +189,7 @@ final class UniverseDB {
     private var cachedChapters: [PlaybookChapter]? = nil
     private var cachedCalendar: [MacroCalendarEvent]? = nil
     private var cachedCentralBanks: [CentralBankItem]? = nil
+    var cachedQualityAudit: DBQualityAudit? = nil
 
     private func invalidateReadCaches() {
         cachedStats = nil
@@ -195,6 +197,7 @@ final class UniverseDB {
         cachedChapters = nil
         cachedCalendar = nil
         cachedCentralBanks = nil
+        cachedQualityAudit = nil
     }
 
     private func applyReadOnlyPragmas(to ptr: OpaquePointer?) {
@@ -264,6 +267,7 @@ final class UniverseDB {
         }
         invalidateReadCaches()
         isUsingHotUpdatedDB = false
+        currentDatabasePath = nil
 
         let fm = FileManager.default
         let bundleURL = Bundle.main.url(forResource: "titan_universe", withExtension: "db")
@@ -280,6 +284,7 @@ final class UniverseDB {
                 if sqlite3_open_v2(hotDBURL.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
                     applyReadOnlyPragmas(to: ptr)
                     db = ptr
+                    currentDatabasePath = hotDBURL.path
                     isUsingHotUpdatedDB = true
                     return
                 } else if let p = ptr {
@@ -297,6 +302,7 @@ final class UniverseDB {
         if sqlite3_open_v2(url.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
             applyReadOnlyPragmas(to: ptr)
             db = ptr
+            currentDatabasePath = url.path
         } else if let p = ptr {
             sqlite3_close(p)
         }
@@ -406,24 +412,44 @@ final class UniverseDB {
 
     var isAvailable: Bool { db != nil }
 
-    /// 0ms 单股实时价格与涨跌快照兜底（确保任意榜单跳转个股页首帧绝不闪 ¥0.00）
+    /// 0ms 单股实时价格与涨跌快照兜底（按主键 symbol 走 O(log N) 索引，绝不触发 5,504 行全表扫描）
     func fetchCNStockPriceSnapshot(symbolOrCode: String) -> (price: Double, pct: Double)? {
         lock.lock(); defer { lock.unlock() }
         guard let db = db else { return nil }
         // A prefixed index such as sh000001 must never fall back to sz000001.
-        let code = symbolOrCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var stmt: OpaquePointer?
-        var res: (Double, Double)? = nil
-        if sqlite3_prepare_v2(db, "SELECT price, pct FROM stocks_cn WHERE code = ? OR symbol = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
-            sqlite3_bind_text(stmt, 1, code, -1, transient)
-            sqlite3_bind_text(stmt, 2, code, -1, transient)
+        let raw = symbolOrCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !raw.isEmpty else { return nil }
+
+        func lookupBySymbol(_ sym: String) -> (Double, Double)? {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, "SELECT price, pct FROM stocks_cn WHERE symbol = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { return nil }
+            sqlite3_bind_text(stmt, 1, sym, -1, transient)
             if sqlite3_step(stmt) == SQLITE_ROW {
                 let p = sqlite3_column_double(stmt, 0)
-                if p > 0 { res = (p, sqlite3_column_double(stmt, 1)) }
+                if p > 0 { return (p, sqlite3_column_double(stmt, 1)) }
             }
-            sqlite3_finalize(stmt)
+            return nil
         }
-        return res
+
+        if raw.hasPrefix("sh") || raw.hasPrefix("sz") || raw.hasPrefix("bj") {
+            return lookupBySymbol(raw)
+        }
+        if raw.count == 6 && raw.allSatisfy(\.isNumber) {
+            let pfx = (raw.hasPrefix("6") || raw.hasPrefix("5")) ? "sh" : ((raw.hasPrefix("4") || raw.hasPrefix("8") || raw.hasPrefix("92")) ? "bj" : "sz")
+            if let hit = lookupBySymbol(pfx + raw) {
+                return hit
+            }
+        }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT price, pct FROM stocks_cn WHERE code = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { return nil }
+        sqlite3_bind_text(stmt, 1, raw, -1, transient)
+        if sqlite3_step(stmt) == SQLITE_ROW {
+            let p = sqlite3_column_double(stmt, 0)
+            if p > 0 { return (p, sqlite3_column_double(stmt, 1)) }
+        }
+        return nil
     }
 
     func colText(_ stmt: OpaquePointer?, _ idx: Int32) -> String {
@@ -720,7 +746,17 @@ final class UniverseDB {
         return [("代码", symbol), ("市场", market), ("参考价", Fmt.num(fallbackPrice, digits: 2))]
     }
 
-    /// 永不停更实时日 K 线尾根缝合器：支持 A股/ETF（新浪）、港股/美股（腾讯）、主流加密（Bitstamp）
+    private static let liveSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 8.0
+        cfg.timeoutIntervalForResource = 14.0
+        cfg.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
+        ]
+        return URLSession(configuration: cfg)
+    }()
+
+    /// 永不停更实时日 K 线尾根缝合器：支持 A股/ETF（新浪）、港股/美股（腾讯）、主流加密（Gate.io）
     static func fetchLiveKlineTail(symbol: String, market: String) async -> [OHLCVBar] {
         if symbol.hasPrefix("sh") || symbol.hasPrefix("sz") || symbol.hasPrefix("bj") {
             return await fetchLiveCNKline(symbol: symbol)
@@ -729,7 +765,8 @@ final class UniverseDB {
             guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(symbol),day,,,20,qfq") else { return [] }
             var req = URLRequest(url: url); req.timeoutInterval = 6
             req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
-            if let (data, _) = try? await URLSession.shared.data(for: req),
+            if let (data, resp) = try? await liveSession.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let node = (root["data"] as? [String: Any])?[symbol] as? [String: Any],
                let rows = (node["qfqday"] as? [[Any]]) ?? (node["day"] as? [[Any]]) {
@@ -748,7 +785,8 @@ final class UniverseDB {
             let pairGt = "\(base)_USDT"
             if let url = URL(string: "https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=\(pairGt)&interval=1d&limit=20") {
                 var req = URLRequest(url: url); req.timeoutInterval = 6
-                if let (data, _) = try? await URLSession.shared.data(for: req),
+                if let (data, resp) = try? await liveSession.data(for: req),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
                    let arr = try? JSONSerialization.jsonObject(with: data) as? [[Any]], !arr.isEmpty {
                     return arr.compactMap { x in
                         guard x.count >= 7,
@@ -767,7 +805,8 @@ final class UniverseDB {
             if let url = URL(string: "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_x=/InnerFuturesNewService.getDailyKLine?symbol=\(symbol)") {
                 var req = URLRequest(url: url); req.timeoutInterval = 7
                 req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-                if let (data, _) = try? await URLSession.shared.data(for: req),
+                if let (data, resp) = try? await liveSession.data(for: req),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
                    let txt = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
                    let a = txt.firstIndex(of: "["), let b = txt.lastIndex(of: "]"),
                    let jData = String(txt[a...b]).data(using: .utf8),
@@ -788,7 +827,8 @@ final class UniverseDB {
             guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param=\(txSym),day,,,20,qfq") else { return [] }
             var req = URLRequest(url: url); req.timeoutInterval = 6
             req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
-            if let (data, _) = try? await URLSession.shared.data(for: req),
+            if let (data, resp) = try? await liveSession.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let node = (root["data"] as? [String: Any])?[txSym] as? [String: Any],
                let rows = (node["qfqday"] as? [[Any]]) ?? (node["day"] as? [[Any]]) {
@@ -862,52 +902,62 @@ final class UniverseDB {
         return out
     }
 
-    /// 实时直连东财数据中心刷新最新 A 股龙虎榜与大宗交易（永不停更）
+    /// 实时直连东财数据中心刷新最新 A 股龙虎榜与大宗交易（永不停更 · 双路并发）
     static func fetchLiveLHBAndBlock() async -> (lhb: [LHBStockItem], block: [BlockTradeItem]) {
-        var lhbOut: [LHBStockItem] = []
-        var blkOut: [BlockTradeItem] = []
-        if let u1 = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,CHANGE_RATE,CLOSE_PRICE,BILLBOARD_NET_AMT,EXPLANATION&pageSize=60&sortColumns=TRADE_DATE,BILLBOARD_NET_AMT&sortTypes=-1,-1") {
-            var r1 = URLRequest(url: u1); r1.timeoutInterval = 8
-            if let (d1, _) = try? await URLSession.shared.data(for: r1),
-               let root = try? JSONSerialization.jsonObject(with: d1) as? [String: Any],
-               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
-                var seen = Set<String>()
-                for r in rows {
-                    guard let code = r["SECURITY_CODE"] as? String,
-                          let name = r["SECURITY_NAME_ABBR"] as? String,
-                          let dtRaw = r["TRADE_DATE"] as? String else { continue }
-                    let dt = String(dtRaw.prefix(10))
-                    let key = "\(code)_\(dt)"
-                    if !seen.insert(key).inserted { continue }
-                    let pfx = code.hasPrefix("6") || code.hasPrefix("5") || code.hasPrefix("11") ? "sh" : ((code.hasPrefix("4") || code.hasPrefix("8") || code.hasPrefix("92")) ? "bj" : "sz")
-                    let close = (r["CLOSE_PRICE"] as? NSNumber)?.doubleValue ?? 0
-                    let pct = (r["CHANGE_RATE"] as? NSNumber)?.doubleValue ?? 0
-                    let netW = (((r["BILLBOARD_NET_AMT"] as? NSNumber)?.doubleValue ?? 0) / 10000.0)
-                    let reason = String(((r["EXPLANATION"] as? String) ?? "").prefix(90))
-                    lhbOut.append(LHBStockItem(id: "\(pfx)\(code)_\(dt)", symbol: "\(pfx)\(code)", code: code, name: name, tradeDate: dt, closePrice: close, chgPct: pct, netBuyWan: netW, reason: reason))
-                    if lhbOut.count >= 50 { break }
-                }
+        async let lhbTask: [LHBStockItem] = {
+            var lhbOut: [LHBStockItem] = []
+            guard let u1 = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,CHANGE_RATE,CLOSE_PRICE,BILLBOARD_NET_AMT,EXPLANATION&pageSize=60&sortColumns=TRADE_DATE,BILLBOARD_NET_AMT&sortTypes=-1,-1") else { return [] }
+            var r1 = URLRequest(url: u1)
+            r1.timeoutInterval = 8
+            r1.setValue("https://data.eastmoney.com/", forHTTPHeaderField: "Referer")
+            guard let (d1, resp1) = try? await liveSession.data(for: r1),
+                  (resp1 as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: d1) as? [String: Any],
+                  let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] else { return [] }
+            var seen = Set<String>()
+            for r in rows {
+                guard let code = r["SECURITY_CODE"] as? String,
+                      let name = r["SECURITY_NAME_ABBR"] as? String,
+                      let dtRaw = r["TRADE_DATE"] as? String else { continue }
+                let dt = String(dtRaw.prefix(10))
+                let key = "\(code)_\(dt)"
+                if !seen.insert(key).inserted { continue }
+                let pfx = code.hasPrefix("6") || code.hasPrefix("5") || code.hasPrefix("11") ? "sh" : ((code.hasPrefix("4") || code.hasPrefix("8") || code.hasPrefix("92")) ? "bj" : "sz")
+                let close = (r["CLOSE_PRICE"] as? NSNumber)?.doubleValue ?? 0
+                let pct = (r["CHANGE_RATE"] as? NSNumber)?.doubleValue ?? 0
+                let netW = (((r["BILLBOARD_NET_AMT"] as? NSNumber)?.doubleValue ?? 0) / 10000.0)
+                let reason = String(((r["EXPLANATION"] as? String) ?? "").prefix(90))
+                lhbOut.append(LHBStockItem(id: "\(pfx)\(code)_\(dt)", symbol: "\(pfx)\(code)", code: code, name: name, tradeDate: dt, closePrice: close, chgPct: pct, netBuyWan: netW, reason: reason))
+                if lhbOut.count >= 50 { break }
             }
-        }
-        if let u2 = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DATA_BLOCKTRADE&columns=TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,DEAL_PRICE,PREMIUM_RATIO,DEAL_AMT&pageSize=45&sortColumns=TRADE_DATE,DEAL_AMT&sortTypes=-1,-1") {
-            var r2 = URLRequest(url: u2); r2.timeoutInterval = 8
-            if let (d2, _) = try? await URLSession.shared.data(for: r2),
-               let root = try? JSONSerialization.jsonObject(with: d2) as? [String: Any],
-               let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] {
-                for (idx, r) in rows.prefix(40).enumerated() {
-                    guard let code = r["SECURITY_CODE"] as? String,
-                          let name = r["SECURITY_NAME_ABBR"] as? String,
-                          let dtRaw = r["TRADE_DATE"] as? String else { continue }
-                    let dt = String(dtRaw.prefix(10))
-                    let pfx = code.hasPrefix("6") || code.hasPrefix("5") ? "sh" : ((code.hasPrefix("4") || code.hasPrefix("8") || code.hasPrefix("92")) ? "bj" : "sz")
-                    let px = (r["DEAL_PRICE"] as? NSNumber)?.doubleValue ?? 0
-                    let prem = ((r["PREMIUM_RATIO"] as? NSNumber)?.doubleValue ?? 0) * 100.0
-                    let amt = ((r["DEAL_AMT"] as? NSNumber)?.doubleValue ?? 0) / 10000.0
-                    blkOut.append(BlockTradeItem(id: "blk_\(idx)_\(code)_\(dt)", symbol: "\(pfx)\(code)", code: code, name: name, tradeDate: dt, dealPrice: px, premiumPct: prem, dealAmtWan: amt))
-                }
+            return lhbOut
+        }()
+
+        async let blkTask: [BlockTradeItem] = {
+            var blkOut: [BlockTradeItem] = []
+            guard let u2 = URL(string: "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DATA_BLOCKTRADE&columns=TRADE_DATE,SECURITY_CODE,SECURITY_NAME_ABBR,DEAL_PRICE,PREMIUM_RATIO,DEAL_AMT&pageSize=45&sortColumns=TRADE_DATE,DEAL_AMT&sortTypes=-1,-1") else { return [] }
+            var r2 = URLRequest(url: u2)
+            r2.timeoutInterval = 8
+            r2.setValue("https://data.eastmoney.com/", forHTTPHeaderField: "Referer")
+            guard let (d2, resp2) = try? await liveSession.data(for: r2),
+                  (resp2 as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: d2) as? [String: Any],
+                  let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] else { return [] }
+            for (idx, r) in rows.prefix(40).enumerated() {
+                guard let code = r["SECURITY_CODE"] as? String,
+                      let name = r["SECURITY_NAME_ABBR"] as? String,
+                      let dtRaw = r["TRADE_DATE"] as? String else { continue }
+                let dt = String(dtRaw.prefix(10))
+                let pfx = code.hasPrefix("6") || code.hasPrefix("5") ? "sh" : ((code.hasPrefix("4") || code.hasPrefix("8") || code.hasPrefix("92")) ? "bj" : "sz")
+                let px = (r["DEAL_PRICE"] as? NSNumber)?.doubleValue ?? 0
+                let prem = ((r["PREMIUM_RATIO"] as? NSNumber)?.doubleValue ?? 0) * 100.0
+                let amt = ((r["DEAL_AMT"] as? NSNumber)?.doubleValue ?? 0) / 10000.0
+                blkOut.append(BlockTradeItem(id: "blk_\(idx)_\(code)_\(dt)", symbol: "\(pfx)\(code)", code: code, name: name, tradeDate: dt, dealPrice: px, premiumPct: prem, dealAmtWan: amt))
             }
-        }
-        return (lhbOut, blkOut)
+            return blkOut
+        }()
+
+        return await (lhbTask, blkTask)
     }
 
     /// 对未预装离线长历史 K 线的 5,500+ 只 A 股/ETF，实时按需直连拉取最近 480 日真实 OHLCV 日K线
@@ -916,10 +966,10 @@ final class UniverseDB {
         var req = URLRequest(url: url)
         req.timeoutInterval = 8
         req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         do {
-            let (data, _) = try await URLSession.shared.data(for: req)
-            guard let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+            let (data, resp) = try await liveSession.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
             return arr.compactMap { r in
                 guard let dt = r["day"] as? String,
                       let o = Double("\(r["open"] ?? "")"),

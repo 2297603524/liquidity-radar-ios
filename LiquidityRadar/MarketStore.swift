@@ -3,11 +3,30 @@ import SwiftUI
 import UserNotifications
 
 @MainActor
+final class MarketOverlayStore: ObservableObject {
+    @Published var toastMessage: String? = nil
+    @Published var activeAlertBanner: AlertTriggerRecord? = nil
+}
+
+@MainActor
+final class MarketNewsStore: ObservableObject {
+    @Published var newsItems: [NewsWireItem] = []
+    @Published var isLoadingNews: Bool = false
+    @Published var newsError: String? = nil
+}
+
+@MainActor
+final class MarketAlertStatusStore: ObservableObject {
+    @Published var lastAlertCheckAt: Date? = nil
+    @Published var notificationDiagnosis: String = "正在读取系统通知设置"
+    @Published var alertDeliveryStatus: String = ""
+}
+
+@MainActor
 final class MarketStore: ObservableObject {
     @Published var data: V5Snapshot?
     @Published var isSyncing: Bool = false
     @Published var lastSyncText: String = "本地极速快照"
-    @Published var toastMessage: String? = nil
     @Published var channels: [ChannelStatus] = []
     @Published var watchlistIds: [String] = []
     @Published var universalWatchlist: [UniversalWatchItem] = []
@@ -15,14 +34,54 @@ final class MarketStore: ObservableObject {
     @Published var notificationsAuthorized: Bool = false
     @Published var alertAuthStatus: UNAuthorizationStatus = .notDetermined
     @Published var alertHistory: [AlertTriggerRecord] = []
-    @Published var activeAlertBanner: AlertTriggerRecord? = nil
     @Published var alertPrefs: AlertPushPreferences = AlertPushPreferences()
-    @Published var lastAlertCheckAt: Date? = nil
 
-    // v10.0 TITAN: 7×24 实时财经电报流 + 全市场实时盘口叠加层
-    @Published var newsItems: [NewsWireItem] = []
-    @Published var isLoadingNews: Bool = false
-    @Published var newsError: String? = nil
+    // 细粒度高频子状态容器：Toast / 顶部预警横幅 / 7×24 快讯 / 每分钟预警诊断与主行情解耦，杜绝全 App 6 Tab 无效重绘
+    let overlayStore = MarketOverlayStore()
+    let newsStore = MarketNewsStore()
+    let alertStatusStore = MarketAlertStatusStore()
+
+    var toastMessage: String? {
+        get { overlayStore.toastMessage }
+        set { overlayStore.toastMessage = newValue }
+    }
+    var activeAlertBanner: AlertTriggerRecord? {
+        get { overlayStore.activeAlertBanner }
+        set { overlayStore.activeAlertBanner = newValue }
+    }
+    var newsItems: [NewsWireItem] {
+        get { newsStore.newsItems }
+        set { newsStore.newsItems = newValue }
+    }
+    var isLoadingNews: Bool {
+        get { newsStore.isLoadingNews }
+        set { newsStore.isLoadingNews = newValue }
+    }
+    var newsError: String? {
+        get { newsStore.newsError }
+        set { newsStore.newsError = newValue }
+    }
+    var lastAlertCheckAt: Date? {
+        get { alertStatusStore.lastAlertCheckAt }
+        set { alertStatusStore.lastAlertCheckAt = newValue }
+    }
+    var notificationDiagnosis: String {
+        get { alertStatusStore.notificationDiagnosis }
+        set {
+            if alertStatusStore.notificationDiagnosis != newValue {
+                alertStatusStore.notificationDiagnosis = newValue
+            }
+        }
+    }
+    var alertDeliveryStatus: String {
+        get { alertStatusStore.alertDeliveryStatus }
+        set {
+            if alertStatusStore.alertDeliveryStatus != newValue {
+                alertStatusStore.alertDeliveryStatus = newValue
+            }
+        }
+    }
+
     @Published var liveQuoteMap: [String: LiveQuotePatch] = [:]
     @Published private(set) var triggeredAlertCount: Int = 0
     private var alertDBPriceCache: [String: (price: Double, pct: Double)] = [:]
@@ -32,8 +91,6 @@ final class MarketStore: ObservableObject {
     private var alertWatchdogTask: Task<Void, Never>? = nil
     private var alertBannerTask: Task<Void, Never>? = nil
     private var lastAlertQuoteRefreshAt: Date? = nil
-    @Published var notificationDiagnosis = "正在读取系统通知设置"
-    @Published var alertDeliveryStatus = ""
     private var deliveringAlerts = false
     private var latestTestID = ""
     private var repeatScan = false
@@ -61,8 +118,10 @@ final class MarketStore: ObservableObject {
     private let universalWatchlistKey = "lr.v11.universal.watchlist"
     private let alertsKey = "lr.v5.price.alerts"
     private let lastSyncEpochKey = "lr.v8.lastSyncEpoch"
+    private let lastMergedBuildKey = "lr.v13.lastMergedBuild"
     private let syncPolicyKey = "lr.v5.syncPolicy"
     private let deliveredAlertsKey = "lr.v11.deliveredAlerts"
+    private var initialLoadTask: Task<Void, Never>? = nil
     private var toastTask: Task<Void, Never>? = nil
     private var lastNewsFetchAt: Date? = nil
 
@@ -73,6 +132,17 @@ final class MarketStore: ObservableObject {
         cfg.timeoutIntervalForResource = 8.0
         cfg.httpAdditionalHeaders = [
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
+        ]
+        return URLSession(configuration: cfg)
+    }()
+
+    /// 云端快照专用会话（~3MB baseline.json 在蜂窝网络下留足下载时间）
+    private let cloudSnapshotSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 12.0
+        cfg.timeoutIntervalForResource = 25.0
+        cfg.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
         ]
         return URLSession(configuration: cfg)
     }()
@@ -145,14 +215,10 @@ final class MarketStore: ObservableObject {
     ]
 
     init() {
-        loadInitial()
-        if let snapshot = data {
-            Task.detached(priority: .utility) {
-                _ = ValuationDCAEngine.analyzeAll(eva: snapshot.eva, snapshot: snapshot)
-            }
-        }
         loadUserPreferences()
-        recomputeTriggeredAlertCount()
+        initialLoadTask = Task { [weak self] in
+            await self?.loadInitialAsync()
+        }
         Task { await self.hydrateAlertDBCache() }
         refreshNotificationAuthorizationStatus()
     }
@@ -163,41 +229,74 @@ final class MarketStore: ObservableObject {
             .appendingPathComponent("live_v80.json")
     }
 
-    private func loadInitial() {
+    private func loadInitialAsync(forceBundled: Bool = false) async {
         let bundleURL = Bundle.main.url(forResource: "baseline", withExtension: "json")
-        let bundled = bundleURL.flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode(V5Snapshot.self, from: $0) }
-        let cached = cacheURL.flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode(V5Snapshot.self, from: $0) }
+        let cachedURL = forceBundled ? nil : cacheURL
+        let currentBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? ""
+        let lastMergedBuild = UserDefaults.standard.string(forKey: lastMergedBuildKey) ?? ""
+        let skipBundledIfCachedValid = !forceBundled && !currentBuild.isEmpty && lastMergedBuild == currentBuild
 
-        if var c = cached, let b = bundled {
-            if c.version == b.version && c.generatedAt >= b.generatedAt {
-                Self.sanitizeAndMergeEva(&c.eva, fallback: b.eva)
-                Self.mergeEtfPack(&c.capital.etf, incoming: b.capital.etf)
-                data = c
-            } else {
-                var cleanB = b
-                Self.sanitizeAndMergeEva(&cleanB.eva, fallback: nil)
-                data = cleanB
+        let loaded: (snapshot: V5Snapshot?, didMergeBundle: Bool) = await Task.detached(priority: .userInitiated) {
+            let cached = cachedURL.flatMap { try? Data(contentsOf: $0) }
+                .flatMap { try? JSONDecoder().decode(V5Snapshot.self, from: $0) }
+
+            if var c = cached, skipBundledIfCachedValid {
+                Self.sanitizeAndMergeEva(&c.eva, fallback: nil)
+                _ = ValuationDCAEngine.analyzeAll(eva: c.eva, snapshot: c)
+                return (c, false)
             }
-        } else if var single = cached ?? bundled {
-            Self.sanitizeAndMergeEva(&single.eva, fallback: nil)
-            data = single
-        }
 
-        if UserDefaults.standard.double(forKey: lastSyncEpochKey) == 0 {
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
-        }
-        if let g = data?.generatedAt {
-            lastSyncText = "快照 " + String(g.suffix(11))
+            let bundled = bundleURL.flatMap { try? Data(contentsOf: $0) }
+                .flatMap { try? JSONDecoder().decode(V5Snapshot.self, from: $0) }
+
+            var resolved: V5Snapshot? = nil
+            var merged = false
+            if var c = cached, let b = bundled {
+                if c.version == b.version && c.generatedAt >= b.generatedAt {
+                    Self.sanitizeAndMergeEva(&c.eva, fallback: b.eva)
+                    Self.mergeEtfPack(&c.capital.etf, incoming: b.capital.etf)
+                    resolved = c
+                    merged = true
+                } else {
+                    var cleanB = b
+                    Self.sanitizeAndMergeEva(&cleanB.eva, fallback: nil)
+                    resolved = cleanB
+                    merged = true
+                }
+            } else if var single = cached ?? bundled {
+                Self.sanitizeAndMergeEva(&single.eva, fallback: nil)
+                resolved = single
+                merged = (bundled != nil)
+            }
+
+            if let snap = resolved {
+                _ = ValuationDCAEngine.analyzeAll(eva: snap.eva, snapshot: snap)
+            }
+            return (resolved, merged)
+        }.value
+
+        if let snap = loaded.snapshot {
+            data = snap
+            if loaded.didMergeBundle && !currentBuild.isEmpty {
+                UserDefaults.standard.set(currentBuild, forKey: lastMergedBuildKey)
+                persistCache()
+            }
+            if UserDefaults.standard.double(forKey: lastSyncEpochKey) == 0 {
+                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
+            }
+            lastSyncText = "快照 " + String(snap.generatedAt.suffix(11))
+            recomputeTriggeredAlertCount()
         }
     }
 
     func resetCacheToBundled() {
         if let url = cacheURL { try? FileManager.default.removeItem(at: url) }
+        UserDefaults.standard.removeObject(forKey: lastMergedBuildKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
-        loadInitial()
-        showToast("已恢复 v11.0 内置完整基线快照")
+        initialLoadTask = Task { [weak self] in
+            await self?.loadInitialAsync(forceBundled: true)
+            self?.showToast("已恢复内置完整基线快照")
+        }
     }
 
     private func persistCache() {
@@ -214,15 +313,11 @@ final class MarketStore: ObservableObject {
 
     func showToast(_ message: String) {
         toastTask?.cancel()
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
-            toastMessage = message
-        }
+        toastMessage = message
         toastTask = Task {
             try? await Task.sleep(nanoseconds: 2_300_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) {
-                self.toastMessage = nil
-            }
+            self.toastMessage = nil
         }
     }
 
@@ -470,8 +565,9 @@ final class MarketStore: ObservableObject {
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         let status = settings.authorizationStatus
-        alertAuthStatus = status
-        notificationsAuthorized = status == .authorized || status == .provisional || status == .ephemeral
+        let nextAuth = status == .authorized || status == .provisional || status == .ephemeral
+        if alertAuthStatus != status { alertAuthStatus = status }
+        if notificationsAuthorized != nextAuth { notificationsAuthorized = nextAuth }
         let enabled = [alertPrefs.morningBriefEnabled, alertPrefs.dcaWindowEnabled, alertPrefs.closeRecapEnabled].filter { $0 }.count * 5
         let queued = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix("gc_daily_") }.count
         let sound = settings.soundSetting == .enabled ? "开" : "关"
@@ -545,23 +641,17 @@ final class MarketStore: ObservableObject {
 
     func dismissActiveAlertBanner() {
         alertBannerTask?.cancel()
-        withAnimation(RadarMotion.snappy) {
-            activeAlertBanner = nil
-        }
+        activeAlertBanner = nil
     }
 
     func showAlertBanner(_ record: AlertTriggerRecord) {
         alertBannerTask?.cancel()
-        withAnimation(RadarMotion.elastic) {
-            activeAlertBanner = record
-        }
+        activeAlertBanner = record
         alertBannerTask = Task {
             try? await Task.sleep(nanoseconds: 5_500_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(RadarMotion.snappy) {
-                if self.activeAlertBanner?.id == record.id {
-                    self.activeAlertBanner = nil
-                }
+            if self.activeAlertBanner?.id == record.id {
+                self.activeAlertBanner = nil
             }
         }
     }
@@ -883,8 +973,9 @@ final class MarketStore: ObservableObject {
 
     func refreshNotificationAuthorizationStatus() {
         Task {
-            await checkNotificationChannels()
-            await AlertScheduleManager.syncDailyCalendarNotifications(prefs: notificationsAuthorized ? alertPrefs : AlertPushPreferences())
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            let auth = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral
+            await AlertScheduleManager.syncDailyCalendarNotifications(prefs: auth ? alertPrefs : AlertPushPreferences())
             await checkNotificationChannels()
         }
     }
@@ -1396,18 +1487,46 @@ final class MarketStore: ObservableObject {
         await refreshAll(silent: true)
     }
 
-    /// 22 路全维度永不停更并发刷新（覆盖 A股/港股/美股/大宗/外汇/中美宏观/债券/SHIBOR/BTC/VIX/两融/南向/主力资金/精确宽度/估值/快讯）
+    /// 27 路全维度并发刷新：全量聚合与衍生指标演算均在后台线程完成，最后仅在主线程一次性发布 data，杜绝刷新期主线程掉帧
     func refreshAll(silent: Bool = false) async {
+        await initialLoadTask?.value
         guard !isSyncing else { return }
         let tStart = Date()
         if !silent { isSyncing = true }
         defer { isSyncing = false }
 
-        // 并发触发快讯与核心盘口更新
+        // 并发触发快讯、核心盘口更新与 27 路后台快照合并
         async let newsTask: Void = refreshNewsWire(force: true)
         async let uniQuoteTask: Void = refreshLiveUniverseQuotes(force: false)
+        let baseSnapshot = self.data
+        let (statuses, finalSnapshot) = await runChannelRefreshPipeline(base: baseSnapshot, forceCloudSync: !silent)
 
+        _ = await newsTask
+        _ = await uniQuoteTask
+
+        channels = statuses
+        let okCount = statuses.filter(\.ok).count
+        let elapsed = Date().timeIntervalSince(tStart)
+        if okCount > 0, let updated = finalSnapshot {
+            let nowShort = FastDateFmt.hm()
+            data = updated
+            lastSyncText = "已同步 \(nowShort)"
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
+            recomputeTriggeredAlertCount()
+            persistCache()
+            await deliverTriggeredAlertNotifications()
+            if !silent {
+                showToast("全量同步 \(okCount)/\(statuses.count) 通道 · \(String(format: "%.1f", elapsed))s")
+            }
+        } else if !silent {
+            showToast("网络波动，当前展示本地高清快照")
+        }
+    }
+
+    private nonisolated func runChannelRefreshPipeline(base: V5Snapshot?, forceCloudSync: Bool = false) async -> ([ChannelStatus], V5Snapshot?) {
         var statuses: [ChannelStatus] = []
+        var workingCopy = base
+
         await withTaskGroup(of: (ChannelStatus, ((inout V5Snapshot) -> Void)?).self) { group in
             group.addTask { await self.fetchMargin() }
             group.addTask { await self.fetchSouthbound() }
@@ -1435,9 +1554,8 @@ final class MarketStore: ObservableObject {
             group.addTask { await self.fetchUSTreasuryTIPS() }
             group.addTask { await self.fetchUSNationalDebt() }
             group.addTask { await self.fetchChinaRealEconomySuite() }
-            group.addTask { await self.fetchCloudBaselineSync() }
+            group.addTask { await self.fetchCloudBaselineSync(force: forceCloudSync) }
 
-            var workingCopy = self.data
             for await (st, mutator) in group {
                 statuses.append(st)
                 if let mutator = mutator, var copy = workingCopy {
@@ -1445,117 +1563,101 @@ final class MarketStore: ObservableObject {
                     workingCopy = copy
                 }
             }
-            if let updated = workingCopy {
-                self.data = updated
-                self.recomputeTriggeredAlertCount()
-            }
         }
-        _ = await newsTask
-        _ = await uniQuoteTask
 
         statuses.sort { $0.id < $1.id }
-        channels = statuses
         let okCount = statuses.filter(\.ok).count
-        let elapsed = Date().timeIntervalSince(tStart)
-        if okCount > 0 {
-            let nowShort = FastDateFmt.hm()
-            if var copy = data {
-                copy.generatedAt = FastDateFmt.ymdHm()
-
-                // 端侧实时重算衍生指标（金银比、铜金比、中美利差、沪深300 ERP）
-                copy.markets.goldSilverRatio.series = Self.ratioSeries(copy.markets.gold.series, copy.markets.silver.series)
-                copy.markets.copperGoldRatio.series = Self.ratioSeries(copy.markets.copper.series, copy.markets.gold.series)
-                copy.cnMacro.usCnSpread = SeriesPack(
-                    updated: copy.cnMacro.bondCn10.updated,
-                    series: Self.spreadSeries(copy.cnMacro.bondCn10.series, copy.usMacro.us10.series)
-                )
-
-                if let hs300Eva = copy.eva.items.first(where: { $0.code == "SH000300" }), hs300Eva.pe > 0,
-                   let cn10 = copy.cnMacro.bondCn10.series.last?.value {
-                    let erpVal = (((100.0 / hs300Eva.pe) - cn10) * 100).rounded() / 100
-                    let today = copy.eva.date.isEmpty ? String(copy.generatedAt.prefix(10)) : copy.eva.date
-                    var erpPack = copy.cnMacro.hs300Erp ?? SeriesPack(updated: today, series: [])
-                    erpPack.series = merge(erpPack.series, [TimePoint(dateStr: today, value: erpVal)], maxKeep: 1500)
-                    erpPack.updated = today
-                    copy.cnMacro.hs300Erp = erpPack
-                }
-
-                // 统一 5 因子恐贪指数计算（与 web/liquidity_v2.py 完全一致：VIX 30% + GLI 25% + CLI 20% + 两融动能 15% + 涨跌宽度 10%，总分由分项精准加权复算）
-                func pieceInterp(_ x: Double, _ pts: [(Double, Double)]) -> Double {
-                    guard let first = pts.first, let last = pts.last else { return 50.0 }
-                    if x <= first.0 { return first.1 }
-                    if x >= last.0 { return last.1 }
-                    for i in 0..<(pts.count - 1) {
-                        let (x0, y0) = pts[i], (x1, y1) = pts[i + 1]
-                        if x >= x0 && x <= x1 {
-                            let t = (x - x0) / max(1e-9, x1 - x0)
-                            return y0 + (y1 - y0) * t
-                        }
-                    }
-                    return last.1
-                }
-                func clamp0100(_ v: Double) -> Double { min(100.0, max(0.0, v)) }
-
-                var fgRaw: [(name: String, weight: Double, score: Double)] = []
-                if let vixVal = copy.markets.vix.series.last?.value {
-                    let sVix = pieceInterp(vixVal, [(11, 90), (15, 72), (19, 52), (25, 30), (35, 10)])
-                    fgRaw.append(("VIX 情绪", 0.30, sVix))
-                }
-                fgRaw.append(("全球流动性", 0.25, clamp0100(copy.liquidityV2.gli.score)))
-                fgRaw.append(("国内流动性", 0.20, clamp0100(copy.liquidityV2.cli.score)))
-                let mgNet20 = copy.capital.margin.net.suffix(20).map(\.value).reduce(0, +)
-                if !copy.capital.margin.net.isEmpty {
-                    let sMg = pieceInterp(mgNet20, [(-400, 12), (-100, 35), (0, 50), (150, 72), (400, 90)])
-                    fgRaw.append(("两融动能", 0.15, sMg))
-                }
-                if copy.capital.breadth.up > 0 {
-                    fgRaw.append(("涨跌宽度", 0.10, clamp0100(copy.capital.breadth.upRatio)))
-                }
-                let wSum = fgRaw.map(\.weight).reduce(0, +)
-                if wSum > 0 {
-                    let fgNew = ((fgRaw.reduce(0.0) { $0 + $1.weight * $1.score } / wSum) * 10.0).rounded() / 10.0
-                    copy.fearGreed.score = fgNew
-                    copy.fearGreed.label = fgNew >= 75 ? "极度贪婪" : (fgNew >= 58 ? "偏向贪婪" : (fgNew >= 42 ? "中性均衡" : (fgNew >= 25 ? "偏向恐慌" : "极度恐慌")))
-                    copy.fearGreed.components = fgRaw.map { c in
-                        FGComponent(
-                            name: c.name,
-                            weight: ((c.weight / wSum * 100.0) * 10.0).rounded() / 10.0,
-                            score: (c.score * 10.0).rounded() / 10.0
-                        )
-                    }
-                }
-
-                // 回填全球 15 盘口最新价
-                let livePatch: [(code: String, series: [TimePoint])] = [
-                    ("GC00Y", copy.markets.gold.series),
-                    ("SI00Y", copy.markets.silver.series),
-                    ("CL00Y", copy.markets.oil.series),
-                    ("HG00Y", copy.markets.copper.series),
-                    ("UDI", copy.markets.dxy.series),
-                    ("USDCNH", copy.markets.usdcnh.series),
-                    ("000300", copy.markets.hs300.series)
-                ]
-                for p in livePatch {
-                    if let idx = copy.markets.quotes.firstIndex(where: { $0.code == p.code }),
-                       let cur = p.series.last?.value, cur > 0 {
-                        copy.markets.quotes[idx].price = cur
-                        if let pct = p.series.dayPct {
-                            copy.markets.quotes[idx].pct = (pct * 100).rounded() / 100
-                        }
-                    }
-                }
-                data = copy
-            }
-            lastSyncText = "已同步 \(nowShort)"
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
-            persistCache()
-            await deliverTriggeredAlertNotifications()
-            if !silent {
-                showToast("全量同步 \(okCount)/\(statuses.count) 通道 · \(String(format: "%.1f", elapsed))s")
-            }
-        } else if !silent {
-            showToast("网络波动，当前展示本地高清快照")
+        guard okCount > 0, var copy = workingCopy else {
+            return (statuses, workingCopy)
         }
+
+        copy.generatedAt = FastDateFmt.ymdHm()
+
+        // 端侧实时重算衍生指标（金银比、铜金比、中美利差、沪深300 ERP）
+        copy.markets.goldSilverRatio.series = Self.ratioSeries(copy.markets.gold.series, copy.markets.silver.series)
+        copy.markets.copperGoldRatio.series = Self.ratioSeries(copy.markets.copper.series, copy.markets.gold.series)
+        copy.cnMacro.usCnSpread = SeriesPack(
+            updated: copy.cnMacro.bondCn10.updated,
+            series: Self.spreadSeries(copy.cnMacro.bondCn10.series, copy.usMacro.us10.series)
+        )
+
+        if let hs300Eva = copy.eva.items.first(where: { $0.code == "SH000300" }), hs300Eva.pe > 0,
+           let cn10 = copy.cnMacro.bondCn10.series.last?.value {
+            let erpVal = (((100.0 / hs300Eva.pe) - cn10) * 100).rounded() / 100
+            let today = copy.eva.date.isEmpty ? String(copy.generatedAt.prefix(10)) : copy.eva.date
+            var erpPack = copy.cnMacro.hs300Erp ?? SeriesPack(updated: today, series: [])
+            erpPack.series = merge(erpPack.series, [TimePoint(dateStr: today, value: erpVal)], maxKeep: 1500)
+            erpPack.updated = today
+            copy.cnMacro.hs300Erp = erpPack
+        }
+
+        // 统一 5 因子恐贪指数计算（与 web/liquidity_v2.py 完全一致）
+        func pieceInterp(_ x: Double, _ pts: [(Double, Double)]) -> Double {
+            guard let first = pts.first, let last = pts.last else { return 50.0 }
+            if x <= first.0 { return first.1 }
+            if x >= last.0 { return last.1 }
+            for i in 0..<(pts.count - 1) {
+                let (x0, y0) = pts[i], (x1, y1) = pts[i + 1]
+                if x >= x0 && x <= x1 {
+                    let t = (x - x0) / max(1e-9, x1 - x0)
+                    return y0 + (y1 - y0) * t
+                }
+            }
+            return last.1
+        }
+        func clamp0100(_ v: Double) -> Double { min(100.0, max(0.0, v)) }
+
+        var fgRaw: [(name: String, weight: Double, score: Double)] = []
+        if let vixVal = copy.markets.vix.series.last?.value {
+            let sVix = pieceInterp(vixVal, [(11, 90), (15, 72), (19, 52), (25, 30), (35, 10)])
+            fgRaw.append(("VIX 情绪", 0.30, sVix))
+        }
+        fgRaw.append(("全球流动性", 0.25, clamp0100(copy.liquidityV2.gli.score)))
+        fgRaw.append(("国内流动性", 0.20, clamp0100(copy.liquidityV2.cli.score)))
+        let mgNet20 = copy.capital.margin.net.suffix(20).map(\.value).reduce(0, +)
+        if !copy.capital.margin.net.isEmpty {
+            let sMg = pieceInterp(mgNet20, [(-400, 12), (-100, 35), (0, 50), (150, 72), (400, 90)])
+            fgRaw.append(("两融动能", 0.15, sMg))
+        }
+        if copy.capital.breadth.up > 0 {
+            fgRaw.append(("涨跌宽度", 0.10, clamp0100(copy.capital.breadth.upRatio)))
+        }
+        let wSum = fgRaw.map(\.weight).reduce(0, +)
+        if wSum > 0 {
+            let fgNew = ((fgRaw.reduce(0.0) { $0 + $1.weight * $1.score } / wSum) * 10.0).rounded() / 10.0
+            copy.fearGreed.score = fgNew
+            copy.fearGreed.label = fgNew >= 75 ? "极度贪婪" : (fgNew >= 58 ? "偏向贪婪" : (fgNew >= 42 ? "中性均衡" : (fgNew >= 25 ? "偏向恐慌" : "极度恐慌")))
+            copy.fearGreed.components = fgRaw.map { c in
+                FGComponent(
+                    name: c.name,
+                    weight: ((c.weight / wSum * 100.0) * 10.0).rounded() / 10.0,
+                    score: (c.score * 10.0).rounded() / 10.0
+                )
+            }
+        }
+
+        // 回填全球 15 盘口最新价
+        let livePatch: [(code: String, series: [TimePoint])] = [
+            ("GC00Y", copy.markets.gold.series),
+            ("SI00Y", copy.markets.silver.series),
+            ("CL00Y", copy.markets.oil.series),
+            ("HG00Y", copy.markets.copper.series),
+            ("UDI", copy.markets.dxy.series),
+            ("USDCNH", copy.markets.usdcnh.series),
+            ("000300", copy.markets.hs300.series)
+        ]
+        for p in livePatch {
+            if let idx = copy.markets.quotes.firstIndex(where: { $0.code == p.code }),
+               let cur = p.series.last?.value, cur > 0 {
+                copy.markets.quotes[idx].price = cur
+                if let pct = p.series.dayPct {
+                    copy.markets.quotes[idx].pct = (pct * 100).rounded() / 100
+                }
+            }
+        }
+        // 在后台预热估值引擎缓存，切换到宏观/估值页时 0ms 直出
+        _ = ValuationDCAEngine.analyzeAll(eva: copy.eva, snapshot: copy)
+        return (statuses, copy)
     }
 
     private nonisolated static func ratioSeries(_ num: [TimePoint], _ den: [TimePoint]) -> [TimePoint] {
@@ -1689,7 +1791,7 @@ final class MarketStore: ObservableObject {
         }
         var req = URLRequest(url: url)
         req.setValue("https://www.csindex.com.cn/", forHTTPHeaderField: "Referer")
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
         guard let (bytes, _) = try? await fastSession.data(for: req),
               let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
               let rows = root["data"] as? [[String: Any]] else {
@@ -2529,12 +2631,14 @@ final class MarketStore: ObservableObject {
     }
 
     /// 22 路：云端每日自动刷新快照热同步（GitHub Actions 每日定时更新的 63 指数估值 / GLI-CLI / 联储 / 宏观全库）
-    private nonisolated func fetchCloudBaselineSync() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+    private nonisolated func fetchCloudBaselineSync(force: Bool = false) async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
         let key = "lr_cloud_baseline_last_epoch_v9"
         let lastEpoch = UserDefaults.standard.double(forKey: key)
-        if Date().timeIntervalSince1970 - lastEpoch < 3600 * 4 {
-            return (ChannelStatus(id: "22_cloud_baseline", name: "云端每日宏观与估值快照", ok: true, updated: "4小时内已同步", latencyMs: 1, note: "自动免重装热同步"), nil)
+        let cooldown: TimeInterval = force ? 300 : 3600 * 4
+        if Date().timeIntervalSince1970 - lastEpoch < cooldown {
+            let note = force ? "5分钟内已同步" : "4小时内已同步"
+            return (ChannelStatus(id: "22_cloud_baseline", name: "云端每日宏观与估值快照", ok: true, updated: note, latencyMs: 1, note: "自动免重装热同步"), nil)
         }
         let urls = [
             "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Resources/baseline.json?t=\(Int(Date().timeIntervalSince1970))",
@@ -2543,7 +2647,7 @@ final class MarketStore: ObservableObject {
         for uStr in urls {
             guard let url = URL(string: uStr) else { continue }
             do {
-                let (bytes, resp) = try await fastSession.data(from: url)
+                let (bytes, resp) = try await cloudSnapshotSession.data(from: url)
                 guard let http = resp as? HTTPURLResponse, http.statusCode == 200, bytes.count > 100_000 else { continue }
                 let cloud = try JSONDecoder().decode(V5Snapshot.self, from: bytes)
                 UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
@@ -2560,13 +2664,24 @@ final class MarketStore: ObservableObject {
                     if !cloud.capital.etf.funds.isEmpty {
                         Self.mergeEtfPack(&s.capital.etf, incoming: cloud.capital.etf)
                     }
-                    if cloud.generatedAt >= s.generatedAt {
+                    // 按各模块真实数据日期比较，避免本地 refreshAll 覆盖 generatedAt 后阻断云端日更合并
+                    let cloudGliDate = cloud.liquidityV2.gli.series.last?.dateStr ?? cloud.liquidityV2.gli.date
+                    let localGliDate = s.liquidityV2.gli.series.last?.dateStr ?? s.liquidityV2.gli.date
+                    let cloudCliDate = cloud.liquidityV2.cli.series.last?.dateStr ?? cloud.liquidityV2.cli.date
+                    let localCliDate = s.liquidityV2.cli.series.last?.dateStr ?? s.liquidityV2.cli.date
+                    if !cloud.liquidityV2.gli.series.isEmpty && (cloudGliDate >= localGliDate || cloudCliDate >= localCliDate) {
                         s.liquidityV2 = cloud.liquidityV2
+                    }
+                    let cloudNetDate = cloud.netLiquidity.net.last?.dateStr ?? cloud.netLiquidity.updated
+                    let localNetDate = s.netLiquidity.net.last?.dateStr ?? s.netLiquidity.updated
+                    if !cloud.netLiquidity.net.isEmpty && cloudNetDate >= localNetDate {
                         s.netLiquidity = cloud.netLiquidity
-                        if let q = cloud.quant { s.quant = q }
-                        if let ch = cloud.capital.chips.trend.last, let cur = s.capital.chips.trend.last, ch.dateStr >= cur.dateStr {
-                            s.capital.chips = cloud.capital.chips
-                        }
+                    }
+                    if let q = cloud.quant, (s.quant?.updated ?? "") <= q.updated {
+                        s.quant = q
+                    }
+                    if let ch = cloud.capital.chips.trend.last, (s.capital.chips.trend.last?.dateStr ?? "") <= ch.dateStr {
+                        s.capital.chips = cloud.capital.chips
                     }
                 })
             } catch {
@@ -2706,7 +2821,8 @@ final class MarketStore: ObservableObject {
             "大宗与外汇：黄金 $\(Fmt.num(d.markets.gold.series.last?.value, digits: 1))，白银 $\(Fmt.num(d.markets.silver.series.last?.value, digits: 2))（金银比 \(Fmt.num(d.markets.goldSilverRatio.series.last?.value, digits: 1))），WTI $\(Fmt.num(d.markets.oil.series.last?.value, digits: 2))，DXY \(Fmt.num(d.markets.dxy.series.last?.value, digits: 2))，CNH \(Fmt.num(d.markets.usdcnh.series.last?.value, digits: 4))。",
             "估值洼地前三席：\(lows)。"
         ]
-        let share = "【观潮 v11.0 · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "11.0"
+        let share = "【观潮 v\(appVer) · 机构晨报】\(d.generatedAt)\n\(tag) — \(headline)\n\n" + bullets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
         return DailyBriefModel(generatedDate: d.generatedAt, regimeTag: tag, headline: headline, executiveSummary: "基于 v2-Institutional 四维模型与 20+ 路实时金融通道合成。", bullets: bullets, shareText: share)
     }
 }

@@ -413,7 +413,10 @@ private enum AmbientBackdropImageCache {
     @MainActor static func image(for theme: RadarThemeTokens) -> UIImage {
         if let hit = cache[theme.mode] { return hit }
         let size = CGSize(width: 128, height: 256)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1.0
+        fmt.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: fmt)
         let img = renderer.image { ctx in
             let cg = ctx.cgContext
             let rect = CGRect(origin: .zero, size: size)
@@ -470,7 +473,7 @@ struct AmbientCanvasBackground: View {
         } else {
             Image(uiImage: AmbientBackdropImageCache.image(for: theme))
                 .resizable()
-                .interpolation(.medium)
+                .interpolation(.low)
                 .ignoresSafeArea()
         }
     }
@@ -494,7 +497,7 @@ struct RadarCardModifier: ViewModifier {
                 .background(shape.fill(theme.card))
                 .overlay(shape.strokeBorder(highlight ? theme.accent : theme.ink.opacity(contrast == .increased ? 0.42 : 0.09),
                                             lineWidth: highlight || contrast == .increased ? 1 : 0.5))
-        } else {
+        } else if highlight {
             content
             .padding(effectivePad)
             .background(
@@ -503,9 +506,9 @@ struct RadarCardModifier: ViewModifier {
                         shape.strokeBorder(
                             LinearGradient(
                                 colors: [
-                                    highlight ? theme.accent.opacity(theme.isDark ? 0.68 : 0.48) : (theme.mode == .pureBlack ? Color.white.opacity(0.14) : theme.glassRimHighlight),
-                                    theme.mode == .pureBlack ? Color.white.opacity(0.06) : theme.glassRimMid,
-                                    highlight ? theme.accent.opacity(0.24) : (theme.mode == .alpine ? Color.black.opacity(0.06) : theme.glassRimBottom)
+                                    theme.accent.opacity(theme.isDark ? 0.68 : 0.48),
+                                    theme.glassRimMid,
+                                    theme.accent.opacity(0.24)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -513,6 +516,14 @@ struct RadarCardModifier: ViewModifier {
                             lineWidth: borderWidth
                         )
                     )
+            )
+        } else {
+            // 非高亮常规卡片改用单色锐利描边，消除长列表滚动时每张卡片的三段渐变离屏合成开销
+            content
+            .padding(effectivePad)
+            .background(
+                shape.fill(theme.glassTint)
+                    .overlay(shape.strokeBorder(theme.glassRimMid, lineWidth: borderWidth))
             )
         }
     }
@@ -593,28 +604,25 @@ struct StaggeredAppear: ViewModifier {
     }
 }
 
-/// 自动隐藏悬浮毛玻璃 Dock 控制器（进入详情页自动滑出，返回平滑滑入）
+/// 自动隐藏悬浮毛玻璃 Dock 控制器（仅在 0 <-> >0 切换时发布变更，不携带弹簧事务干扰系统 Push 动画）
 @MainActor
 final class DockVisibilityState: ObservableObject {
-    @Published var detailDepth: Int = 0
-    var isHidden: Bool { detailDepth > 0 }
+    private var detailDepth: Int = 0
+    @Published private(set) var isHidden: Bool = false
 
     func pushDetail() {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-            detailDepth += 1
-        }
+        detailDepth += 1
+        if !isHidden { isHidden = true }
     }
 
     func popDetail() {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-            detailDepth = max(0, detailDepth - 1)
-        }
+        detailDepth = max(0, detailDepth - 1)
+        if detailDepth == 0 && isHidden { isHidden = false }
     }
 
     func reset() {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-            detailDepth = 0
-        }
+        detailDepth = 0
+        if isHidden { isHidden = false }
     }
 }
 
@@ -655,7 +663,7 @@ extension View {
     }
 }
 
-/// Apple iOS 26 极简精致分段胶囊条（柔和玻璃滑块，0 重模糊掉帧，浅色/暗色均通透高级）
+/// Apple iOS 原生手感分段胶囊条（仅胶囊自身滑移，绝不向父视图泄露 withAnimation 导致整页与图表弹簧卡顿）
 struct FluidSegmentedBar<T: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.radarTheme) private var theme
@@ -670,9 +678,7 @@ struct FluidSegmentedBar<T: Hashable>: View {
                 Button {
                     if selection != opt.value {
                         RadarHaptics.selection()
-                        withAnimation(reduceMotion ? nil : RadarMotion.micro) {
-                            selection = opt.value
-                        }
+                        selection = opt.value
                     }
                 } label: {
                     Text(opt.label)
@@ -701,6 +707,7 @@ struct FluidSegmentedBar<T: Hashable>: View {
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
         .padding(3.5)
         .background(
             Capsule()

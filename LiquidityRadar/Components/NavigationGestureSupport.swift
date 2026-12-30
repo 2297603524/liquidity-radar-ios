@@ -12,7 +12,7 @@ final class UniversalPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let nav = navigationController else { return false }
+        guard let nav = navigationController, nav.transitionCoordinator == nil else { return false }
         return nav.viewControllers.count > 1
     }
 
@@ -22,8 +22,17 @@ final class UniversalPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let nav = navigationController, nav.viewControllers.count > 1 else { return false }
-        let locX = gestureRecognizer.location(in: nav.view).x
-        return locX <= 28
+        // 仅当触摸真正落在屏幕最左 24pt 边缘热区时才让位给侧滑返回；
+        // 之前误读了无触摸时的 location(in:)（恒为 0），导致所有二级页上下滚动起步发黏
+        let touchX: CGFloat
+        if gestureRecognizer.numberOfTouches > 0 {
+            touchX = gestureRecognizer.location(in: nav.view).x
+        } else if otherGestureRecognizer.numberOfTouches > 0 {
+            touchX = otherGestureRecognizer.location(in: nav.view).x
+        } else {
+            return false
+        }
+        return touchX >= 0 && touchX <= 24
     }
 }
 

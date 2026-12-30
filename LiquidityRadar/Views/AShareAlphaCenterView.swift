@@ -385,7 +385,8 @@ struct AShareAlphaCenterView: View {
                                 Text(r.trendState).font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.accent)
                                 Text("·").foregroundStyle(theme.inkMuted)
                                 let riskLabel = r.riskSummary.isEmpty ? "样本未覆盖(待核查)" : r.riskSummary
-                                let riskColor: Color = r.riskFlags > 0 ? theme.rawRed : (riskLabel.contains("未覆盖") ? theme.inkMuted : theme.rawGreen)
+                                let isUncoveredRisk = riskLabel.contains("未覆盖") || riskLabel.contains("待补充") || riskLabel.contains("待核查")
+                                let riskColor: Color = r.riskFlags > 0 ? theme.rawRed : (isUncoveredRisk ? theme.inkMuted : theme.rawGreen)
                                 Text(riskLabel)
                                     .font(.system(size: 10.5, weight: r.riskFlags > 0 ? .bold : .regular))
                                     .foregroundStyle(riskColor)

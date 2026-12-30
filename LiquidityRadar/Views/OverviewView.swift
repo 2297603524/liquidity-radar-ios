@@ -5,27 +5,24 @@ import UIKit
 struct OverviewView: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
-    @EnvironmentObject private var updater: AppUpdateManager
     @Environment(\.radarTheme) private var theme
     @Binding var activeSheet: ActiveProSheet?
     @Binding var selectedTab: Int
 
     @State private var boardTab: Int = 0 // 0=我的自选, 1=核心宏观, 2=估值洼地
     @State private var watchOfflinePrices: [String: (price: Double, pct: Double)] = [:]
-    @ObservedObject private var dcaStore = DCAPlanStore.shared
     @State private var latestRegime: AShareMarketRegimeDay? = nil
+    @State private var hotDBVersion: String = ""
 
     var body: some View {
         Group {
             if let d = store.data {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(alignment: .leading, spacing: 18) {
-                        if updater.shouldShowOverviewBanner, let rel = updater.latestRelease {
-                            updateBanner(rel)
-                        }
+                        OverviewUpdateBanner()
                         marketStatusRow
                         macroHeroCard(d)
-                        dcaAndRegimeStrip(d)
+                        OverviewDcaRegimeStrip(snapshot: d, latestRegime: latestRegime)
                         unifiedLaunchpadCard
                         pulseAndNewsCard(d)
                         unifiedMarketBoard(d)
@@ -46,6 +43,7 @@ struct OverviewView: View {
             }
         }
         .background(AmbientCanvasBackground())
+        .background(OverviewHotDBObserver(hotDBVersion: $hotDBVersion))
         .navigationTitle("观潮")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
@@ -53,14 +51,14 @@ struct OverviewView: View {
                 RadarToolbarControls(activeSheet: $activeSheet)
             }
         }
-        .task(id: updater.hotDBSuccessMessage) {
+        .task(id: hotDBVersion) {
             let reg = await Task.detached(priority: .utility) {
                 UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first
             }.value
             guard !Task.isCancelled else { return }
             latestRegime = reg
         }
-        .task(id: [updater.hotDBSuccessMessage ?? ""] + store.universalWatchlist.prefix(12).map(\.id)) {
+        .task(id: [hotDBVersion] + store.universalWatchlist.prefix(12).map(\.id)) {
             let nonCatalog = store.universalWatchlist.prefix(12).filter { $0.kind == .stock || $0.kind == .etf || $0.kind == .global }
             guard !nonCatalog.isEmpty else {
                 watchOfflinePrices = [:]
@@ -93,27 +91,6 @@ struct OverviewView: View {
             guard !Task.isCancelled else { return }
             watchOfflinePrices = fetched
         }
-    }
-
-    // MARK: - 顶部版本更新提示条
-
-    private func updateBanner(_ rel: RemoteAppRelease) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.accent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("发现新版本 v\(rel.version)").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                Text("全能签软件源一键覆盖升级，保留全部自选与持仓").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            Button("更新") { router.presentSheet(.updateCenter) }
-                .font(.system(size: 12, weight: .bold)).foregroundStyle(theme.onAccent)
-                .padding(.horizontal, 11).padding(.vertical, 6)
-                .background(Capsule().fill(theme.accent))
-            Button { updater.bannerDismissedVersion = rel.version } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.inkMuted).frame(width: 24, height: 24)
-            }
-        }
-        .radarCard(padding: 13, highlight: true)
     }
 
     // MARK: - 0. 极简一行市场开闭市状态条
@@ -245,111 +222,58 @@ struct OverviewView: View {
         }.buttonStyle(.plain)
     }
 
-    // MARK: - 1.5 定投计划 & 全A市场宽度一行快报条（0数据闲置直通）
-
-    @ViewBuilder
-    private func dcaAndRegimeStrip(_ d: V5Snapshot) -> some View {
-        let outflow = dcaStore.computeThisPeriodOutflow(eva: d.eva, snapshot: d)
-        let breadth = latestRegime?.pctAboveMa20
-        let regimeTag = latestRegime?.regimeTag ?? "宽度载入"
-        let breadthCol: Color = {
-            guard let b = breadth else { return theme.inkMuted }
-            if b <= 20 { return theme.rawGreen }
-            if b >= 75 { return theme.rawRed }
-            return theme.accent
-        }()
-
-        HStack(spacing: 8) {
-            Button {
-                RadarHaptics.light()
-                router.push(.aShareDeepHub(initialTab: 0))
-            } label: {
-                HStack(spacing: 6) {
-                    Circle().fill(breadthCol).frame(width: 6.5, height: 6.5)
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text("全A站上MA20").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
-                        HStack(spacing: 4) {
-                            Text(breadth.map { "\(Fmt.num($0, digits: 1))%" } ?? "—")
-                                .font(.system(size: 13, weight: .heavy, design: .monospaced)).foregroundStyle(breadthCol)
-                            Text(regimeTag).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.inkMuted)
-                }
-                .padding(.horizontal, 11).padding(.vertical, 9)
-                .radarCard(padding: 0)
-            }.buttonStyle(.plain)
-
-            Button {
-                RadarHaptics.light()
-                if let firstCode = outflow.items.first?.plan.code {
-                    router.push(.dcaSimulator(initialCode: firstCode))
-                } else {
-                    router.push(.dcaSimulator(initialCode: "SH000300"))
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "calendar.badge.checkmark")
-                        .font(.system(size: 12, weight: .bold)).foregroundStyle(theme.teal)
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(outflow.items.isEmpty ? "智能指数定投" : "本期定投(\(outflow.items.count)项)")
-                            .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
-                        Text(outflow.items.isEmpty ? "7策略 · 组合精测" : "¥\(Fmt.num(outflow.totalSuggested, digits: 0))")
-                            .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                            .foregroundStyle(outflow.items.isEmpty ? theme.teal : theme.ink)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.inkMuted)
-                }
-                .padding(.horizontal, 11).padding(.vertical, 9)
-                .radarCard(padding: 0)
-            }.buttonStyle(.plain)
-        }
-    }
-
-    // MARK: - 2. 统一 3×4 极简核心终端图标宫格（对称排布 · 涵盖国家队/电报/定投/回测/持仓）
+    // MARK: - 2. 统一 3×4 极简核心终端图标宫格（固定静态 3×4 排布，避免 LazyVStack 内嵌套 LazyVGrid 引发滚动抖动）
 
     private var unifiedLaunchpadCard: some View {
-        let items: [(icon: String, title: String, color: Color, action: () -> Void)] = [
-            ("shield.lefthalf.filled", "国家队持仓", theme.rawRed, { router.push(.nationalTeam(initialTab: 0)) }),
-            ("sparkles.rectangle.stack.fill", "A股阿尔法", theme.accent, { router.push(.aShareAlphaCenter(initialTab: 0)) }),
-            ("flame.fill", "A股全景", theme.upRed, { router.push(.aSharePanorama(initialTab: 0)) }),
-            ("binoculars.fill", "机构深水", theme.purple, { router.push(.aShareDeepHub(initialTab: 0)) }),
-            ("briefcase.fill", "持仓账本", theme.rawGreen, { router.push(.portfolioLedger) }),
-            ("calendar.badge.clock", "智能定投", theme.teal, { router.push(.dcaSimulator(initialCode: "SH000300")) }),
-            ("waveform.path.ecg", "策略回测", theme.orange, { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) }),
-            ("bolt.horizontal.circle.fill", "金十电报", theme.rawRed, { router.push(.newsWire(initialCat: "全部")) }),
-            ("line.3.horizontal.decrease.circle.fill", "全库选股", theme.blue, { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) }),
-            ("globe.asia.australia.fill", "527旗舰", theme.teal, { router.push(.globalFlagships(initialMarket: "ALL")) }),
-            ("building.columns.fill", "全球中心", theme.accent, { router.push(.globalDataHub(initialTab: 0)) }),
-            ("square.grid.2x2.fill", "投研工坊", theme.inkSecondary, { router.switchTabAndPush(.macro) })
+        let rows: [[(icon: String, title: String, color: Color, action: () -> Void)]] = [
+            [
+                ("shield.lefthalf.filled", "国家队持仓", theme.rawRed, { router.push(.nationalTeam(initialTab: 0)) }),
+                ("sparkles.rectangle.stack.fill", "A股阿尔法", theme.accent, { router.push(.aShareAlphaCenter(initialTab: 0)) }),
+                ("flame.fill", "A股全景", theme.upRed, { router.push(.aSharePanorama(initialTab: 0)) }),
+                ("binoculars.fill", "机构深水", theme.purple, { router.push(.aShareDeepHub(initialTab: 0)) })
+            ],
+            [
+                ("briefcase.fill", "持仓账本", theme.rawGreen, { router.push(.portfolioLedger) }),
+                ("calendar.badge.clock", "智能定投", theme.teal, { router.push(.dcaSimulator(initialCode: "SH000300")) }),
+                ("waveform.path.ecg", "策略回测", theme.orange, { router.push(.strategyBacktest(symbol: "NVDA", name: "英伟达 NVDA")) }),
+                ("bolt.horizontal.circle.fill", "金十电报", theme.rawRed, { router.push(.newsWire(initialCat: "全部")) })
+            ],
+            [
+                ("line.3.horizontal.decrease.circle.fill", "全库选股", theme.blue, { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) }),
+                ("globe.asia.australia.fill", "527旗舰", theme.teal, { router.push(.globalFlagships(initialMarket: "ALL")) }),
+                ("building.columns.fill", "全球中心", theme.accent, { router.push(.globalDataHub(initialTab: 0)) }),
+                ("square.grid.2x2.fill", "投研工坊", theme.inkSecondary, { router.switchTabAndPush(.macro) })
+            ]
         ]
 
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 14) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                Button {
-                    RadarHaptics.light()
-                    item.action()
-                } label: {
-                    VStack(spacing: 7) {
-                        ZStack {
-                            Circle()
-                                .fill(item.color.opacity(theme.isDark ? 0.16 : 0.11))
-                                .frame(width: 42, height: 42)
-                            Image(systemName: item.icon)
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(item.color)
-                        }
-                        Text(item.title)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(theme.ink)
-                            .lineLimit(1)
+        return VStack(spacing: 14) {
+            ForEach(0..<rows.count, id: \.self) { rIdx in
+                HStack(spacing: 8) {
+                    ForEach(0..<rows[rIdx].count, id: \.self) { cIdx in
+                        let item = rows[rIdx][cIdx]
+                        Button {
+                            RadarHaptics.light()
+                            item.action()
+                        } label: {
+                            VStack(spacing: 7) {
+                                ZStack {
+                                    Circle()
+                                        .fill(item.color.opacity(theme.isDark ? 0.16 : 0.11))
+                                        .frame(width: 42, height: 42)
+                                    Image(systemName: item.icon)
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(item.color)
+                                }
+                                Text(item.title)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(ScalePressStyle())
                     }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }.buttonStyle(ScalePressStyle())
+                }
             }
         }
         .radarCard(padding: 15)
@@ -381,40 +305,8 @@ struct OverviewView: View {
 
             Divider().overlay(theme.hairline)
 
-            // 下半部：7×24 实时电报（极简 2 条）
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    HStack(spacing: 5) {
-                        Circle().fill(theme.rawRed).frame(width: 6, height: 6)
-                        Text("7×24 快讯").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
-                    }
-                    Spacer()
-                    Button { router.push(.newsWire(initialCat: "全部")) } label: {
-                        Text("全部电报 ›").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.accent)
-                    }
-                }
-                if store.newsItems.isEmpty {
-                    Button { router.push(.newsWire(initialCat: "全部")) } label: {
-                        Text(store.isLoadingNews ? "正在直连全球财经电报流…" : "点此查看最新宏观与市场电报")
-                            .font(.system(size: 12.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
-                    }.buttonStyle(.plain)
-                } else {
-                    ForEach(Array(store.newsItems.prefix(2))) { item in
-                        Button { router.presentSheet(.newsDetail(item)) } label: {
-                            HStack(spacing: 8) {
-                                Text(String(item.time.suffix(8).prefix(5)))
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(item.important ? theme.rawRed : theme.inkMuted)
-                                Text(item.title)
-                                    .font(.system(size: 12.5, weight: item.important ? .semibold : .regular))
-                                    .foregroundStyle(theme.ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                }
-            }
+            // 下半部：隔离订阅 MarketNewsStore 的 7×24 实时电报（仅刷新这 2 行，绝不重绘整页）
+            OverviewNewsStrip()
         }
         .radarCard(padding: 15)
     }
@@ -615,6 +507,7 @@ struct OverviewView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 SparklineChart(points: s, color: col)
+                    .equatable()
                     .frame(width: 56, height: 24)
 
                 VStack(alignment: .trailing, spacing: 3) {
@@ -676,6 +569,161 @@ struct SectionHeaderRow: View {
                 Text(trailing).font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.inkMuted)
             }
         }.padding(.horizontal, 2)
+    }
+}
+
+// MARK: - 总览隔离微子视图（避免后台版本检查 / 快讯拉取 / 定投计划更新触发整页重绘）
+
+private struct OverviewUpdateBanner: View {
+    @EnvironmentObject private var updater: AppUpdateManager
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.radarTheme) private var theme
+
+    var body: some View {
+        if updater.shouldShowOverviewBanner, let rel = updater.latestRelease {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("发现新版本 v\(rel.version)").font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("全能签软件源一键覆盖升级，保留全部自选与持仓").font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button("更新") { router.presentSheet(.updateCenter) }
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(theme.onAccent)
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(Capsule().fill(theme.accent))
+                Button { updater.bannerDismissedVersion = rel.version } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.inkMuted).frame(width: 24, height: 24)
+                }
+            }
+            .radarCard(padding: 13, highlight: true)
+        }
+    }
+}
+
+private struct OverviewHotDBObserver: View {
+    @EnvironmentObject private var updater: AppUpdateManager
+    @Binding var hotDBVersion: String
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .onChange(of: updater.hotDBSuccessMessage) { msg in
+                let next = msg ?? ""
+                if hotDBVersion != next { hotDBVersion = next }
+            }
+    }
+}
+
+private struct OverviewDcaRegimeStrip: View {
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.radarTheme) private var theme
+    @ObservedObject private var dcaStore = DCAPlanStore.shared
+    let snapshot: V5Snapshot
+    let latestRegime: AShareMarketRegimeDay?
+
+    var body: some View {
+        let outflow = dcaStore.computeThisPeriodOutflow(eva: snapshot.eva, snapshot: snapshot)
+        let breadth = latestRegime?.pctAboveMa20
+        let regimeTag = latestRegime?.regimeTag ?? "宽度载入"
+        let breadthCol: Color = {
+            guard let b = breadth else { return theme.inkMuted }
+            if b <= 20 { return theme.rawGreen }
+            if b >= 75 { return theme.rawRed }
+            return theme.accent
+        }()
+
+        HStack(spacing: 8) {
+            Button {
+                RadarHaptics.light()
+                router.push(.aShareDeepHub(initialTab: 0))
+            } label: {
+                HStack(spacing: 6) {
+                    Circle().fill(breadthCol).frame(width: 6.5, height: 6.5)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("全A站上MA20").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                        HStack(spacing: 4) {
+                            Text(breadth.map { "\(Fmt.num($0, digits: 1))%" } ?? "—")
+                                .font(.system(size: 13, weight: .heavy, design: .monospaced)).foregroundStyle(breadthCol)
+                            Text(regimeTag).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.inkSecondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.inkMuted)
+                }
+                .padding(.horizontal, 11).padding(.vertical, 9)
+                .radarCard(padding: 0)
+            }.buttonStyle(.plain)
+
+            Button {
+                RadarHaptics.light()
+                if let firstCode = outflow.items.first?.plan.code {
+                    router.push(.dcaSimulator(initialCode: firstCode))
+                } else {
+                    router.push(.dcaSimulator(initialCode: "SH000300"))
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar.badge.checkmark")
+                        .font(.system(size: 12, weight: .bold)).foregroundStyle(theme.teal)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(outflow.items.isEmpty ? "智能指数定投" : "本期定投(\(outflow.items.count)项)")
+                            .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
+                        Text(outflow.items.isEmpty ? "7策略 · 组合精测" : "¥\(Fmt.num(outflow.totalSuggested, digits: 0))")
+                            .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(outflow.items.isEmpty ? theme.teal : theme.ink)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(theme.inkMuted)
+                }
+                .padding(.horizontal, 11).padding(.vertical, 9)
+                .radarCard(padding: 0)
+            }.buttonStyle(.plain)
+        }
+    }
+}
+
+private struct OverviewNewsStrip: View {
+    @EnvironmentObject private var newsStore: MarketNewsStore
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.radarTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                HStack(spacing: 5) {
+                    Circle().fill(theme.rawRed).frame(width: 6, height: 6)
+                    Text("7×24 快讯").font(.system(size: 12.5, weight: .bold)).foregroundStyle(theme.ink)
+                }
+                Spacer()
+                Button { router.push(.newsWire(initialCat: "全部")) } label: {
+                    Text("全部电报 ›").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.accent)
+                }
+            }
+            if newsStore.newsItems.isEmpty {
+                Button { router.push(.newsWire(initialCat: "全部")) } label: {
+                    Text(newsStore.isLoadingNews ? "正在直连全球财经电报流…" : "点此查看最新宏观与市场电报")
+                        .font(.system(size: 12.5)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                }.buttonStyle(.plain)
+            } else {
+                ForEach(Array(newsStore.newsItems.prefix(2))) { item in
+                    Button { router.presentSheet(.newsDetail(item)) } label: {
+                        HStack(spacing: 8) {
+                            Text(String(item.time.suffix(8).prefix(5)))
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(item.important ? theme.rawRed : theme.inkMuted)
+                            Text(item.title)
+                                .font(.system(size: 12.5, weight: item.important ? .semibold : .regular))
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
     }
 }
 
