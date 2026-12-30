@@ -47,6 +47,79 @@ private func verifyLedgerCash() {
             if case .success = vault.parseImportJSON(text) { fatalError("Invalid cash ledger accepted") }
         }
     } catch { fatalError("Cash ledger round trip failed \(error)") }
+
+    // Auto dividend parser & calculator tests
+    func approx(_ a: Double?, _ b: Double, tol: Double = 1e-6) -> Bool {
+        guard let a else { return false }
+        return abs(a - b) < tol
+    }
+    precondition(approx(DividendPlanParser.parseCashPerShare(planText: "10派256.00元(含税,扣税后230.40元)"), 25.6))
+    precondition(approx(DividendPlanParser.parseCashPerShare(planText: "10转3.00派2.00元(含税,扣税后1.80元)"), 0.2))
+    precondition(approx(DividendPlanParser.parseCashPerShare(planText: "10送3.50转6.50派8.00元(含税,扣税后6.20元)"), 0.8))
+    precondition(approx(DividendPlanParser.parseCashPerShare(planText: "每10份派现金1.4300元", isETF: true), 0.143))
+    precondition(approx(DividendPlanParser.parseCashPerShare(planText: "每份派现金0.052元", isETF: true), 0.052))
+    precondition(DividendPlanParser.parseCashPerShare(planText: "10转4股") == nil)
+    precondition(DividendPlanParser.parseCashPerShare(planText: "派发现金红利总金额不超过当期净利润") == nil)
+    precondition(DividendPlanParser.parseCashPerShare(planText: "每10股派1.5美元") == nil)
+
+    precondition(DividendPlanParser.isActionableProgress("实施分配", isETF: false))
+    precondition(DividendPlanParser.isActionableProgress("实施方案", isETF: false))
+    precondition(!DividendPlanParser.isActionableProgress("取消分配", isETF: false))
+    precondition(!DividendPlanParser.isActionableProgress("股东大会否决", isETF: false))
+    precondition(!DividendPlanParser.isActionableProgress("预披露", isETF: false))
+    precondition(!DividendPlanParser.isActionableProgress("董事会决议通过", isETF: false))
+    precondition(DividendPlanParser.isActionableProgress("", isETF: true))
+
+    precondition(AutoDividendCalculator.payoutCents(shares: 100, cashPerShare: 1.043, taxRatePct: 0, isETF: false) == 10430)
+    precondition(AutoDividendCalculator.payoutCents(shares: 100, cashPerShare: 1.043, taxRatePct: 10, isETF: false) == 9387)
+    precondition(AutoDividendCalculator.payoutCents(shares: 1000, cashPerShare: 0.143, taxRatePct: 20, isETF: true) == 14300)
+
+    let pos = PortfolioPosition(symbol: "sh600036", name: "招商银行", market: "CN", shares: 200, costPrice: 40, openedDate: "2026-12-01")
+    let ev = DividendEvent(
+        code: "600036", symbol: "sh600036", name: "招商银行",
+        reportDate: "2026-06-30", noticeDate: "2026-12-25", recordDate: "2027-01-04",
+        exDate: "2027-01-05", payDate: "2027-01-05", progress: "实施分配",
+        planText: "10派10.43元(含税)", pretaxCashPer10: 10.43, isETF: false, source: "东财实时"
+    )
+
+    // 1. Opened after recordDate -> ineligible
+    let latePos = PortfolioPosition(symbol: "sh600036", name: "招商银行", market: "CN", shares: 200, costPrice: 40, openedDate: "2027-01-05")
+    let lateEval = AutoDividendCalculator.evaluate(positions: [latePos], account: LedgerAccount(), events: [ev], today: "2027-01-05", taxRatePct: 0, dismissedKeys: [])
+    if case .ineligible = lateEval.matches.first?.status {} else { fatalError("Late position should be ineligible") }
+
+    // 2. Opened before recordDate -> readyToPost
+    let okEval = AutoDividendCalculator.evaluate(positions: [pos], account: LedgerAccount(), events: [ev], today: "2026-12-30", taxRatePct: 0, dismissedKeys: [])
+    precondition(okEval.matches.count == 1 && okEval.matches[0].payoutCents == 20860)
+    if case .readyToPost = okEval.matches[0].status {} else { fatalError("Expected readyToPost") }
+
+    // 3. Buy after recordDate -> calculate using shares at recordDate (100, not 200)
+    var afterTradeBook = LedgerAccount()
+    afterTradeBook.trades = [PortfolioTradeRecord(date: "2027-01-05 10:00:00", symbol: "sh600036", name: "招商银行", market: "CN", isBuy: true, shares: 100, price: 41, feeCny: 0, fxRate: 1, realizedPnlCny: 0)]
+    let afterEval = AutoDividendCalculator.evaluate(positions: [pos], account: afterTradeBook, events: [ev], today: "2027-01-05", taxRatePct: 0, dismissedKeys: [])
+    precondition(afterEval.matches.first?.eligibleShares == 100 && afterEval.matches.first?.payoutCents == 10430)
+
+    // 4. Adjust position before exDate -> updatePending
+    let oldAuto = LedgerCashEntry(id: "auto-1", kind: .dividend, day: "2027-01-05", cents: 10430, symbol: "SH600036", note: "自动同步 · 旧")
+    let updBook = LedgerAccount(entries: [oldAuto])
+    let updEval = AutoDividendCalculator.evaluate(positions: [pos], account: updBook, events: [ev], today: "2026-12-30", taxRatePct: 0, dismissedKeys: [])
+    if case .updatePending(let eid, let oldC) = updEval.matches.first?.status {
+        precondition(eid == "auto-1" && oldC == 10430 && updEval.matches[0].payoutCents == 20860)
+    } else { fatalError("Expected updatePending") }
+
+    // 5. Cleared before exDate -> stalePendingIds
+    let staleEval = AutoDividendCalculator.evaluate(positions: [], account: updBook, events: [ev], today: "2026-12-30", taxRatePct: 0, dismissedKeys: [])
+    precondition(staleEval.stalePendingIds == ["auto-1"])
+
+    // 6. Dismissed key not re-added
+    let disEval = AutoDividendCalculator.evaluate(positions: [pos], account: LedgerAccount(), events: [ev], today: "2026-12-30", taxRatePct: 0, dismissedKeys: ["600036|2027-01-05"])
+    if case .dismissed = disEval.matches.first?.status {} else { fatalError("Expected dismissed") }
+
+    // 7. Manual entry never overwritten
+    let manual = LedgerCashEntry(id: "man-1", kind: .dividend, day: "2027-01-05", cents: 9999, symbol: "SH600036", note: "券商实到")
+    let manEval = AutoDividendCalculator.evaluate(positions: [pos], account: LedgerAccount(entries: [manual]), events: [ev], today: "2026-12-30", taxRatePct: 0, dismissedKeys: [])
+    if case .alreadyRecorded(let eid) = manEval.matches.first?.status {
+        precondition(eid == "man-1")
+    } else { fatalError("Manual dividend must not be overwritten") }
 }
 
 func verifyQuant(_ sample: [OHLCVBar]) {

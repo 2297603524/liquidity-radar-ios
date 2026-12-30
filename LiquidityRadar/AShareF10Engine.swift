@@ -518,6 +518,54 @@ extension UniverseDB {
         }
         return out
     }
+
+    /// 离线秒读单只 A 股双表分红事件（a_share_dividends + stock_dividend_history）
+    func fetchOfflineDividendEvents(symbolOrCode: String, isETF: Bool = false) -> [DividendEvent] {
+        guard !isETF, let clean = DividendPlanParser.normalizedCNCode(symbolOrCode) else { return [] }
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [] }
+        var out: [DividendEvent] = []
+        var stmt: OpaquePointer?
+
+        let sqlRecent = "SELECT report_date,ex_date,progress,plan_text,name,symbol FROM a_share_dividends WHERE code = ? ORDER BY ex_date DESC LIMIT 12"
+        if sqlite3_prepare_v2(db, sqlRecent, -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, clean, -1, transient)
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let rd = colText(stmt, 0)
+                let ex = colText(stmt, 1)
+                let prog = colText(stmt, 2)
+                let plan = colText(stmt, 3)
+                let nm = colText(stmt, 4)
+                let sym = colText(stmt, 5)
+                out.append(DividendEvent(
+                    code: clean, symbol: sym.isEmpty ? symbolOrCode : sym, name: nm,
+                    reportDate: rd, noticeDate: "", recordDate: "", exDate: ex, payDate: ex,
+                    progress: prog, planText: plan, pretaxCashPer10: nil, isETF: false, source: "离线库"
+                ))
+            }
+            sqlite3_finalize(stmt)
+        }
+
+        let sqlHist = "SELECT report_date,notice_date,ex_date,progress,plan_text FROM stock_dividend_history WHERE code = ? ORDER BY report_date DESC LIMIT 12"
+        if sqlite3_prepare_v2(db, sqlHist, -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, clean, -1, transient)
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let rd = colText(stmt, 0)
+                let nd = colText(stmt, 1)
+                let ex = colText(stmt, 2)
+                let prog = colText(stmt, 3)
+                let plan = colText(stmt, 4)
+                out.append(DividendEvent(
+                    code: clean, symbol: symbolOrCode, name: "",
+                    reportDate: rd, noticeDate: nd, recordDate: "", exDate: ex, payDate: ex,
+                    progress: prog, planText: plan, pretaxCashPer10: nil, isETF: false, source: "离线库"
+                ))
+            }
+            sqlite3_finalize(stmt)
+        }
+
+        return AutoDividendCalculator.deduplicateEvents(out)
+    }
 }
 
 // MARK: - 实时个股 F10 + 五档盘口 + 分时 + 资金流 + 公告研报 9 路并发引擎
@@ -982,6 +1030,213 @@ enum AShareF10Engine {
             if out.count >= 100 { break }
         }
         return out
+    }
+
+    // 实时直连东财：按代码批量拉取 A 股分红事件（含股权登记日、除权除息日与税前派息额）
+    static func fetchLiveDividendEvents(codes: [String]) async -> [DividendEvent] {
+        var seen = Set<String>()
+        var cleanCodes: [String] = []
+        for c in codes {
+            guard let norm = DividendPlanParser.normalizedCNCode(c), seen.insert(norm).inserted else { continue }
+            cleanCodes.append(norm)
+        }
+        guard !cleanCodes.isEmpty else { return [] }
+
+        var all: [DividendEvent] = []
+        let batchSize = 35
+        var start = 0
+        while start < cleanCodes.count {
+            let end = min(start + batchSize, cleanCodes.count)
+            let batch = Array(cleanCodes[start..<end])
+            start = end
+            let quoted = batch.map { "\"\($0)\"" }.joined(separator: ",")
+            let filterRaw = "(SECURITY_CODE in (\(quoted)))"
+            guard let encodedFilter = filterRaw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { continue }
+            let url = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET&columns=SECURITY_CODE,SECURITY_NAME_ABBR,REPORT_DATE,PLAN_NOTICE_DATE,NOTICE_DATE,EQUITY_RECORD_DATE,EX_DIVIDEND_DATE,ASSIGN_PROGRESS,IMPL_PLAN_PROFILE,PRETAX_BONUS_RMB&filter=\(encodedFilter)&pageSize=200&sortColumns=EX_DIVIDEND_DATE,REPORT_DATE&sortTypes=-1,-1"
+            guard let root = await fetchJSON(url, referer: "https://data.eastmoney.com/"),
+                  let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] else { continue }
+            for r in rows {
+                guard let code = r["SECURITY_CODE"] as? String else { continue }
+                let name = (r["SECURITY_NAME_ABBR"] as? String) ?? ""
+                let rd = String(((r["REPORT_DATE"] as? String) ?? "").prefix(10))
+                let nd = String(((r["NOTICE_DATE"] as? String) ?? (r["PLAN_NOTICE_DATE"] as? String) ?? "").prefix(10))
+                let recDate = String(((r["EQUITY_RECORD_DATE"] as? String) ?? "").prefix(10))
+                let exDate = String(((r["EX_DIVIDEND_DATE"] as? String) ?? "").prefix(10))
+                let prog = (r["ASSIGN_PROGRESS"] as? String) ?? ""
+                let plan = ((r["IMPL_PLAN_PROFILE"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let pretaxVal = num(r["PRETAX_BONUS_RMB"])
+                let pretaxOpt: Double? = pretaxVal > 0 ? pretaxVal : nil
+                guard !plan.isEmpty || pretaxOpt != nil else { continue }
+                all.append(DividendEvent(
+                    code: code, symbol: cnSymbol(code), name: name,
+                    reportDate: rd, noticeDate: nd, recordDate: recDate, exDate: exDate, payDate: exDate,
+                    progress: prog, planText: plan.isEmpty ? "10派\(String(format: "%.4f", pretaxVal))元(含税)" : String(plan.prefix(80)),
+                    pretaxCashPer10: pretaxOpt, isETF: false, source: "东财实时"
+                ))
+            }
+        }
+        return AutoDividendCalculator.deduplicateEvents(all)
+    }
+
+    // 实时直连天天基金：拉取场内 ETF 历年现金分红（含登记日、除息日与发放日）
+    static func fetchLiveETFDividendEvents(code: String, symbol: String, name: String) async -> [DividendEvent] {
+        guard let clean = DividendPlanParser.normalizedCNCode(code),
+              let r = req("https://fundf10.eastmoney.com/fhsp_\(clean).html", referer: "https://fundf10.eastmoney.com/") else {
+            return []
+        }
+        guard let (data, resp) = try? await session.data(for: r),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            return []
+        }
+        guard let tableRx = try? NSRegularExpression(pattern: #"<table[^>]*>([\s\S]*?)</table>"#, options: .caseInsensitive),
+              let rowRx = try? NSRegularExpression(pattern: #"<tr[^>]*>([\s\S]*?)</tr>"#, options: .caseInsensitive),
+              let cellRx = try? NSRegularExpression(pattern: #"<t[hd][^>]*>([\s\S]*?)</t[hd]>"#, options: .caseInsensitive),
+              let tagRx = try? NSRegularExpression(pattern: #"<[^>]+>"#, options: .caseInsensitive) else {
+            return []
+        }
+        let htmlRange = NSRange(html.startIndex..., in: html)
+        let tableMatches = tableRx.matches(in: html, range: htmlRange)
+        var out: [DividendEvent] = []
+
+        for tm in tableMatches {
+            guard tm.numberOfRanges >= 2, let tr = Range(tm.range(at: 1), in: html) else { continue }
+            let body = String(html[tr])
+            guard body.contains("权益登记日") || body.contains("红利发放日") || body.contains("分红发放日") else { continue }
+            let rowMatches = rowRx.matches(in: body, range: NSRange(body.startIndex..., in: body))
+            for rm in rowMatches {
+                guard rm.numberOfRanges >= 2, let rr = Range(rm.range(at: 1), in: body) else { continue }
+                let rowStr = String(body[rr])
+                let cellMatches = cellRx.matches(in: rowStr, range: NSRange(rowStr.startIndex..., in: rowStr))
+                var cells: [String] = []
+                for cm in cellMatches {
+                    guard cm.numberOfRanges >= 2, let cr = Range(cm.range(at: 1), in: rowStr) else { continue }
+                    let rawCell = String(rowStr[cr])
+                    let stripped = tagRx.stringByReplacingMatches(in: rawCell, range: NSRange(rawCell.startIndex..., in: rawCell), withTemplate: "")
+                    let cleanCell = stripped
+                        .replacingOccurrences(of: "&nbsp;", with: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    cells.append(cleanCell)
+                }
+                guard cells.count >= 5 else { continue }
+                let recDate = String(cells[1].prefix(10))
+                let exDate = String(cells[2].prefix(10))
+                let planText = cells[3]
+                let payDate = String(cells[4].prefix(10))
+                guard LedgerCashEntry.validDay(exDate) || LedgerCashEntry.validDay(payDate) else { continue }
+                let reportYear = String(cells[0].prefix(4))
+                out.append(DividendEvent(
+                    code: clean,
+                    symbol: symbol.isEmpty ? cnSymbol(clean) : symbol,
+                    name: name,
+                    reportDate: reportYear.count == 4 ? "\(reportYear)-12-31" : "",
+                    noticeDate: "",
+                    recordDate: LedgerCashEntry.validDay(recDate) ? recDate : "",
+                    exDate: LedgerCashEntry.validDay(exDate) ? exDate : "",
+                    payDate: LedgerCashEntry.validDay(payDate) ? payDate : "",
+                    progress: "实施分配",
+                    planText: planText,
+                    pretaxCashPer10: nil,
+                    isETF: true,
+                    source: "天天基金实时"
+                ))
+            }
+            if !out.isEmpty { break }
+        }
+        return AutoDividendCalculator.deduplicateEvents(out)
+    }
+
+    // 合并全部持仓的实时 + 榜单 + 离线分红事件
+    static func fetchMergedDividendEvents(for positions: [PortfolioPosition], boardDividends: [AShareDividendItem]) async -> [DividendEvent] {
+        var stockCodes: [String] = []
+        var stockSeen = Set<String>()
+        var etfTargets: [(code: String, symbol: String, name: String)] = []
+        var etfSeen = Set<String>()
+
+        for pos in positions {
+            guard DividendPlanParser.isSupportedCNOrETF(market: pos.market, symbol: pos.symbol),
+                  let code = DividendPlanParser.normalizedCNCode(pos.symbol) else { continue }
+            if pos.market == "ETF" {
+                if etfSeen.insert(code).inserted {
+                    etfTargets.append((code, pos.symbol, pos.name))
+                }
+            } else {
+                if stockSeen.insert(code).inserted {
+                    stockCodes.append(code)
+                }
+            }
+        }
+
+        let capturedStocks = stockCodes
+        let capturedETFs = Array(etfTargets.prefix(12))
+
+        async let offlineTask: [DividendEvent] = Task.detached(priority: .utility) {
+            var rows: [DividendEvent] = []
+            for code in capturedStocks {
+                rows.append(contentsOf: UniverseDB.shared.fetchOfflineDividendEvents(symbolOrCode: code, isETF: false))
+            }
+            return rows
+        }.value
+
+        async let liveStocksTask = fetchLiveDividendEvents(codes: capturedStocks)
+        async let liveETFsTask: [DividendEvent] = {
+            guard !capturedETFs.isEmpty else { return [] }
+            return await withTaskGroup(of: [DividendEvent].self) { group in
+                for target in capturedETFs {
+                    group.addTask {
+                        await fetchLiveETFDividendEvents(code: target.code, symbol: target.symbol, name: target.name)
+                    }
+                }
+                var merged: [DividendEvent] = []
+                for await rows in group {
+                    merged.append(contentsOf: rows)
+                }
+                return merged
+            }
+        }()
+
+        let boardRows: [DividendEvent] = boardDividends.compactMap { item in
+            guard let code = DividendPlanParser.normalizedCNCode(item.code.isEmpty ? item.symbol : item.code),
+                  stockSeen.contains(code) else { return nil }
+            let ex = LedgerCashEntry.validDay(item.exDate) ? item.exDate : ""
+            return DividendEvent(
+                code: code, symbol: item.symbol, name: item.name,
+                reportDate: item.reportDate, noticeDate: "", recordDate: "",
+                exDate: ex, payDate: ex, progress: item.progress, planText: item.planText,
+                pretaxCashPer10: nil, isETF: false, source: "榜单实时"
+            )
+        }
+
+        let combined = (await offlineTask) + boardRows + (await liveStocksTask) + (await liveETFsTask)
+        return AutoDividendCalculator.deduplicateEvents(combined)
+    }
+
+    // 合并单个标的的分红事件（供分红弹窗自动填入使用）
+    static func fetchMergedDividendEvents(
+        symbolOrCode: String,
+        isETF: Bool,
+        name: String = "",
+        boardDividends: [AShareDividendItem]
+    ) async -> [DividendEvent] {
+        guard let code = DividendPlanParser.normalizedCNCode(symbolOrCode) else { return [] }
+        if isETF {
+            return await fetchLiveETFDividendEvents(code: code, symbol: symbolOrCode, name: name)
+        }
+        async let offlineTask: [DividendEvent] = Task.detached(priority: .utility) {
+            UniverseDB.shared.fetchOfflineDividendEvents(symbolOrCode: code, isETF: false)
+        }.value
+        async let liveTask = fetchLiveDividendEvents(codes: [code])
+        let boardRows: [DividendEvent] = boardDividends.compactMap { item in
+            guard DividendPlanParser.normalizedCNCode(item.code.isEmpty ? item.symbol : item.code) == code else { return nil }
+            let ex = LedgerCashEntry.validDay(item.exDate) ? item.exDate : ""
+            return DividendEvent(
+                code: code, symbol: item.symbol, name: item.name,
+                reportDate: item.reportDate, noticeDate: "", recordDate: "",
+                exDate: ex, payDate: ex, progress: item.progress, planText: item.planText,
+                pretaxCashPer10: nil, isETF: false, source: "榜单实时"
+            )
+        }
+        return AutoDividendCalculator.deduplicateEvents((await offlineTask) + boardRows + (await liveTask))
     }
 
     // 实时直连东财：最新与未来限售股解禁压力榜 Top 80

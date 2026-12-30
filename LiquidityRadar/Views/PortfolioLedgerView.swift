@@ -81,9 +81,36 @@ final class PortfolioLedgerStore: ObservableObject {
     @Published private(set) var balance = LedgerCashSummary()
     @Published private(set) var valueDay = FastDateFmt.ymdShanghai()
     @Published private(set) var failure = ""
+    @Published private(set) var isSyncingDividends = false
+    @Published private(set) var lastDividendSyncAt = ""
+    @Published private(set) var latestDividendMatches: [AutoDividendMatch] = []
     private var savedPositions: [PortfolioPosition] = []
     private var savedAccount = LedgerAccount()
+    private let dismissedDividendsKey = "lr.v14.dismissedAutoDividends"
     var trades: [PortfolioTradeRecord] { account.trades }
+
+    struct AutoDividendSyncResult {
+        let added: Int
+        let updated: Int
+        let removed: Int
+        let matchedCount: Int
+    }
+
+    func dismissedDividendKeys() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: dismissedDividendsKey) ?? [])
+    }
+
+    private func markDividendDismissed(_ dividendKey: String) {
+        var keys = dismissedDividendKeys()
+        keys.insert(dividendKey)
+        UserDefaults.standard.set(Array(keys), forKey: dismissedDividendsKey)
+    }
+
+    private func clearDividendDismissed(_ dividendKey: String) {
+        var keys = dismissedDividendKeys()
+        guard keys.remove(dividendKey) != nil else { return }
+        UserDefaults.standard.set(Array(keys), forKey: dismissedDividendsKey)
+    }
 
     func refreshDay() {
         let today = Self.todayStr()
@@ -108,15 +135,135 @@ final class PortfolioLedgerStore: ObservableObject {
         guard [.deposit, .withdrawal, .dividend].contains(entry.kind) else { return fail("请在持仓中记录交易") }
         if let error = account.problem(with: entry, today: Self.todayStr()) { return fail(error) }
         account.entries.append(entry)
-        return save()
+        guard save() else { return false }
+        if entry.kind == .dividend {
+            clearDividendDismissed(entry.dividendKey)
+        }
+        return true
     }
 
     func cancelDividend(id: String) -> Bool {
         guard let index = account.entries.firstIndex(where: {
             $0.id == id && $0.kind == .dividend && $0.day > Self.todayStr()
         }) else { return fail("仅可取消尚未到账的分红") }
+        let removedKey = account.entries[index].dividendKey
         account.entries.remove(at: index)
-        return save()
+        guard save() else { return false }
+        markDividendDismissed(removedKey)
+        return true
+    }
+
+    func revokeAutoDividend(id: String) -> Bool {
+        guard let index = account.entries.firstIndex(where: {
+            $0.id == id && $0.kind == .dividend && $0.note.hasPrefix(AutoDividendCalculator.autoNotePrefix)
+        }) else { return fail("仅可撤销自动同步的分红记录") }
+        let target = account.entries[index]
+        var testAccount = account
+        testAccount.entries.remove(at: index)
+        guard testAccount.valid(on: Self.todayStr()) else {
+            return fail("该笔分红资金已使用，无法撤销")
+        }
+        account.entries.remove(at: index)
+        guard save() else { return false }
+        markDividendDismissed(target.dividendKey)
+        return true
+    }
+
+    @discardableResult
+    func applyAutoDividends(events: [DividendEvent], taxRatePct: Double, ignoreDismissed: Bool = false) -> AutoDividendSyncResult {
+        let today = Self.todayStr()
+        let dismissed = ignoreDismissed ? Set<String>() : dismissedDividendKeys()
+        let eval = AutoDividendCalculator.evaluate(
+            positions: positions,
+            account: account,
+            events: events,
+            today: today,
+            taxRatePct: taxRatePct,
+            dismissedKeys: dismissed
+        )
+
+        var removed = 0
+        var updated = 0
+        var added = 0
+        var clearedKeys: [String] = []
+
+        if !eval.stalePendingIds.isEmpty {
+            let staleSet = Set(eval.stalePendingIds)
+            let before = account.entries.count
+            account.entries.removeAll { staleSet.contains($0.id) }
+            removed = before - account.entries.count
+        }
+
+        for match in eval.matches {
+            switch match.status {
+            case .updatePending(let existingId, _):
+                guard let newEntry = match.entry,
+                      let idx = account.entries.firstIndex(where: { $0.id == existingId }) else { continue }
+                account.entries[idx] = LedgerCashEntry(
+                    id: existingId,
+                    kind: .dividend,
+                    day: newEntry.day,
+                    cents: newEntry.cents,
+                    symbol: newEntry.symbol,
+                    note: newEntry.note
+                )
+                updated += 1
+            case .readyToPost:
+                guard let newEntry = match.entry else { continue }
+                if account.problem(with: newEntry, today: today) == nil {
+                    account.entries.append(newEntry)
+                    added += 1
+                    clearedKeys.append(newEntry.dividendKey)
+                }
+            default:
+                break
+            }
+        }
+
+        if added + updated + removed > 0 {
+            if save() {
+                for key in clearedKeys {
+                    clearDividendDismissed(key)
+                }
+            } else {
+                added = 0
+                updated = 0
+                removed = 0
+            }
+        }
+
+        latestDividendMatches = AutoDividendCalculator.evaluate(
+            positions: positions,
+            account: account,
+            events: events,
+            today: Self.todayStr(),
+            taxRatePct: taxRatePct,
+            dismissedKeys: dismissedDividendKeys()
+        ).matches
+        lastDividendSyncAt = FastDateFmt.hms()
+        return AutoDividendSyncResult(added: added, updated: updated, removed: removed, matchedCount: latestDividendMatches.count)
+    }
+
+    func syncDividendsFromData(
+        boardDividends: [AShareDividendItem],
+        taxRatePct: Double,
+        ignoreDismissed: Bool = false
+    ) async -> AutoDividendSyncResult {
+        guard !isSyncingDividends else {
+            return AutoDividendSyncResult(added: 0, updated: 0, removed: 0, matchedCount: latestDividendMatches.count)
+        }
+        isSyncingDividends = true
+        defer { isSyncingDividends = false }
+
+        let currentPositions = positions
+        if currentPositions.isEmpty {
+            return applyAutoDividends(events: [], taxRatePct: taxRatePct, ignoreDismissed: ignoreDismissed)
+        }
+        let events = await AShareF10Engine.fetchMergedDividendEvents(
+            for: currentPositions,
+            boardDividends: boardDividends
+        )
+        return applyAutoDividends(events: events, taxRatePct: taxRatePct, ignoreDismissed: ignoreDismissed)
     }
 
     private func settle(symbol: String, name: String, isBuy: Bool, shares: Double,
@@ -361,6 +508,8 @@ struct PortfolioLedgerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var fundsSheet: AccountAction?
     @AppStorage("lr.account.hideSummary") private var hideSummary = false
+    @AppStorage("lr.account.autoDividend") private var autoDividendEnabled = true
+    @AppStorage("lr.account.dividendTaxRate") private var dividendTaxRate = 0.0
     @Environment(\.radarTheme) private var theme
     var hidesDock: Bool = true
 
@@ -430,15 +579,33 @@ struct PortfolioLedgerView: View {
         return nil
     }
 
+    private func syncHeldDividends(notify: Bool) async {
+        guard autoDividendEnabled else { return }
+        let res = await ledger.syncDividendsFromData(
+            boardDividends: store.boards[4]?.rowsDividends ?? [],
+            taxRatePct: dividendTaxRate
+        )
+        let totalChanges = res.added + res.updated + res.removed
+        if notify && totalChanges > 0 {
+            if res.added > 0 && res.updated == 0 && res.removed == 0 {
+                store.showToast("已按数据自动填入 \(res.added) 笔分红")
+            } else {
+                store.showToast("已按最新持仓更新自动分红（+\(res.added)/改\(res.updated)/撤\(res.removed)）")
+            }
+        }
+    }
+
     private func refreshAllHoldings(force: Bool) async {
         isRefreshingLive = true
         async let dbTask: Void = reloadDBPrices()
         async let hkdTask = fetchRealHkdCnyRate()
+        async let divTask: Void = syncHeldDividends(notify: true)
         let targets = ledger.positions.map { ($0.symbol, $0.market) }
         if !targets.isEmpty {
             await store.refreshLiveBatchQuotes(symbols: targets, force: force)
         }
         _ = await dbTask
+        _ = await divTask
         if let hkd = await hkdTask { liveHkdCnyRate = hkd }
         lastLiveTime = FastDateFmt.hms()
         isRefreshingLive = false
@@ -754,6 +921,9 @@ struct PortfolioLedgerView: View {
         }
         .marketTask(id: ledger.positions.map(\.symbol)) {
             await refreshAllHoldings(force: true)
+        }
+        .task(id: ledger.positions.map { "\($0.symbol):\($0.shares)" }.joined(separator: ",") + "|\(autoDividendEnabled)|\(dividendTaxRate)") {
+            await syncHeldDividends(notify: true)
         }
     }
 

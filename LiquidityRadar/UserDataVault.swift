@@ -157,6 +157,403 @@ struct LedgerAccount: Codable {
     }
 }
 
+// MARK: - 自动分红解析与核算引擎（纯 Foundation，支持 A 股与场内 ETF）
+
+struct DividendEvent: Identifiable, Hashable {
+    let code: String
+    let symbol: String
+    let name: String
+    let reportDate: String
+    let noticeDate: String
+    let recordDate: String
+    let exDate: String
+    let payDate: String
+    let progress: String
+    let planText: String
+    let pretaxCashPer10: Double?
+    let isETF: Bool
+    let source: String
+
+    var effectivePayDay: String {
+        if LedgerCashEntry.validDay(payDate) { return payDate }
+        if LedgerCashEntry.validDay(exDate) { return exDate }
+        return ""
+    }
+
+    var id: String {
+        "\(code)_\(effectivePayDay)_\(reportDate)_\(String(planText.prefix(24)))"
+    }
+
+    var cashPerShare: Double? {
+        DividendPlanParser.parseCashPerShare(planText: planText, pretaxPer10: pretaxCashPer10, isETF: isETF)
+    }
+
+    var isActionable: Bool {
+        LedgerCashEntry.validDay(effectivePayDay) &&
+        cashPerShare != nil &&
+        DividendPlanParser.isActionableProgress(progress, isETF: isETF)
+    }
+}
+
+enum DividendPlanParser {
+    private static let sixDigitRegex = try? NSRegularExpression(pattern: #"^[0-9]{6}$"#)
+    private static let prefixRegex = try? NSRegularExpression(pattern: #"^(SH|SZ|BJ)(?=[0-9]{6}$)"#)
+    private static let per10UnitRegex = try? NSRegularExpression(pattern: #"每\s*10\s*份[^派]*派(?:发现金红利|现金红利|现金|息|发)?\s*([0-9]+(?:\.[0-9]+)?)\s*元"#)
+    private static let per1UnitRegex = try? NSRegularExpression(pattern: #"每\s*份[^派]*派(?:发现金红利|现金红利|现金|息|发)?\s*([0-9]+(?:\.[0-9]+)?)\s*元"#)
+    private static let genericPlanRegex = try? NSRegularExpression(pattern: #"([0-9]+(?:\.[0-9]+)?)[^派]*派(?:发现金红利|现金红利|现金|息|发)?\s*([0-9]+(?:\.[0-9]+)?)\s*元"#)
+
+    static func normalizedCNCode(_ symbolOrCode: String) -> String? {
+        let norm = PinyinHelper.normalized(symbolOrCode).uppercased()
+        guard !norm.isEmpty else { return nil }
+        let stripped: String
+        if let rx = prefixRegex {
+            stripped = rx.stringByReplacingMatches(in: norm, range: NSRange(norm.startIndex..., in: norm), withTemplate: "")
+        } else {
+            stripped = norm
+        }
+        guard let rx6 = sixDigitRegex,
+              rx6.firstMatch(in: stripped, range: NSRange(stripped.startIndex..., in: stripped)) != nil else {
+            return nil
+        }
+        return stripped
+    }
+
+    static func isSupportedCNOrETF(market: String, symbol: String) -> Bool {
+        (market == "CN" || market == "ETF") && normalizedCNCode(symbol) != nil
+    }
+
+    static func isActionableProgress(_ progress: String, isETF: Bool) -> Bool {
+        if isETF { return true }
+        let blocked = ["取消", "否决", "未通过", "停止", "不分配", "不派"]
+        if blocked.contains(where: { progress.contains($0) }) { return false }
+        return progress.contains("实施") || progress.contains("派息")
+    }
+
+    static func parseCashPerShare(planText: String, pretaxPer10: Double? = nil, isETF: Bool = false) -> Double? {
+        if let p10 = pretaxPer10, p10 > 0, p10.isFinite {
+            return p10 / 10.0
+        }
+        let compact = planText.replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\t", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+            .replacingOccurrences(of: "\r", with: "")
+        guard !compact.isEmpty else { return nil }
+        let excluded = ["不超过", "不低于", "不少于", "上限", "美元", "港元", "港币", "USD", "HKD"]
+        let upper = compact.uppercased()
+        if excluded.contains(where: { compact.contains($0) || upper.contains($0) }) { return nil }
+
+        let fullRange = NSRange(compact.startIndex..., in: compact)
+        if let rx = per10UnitRegex,
+           let m = rx.firstMatch(in: compact, range: fullRange),
+           m.numberOfRanges >= 2,
+           let r1 = Range(m.range(at: 1), in: compact),
+           let cash = Double(compact[r1]), cash > 0, cash.isFinite {
+            return cash / 10.0
+        }
+        if let rx = per1UnitRegex,
+           let m = rx.firstMatch(in: compact, range: fullRange),
+           m.numberOfRanges >= 2,
+           let r1 = Range(m.range(at: 1), in: compact),
+           let cash = Double(compact[r1]), cash > 0, cash.isFinite {
+            return cash
+        }
+        if let rx = genericPlanRegex,
+           let m = rx.firstMatch(in: compact, range: fullRange),
+           m.numberOfRanges >= 3,
+           let rBase = Range(m.range(at: 1), in: compact),
+           let rCash = Range(m.range(at: 2), in: compact),
+           let base = Double(compact[rBase]),
+           let cash = Double(compact[rCash]),
+           base > 0, cash > 0, base.isFinite, cash.isFinite {
+            let value = cash / base
+            return (value > 0 && value.isFinite) ? value : nil
+        }
+        _ = isETF
+        return nil
+    }
+}
+
+struct AutoDividendMatch: Identifiable, Hashable {
+    enum Status: Hashable {
+        case readyToPost
+        case updatePending(existingId: String, oldCents: Int64)
+        case alreadyRecorded(existingId: String)
+        case dismissed
+        case ineligible(reason: String)
+    }
+
+    let id: String
+    let positionSymbol: String
+    let positionName: String
+    let event: DividendEvent
+    let eligibleShares: Double
+    let cashPerShare: Double
+    let payoutCents: Int64
+    let entry: LedgerCashEntry?
+    let status: Status
+}
+
+enum AutoDividendCalculator {
+    static let autoNotePrefix = "自动同步"
+
+    private static func formatShares(_ shares: Double) -> String {
+        if abs(shares.rounded() - shares) < 1e-6 {
+            return String(format: "%.0f", shares)
+        }
+        return String(format: "%.2f", shares)
+    }
+
+    private static func formatRate(_ rate: Double) -> String {
+        if abs(rate.rounded() - rate) < 1e-6 {
+            return String(format: "%.0f", rate)
+        }
+        return String(format: "%.1f", rate)
+    }
+
+    static func makeAutoNote(event: DividendEvent, shares: Double, taxRatePct: Double) -> String {
+        let unit = event.isETF ? "份" : "股"
+        let clampedTax = event.isETF ? 0.0 : min(max(taxRatePct, 0), 50)
+        let taxTag = event.isETF ? "·免税" : (clampedTax > 0 ? "·扣税\(formatRate(clampedTax))%" : "")
+        let raw = "\(autoNotePrefix) · \(event.planText) · \(formatShares(shares))\(unit)\(taxTag) · \(event.source)"
+        return String(raw.prefix(160))
+    }
+
+    static func effectiveStartDay(for position: PortfolioPosition, today: String) -> String {
+        if LedgerCashEntry.validDay(position.openedDate) { return position.openedDate }
+        let updatedDay = String(position.updatedAt.prefix(10))
+        if LedgerCashEntry.validDay(updatedDay) { return updatedDay }
+        return today
+    }
+
+    static func eligibleShares(for position: PortfolioPosition, recordDay: String, exDay: String, trades: [PortfolioTradeRecord]) -> Double {
+        guard let posCode = DividendPlanParser.normalizedCNCode(position.symbol) else { return 0 }
+        let hasValidRecord = LedgerCashEntry.validDay(recordDay)
+        let hasValidEx = LedgerCashEntry.validDay(exDay)
+        var sharesAtRecord = position.shares
+        for trade in trades {
+            guard DividendPlanParser.normalizedCNCode(trade.symbol) == posCode else { continue }
+            let tDay = String(trade.date.prefix(10))
+            guard LedgerCashEntry.validDay(tDay) else { continue }
+            let isAfterCutoff: Bool
+            if hasValidRecord {
+                isAfterCutoff = tDay > recordDay
+            } else if hasValidEx {
+                isAfterCutoff = tDay >= exDay
+            } else {
+                continue
+            }
+            if isAfterCutoff {
+                if trade.isBuy {
+                    sharesAtRecord -= trade.shares
+                } else {
+                    sharesAtRecord += trade.shares
+                }
+            }
+        }
+        return sharesAtRecord > 1e-6 ? sharesAtRecord : 0
+    }
+
+    static func payoutCents(shares: Double, cashPerShare: Double, taxRatePct: Double, isETF: Bool) -> Int64? {
+        guard shares > 0, cashPerShare > 0, shares.isFinite, cashPerShare.isFinite, shares <= 1e12, cashPerShare <= 1e12 else {
+            return nil
+        }
+        let effectiveTax = isETF ? 0.0 : min(max(taxRatePct, 0), 50)
+        let netFactor = 1.0 - effectiveTax / 100.0
+        guard netFactor > 0 else { return nil }
+        let posix = Locale(identifier: "en_US_POSIX")
+        guard let count = Decimal(string: String(shares), locale: posix),
+              let perShare = Decimal(string: String(cashPerShare), locale: posix),
+              let factor = Decimal(string: String(netFactor), locale: posix) else {
+            return nil
+        }
+        var raw = count * perShare * factor * 100
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &raw, 0, .plain)
+        guard rounded > 0, rounded <= Decimal(LedgerCashEntry.maximum) else { return nil }
+        return NSDecimalNumber(decimal: rounded).int64Value
+    }
+
+    private static func sourcePriority(_ source: String) -> Int {
+        switch source {
+        case "东财实时", "天天基金实时": return 3
+        case "榜单实时": return 2
+        default: return 1
+        }
+    }
+
+    static func deduplicateEvents(_ events: [DividendEvent]) -> [DividendEvent] {
+        var bestByKey: [String: DividendEvent] = [:]
+        for event in events {
+            let pay = event.effectivePayDay
+            let key = pay.isEmpty ? "\(event.code)|\(event.reportDate)|\(event.noticeDate)" : "\(event.code)|\(pay)"
+            if let existing = bestByKey[key] {
+                let pNew = sourcePriority(event.source)
+                let pOld = sourcePriority(existing.source)
+                if pNew > pOld {
+                    bestByKey[key] = event
+                } else if pNew == pOld {
+                    let newScore = (LedgerCashEntry.validDay(event.recordDate) ? 2 : 0) + (event.pretaxCashPer10 != nil ? 1 : 0)
+                    let oldScore = (LedgerCashEntry.validDay(existing.recordDate) ? 2 : 0) + (existing.pretaxCashPer10 != nil ? 1 : 0)
+                    if newScore > oldScore {
+                        bestByKey[key] = event
+                    }
+                }
+            } else {
+                bestByKey[key] = event
+            }
+        }
+        return bestByKey.values.sorted {
+            if $0.effectivePayDay != $1.effectivePayDay {
+                return $0.effectivePayDay > $1.effectivePayDay
+            }
+            if $0.reportDate != $1.reportDate {
+                return $0.reportDate > $1.reportDate
+            }
+            return $0.code < $1.code
+        }
+    }
+
+    static func evaluate(
+        positions: [PortfolioPosition],
+        account: LedgerAccount,
+        events: [DividendEvent],
+        today: String,
+        taxRatePct: Double,
+        dismissedKeys: Set<String>
+    ) -> (matches: [AutoDividendMatch], stalePendingIds: [String]) {
+        let deduped = deduplicateEvents(events)
+        var eventsByCode: [String: [DividendEvent]] = [:]
+        for ev in deduped {
+            eventsByCode[ev.code, default: []].append(ev)
+        }
+
+        var existingByKey: [String: LedgerCashEntry] = [:]
+        for e in account.entries where e.kind == .dividend {
+            existingByKey[e.dividendKey] = e
+        }
+
+        var heldCodes = Set<String>()
+        var matches: [AutoDividendMatch] = []
+        var evaluatedSharesByKey: [String: (eligible: Double, cutoffExDay: String)] = [:]
+
+        for pos in positions {
+            guard DividendPlanParser.isSupportedCNOrETF(market: pos.market, symbol: pos.symbol),
+                  let code = DividendPlanParser.normalizedCNCode(pos.symbol) else { continue }
+            heldCodes.insert(code)
+            let codeEvents = eventsByCode[code] ?? []
+            let startDay = effectiveStartDay(for: pos, today: today)
+            let normSymbol = PinyinHelper.normalized(pos.symbol).uppercased()
+
+            for ev in codeEvents {
+                guard ev.isActionable, let cps = ev.cashPerShare else { continue }
+                let hasValidRecord = LedgerCashEntry.validDay(ev.recordDate)
+                let cutoffExDay = LedgerCashEntry.validDay(ev.exDate) ? ev.exDate : ev.effectivePayDay
+                let dateEligible: Bool
+                if hasValidRecord {
+                    dateEligible = startDay <= ev.recordDate
+                } else {
+                    dateEligible = startDay < ev.exDate
+                }
+
+                let eligShares = eligibleShares(for: pos, recordDay: ev.recordDate, exDay: ev.exDate, trades: account.trades)
+                let key = "\(code)|\(ev.effectivePayDay)"
+                evaluatedSharesByKey[key] = (dateEligible ? eligShares : 0, cutoffExDay)
+
+                if !dateEligible {
+                    let refCents = payoutCents(shares: pos.shares, cashPerShare: cps, taxRatePct: taxRatePct, isETF: ev.isETF) ?? 0
+                    let reason = hasValidRecord ? "建仓晚于登记日" : "建仓晚于除权前"
+                    matches.append(AutoDividendMatch(
+                        id: "\(pos.id)_\(ev.id)",
+                        positionSymbol: pos.symbol,
+                        positionName: pos.name,
+                        event: ev,
+                        eligibleShares: 0,
+                        cashPerShare: cps,
+                        payoutCents: refCents,
+                        entry: nil,
+                        status: .ineligible(reason: reason)
+                    ))
+                    continue
+                }
+
+                if eligShares <= 0 {
+                    let refCents = payoutCents(shares: pos.shares, cashPerShare: cps, taxRatePct: taxRatePct, isETF: ev.isETF) ?? 0
+                    matches.append(AutoDividendMatch(
+                        id: "\(pos.id)_\(ev.id)",
+                        positionSymbol: pos.symbol,
+                        positionName: pos.name,
+                        event: ev,
+                        eligibleShares: 0,
+                        cashPerShare: cps,
+                        payoutCents: refCents,
+                        entry: nil,
+                        status: .ineligible(reason: "登记日无持股")
+                    ))
+                    continue
+                }
+
+                guard let cents = payoutCents(shares: eligShares, cashPerShare: cps, taxRatePct: taxRatePct, isETF: ev.isETF) else {
+                    continue
+                }
+
+                let entry = LedgerCashEntry(
+                    kind: .dividend,
+                    day: ev.effectivePayDay,
+                    cents: cents,
+                    symbol: normSymbol,
+                    note: makeAutoNote(event: ev, shares: eligShares, taxRatePct: taxRatePct)
+                )
+
+                let status: AutoDividendMatch.Status
+                if let existing = existingByKey[entry.dividendKey] {
+                    if existing.day > today && existing.note.hasPrefix(autoNotePrefix) && today < cutoffExDay && existing.cents != cents {
+                        status = .updatePending(existingId: existing.id, oldCents: existing.cents)
+                    } else {
+                        status = .alreadyRecorded(existingId: existing.id)
+                    }
+                } else if dismissedKeys.contains(entry.dividendKey) {
+                    status = .dismissed
+                } else {
+                    status = .readyToPost
+                }
+
+                matches.append(AutoDividendMatch(
+                    id: "\(pos.id)_\(ev.id)",
+                    positionSymbol: pos.symbol,
+                    positionName: pos.name,
+                    event: ev,
+                    eligibleShares: eligShares,
+                    cashPerShare: cps,
+                    payoutCents: cents,
+                    entry: entry,
+                    status: status
+                ))
+            }
+        }
+
+        var stalePendingIds: [String] = []
+        for existing in account.entries where existing.kind == .dividend && existing.day > today && existing.note.hasPrefix(autoNotePrefix) {
+            guard let code = DividendPlanParser.normalizedCNCode(existing.symbol) else { continue }
+            if !heldCodes.contains(code) {
+                stalePendingIds.append(existing.id)
+                continue
+            }
+            let key = existing.dividendKey
+            if let info = evaluatedSharesByKey[key], today < info.cutoffExDay, info.eligible <= 0 {
+                stalePendingIds.append(existing.id)
+            }
+        }
+
+        matches.sort {
+            if $0.event.effectivePayDay != $1.event.effectivePayDay {
+                return $0.event.effectivePayDay > $1.event.effectivePayDay
+            }
+            return $0.positionSymbol < $1.positionSymbol
+        }
+        return (matches, stalePendingIds)
+    }
+}
+
 // MARK: - 观潮 v12.0 永久用户数据保险库（Documents 原子双持久化 + 向前/向后兼容 Schema + 一键导入导出）
 
 struct UserDataBackupPayload: Codable {
