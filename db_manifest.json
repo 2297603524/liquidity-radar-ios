@@ -1,9 +1,11 @@
 {
-  "version": "2026.12.26.2",
-  "updatedAt": "2026-12-26 13:05",
-  "barsCount": 5280046,
+  "version": "2026.12.30.0",
+  "updatedAt": "2026-12-30 08:26",
+  "barsCount": 5453945,
   "stocksCount": 5504,
-  "uncompressedBytes": 357769216,
-  "sizeBytes": 107336573,
-  "downloadURL": "https://github.com/2297603524/liquidity-radar-ios/releases/download/db-latest/titan_universe.db.gz"
+  "filingsCount": 123627,
+  "uncompressedBytes": 429920256,
+  "sizeBytes": 126326932,
+  "sha256": "c5eb54b56db16119a6ebc8c0a8a48826874977a1178e34b3d1a7b77b85fb4bd6",
+  "downloadURL": "https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.72/titan_universe.db.gz"
 }

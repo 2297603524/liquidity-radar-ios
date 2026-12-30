@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "13.1.71",
-      "versionDate": "2026-12-29T23:15:21+08:00",
-      "versionDescription": "观潮 v13.1.71 · 量化与定投更新\n1. 43 张表，新增沪深北日线、资金流、风险分位与指数样本详情。\n2. 修订因子模拟、定投再平衡与成本计算，打卡需确认实际成交，可备份明细。\n3. 预警增加系统诊断、已受理记录、5 秒锁屏测试。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 增加组合快搜与无障碍显示优化。安装前请先导出备份。",
+      "version": "13.2.72",
+      "versionDate": "2026-12-30T08:53:48+08:00",
+      "versionDescription": "观潮 v13.2.72 · 量化与定投更新\n1. 44 张表，新增 123,627 条财报。F10 支持按报告期看滚动营收与盈利，量化增至 15 个因子、7 组策略。\n2. 定投新增月度限额、剩余预算和成交明细，调整估值分位、缺月处理与历史模拟。\n3. 修复预警点击跳转，改进旧行情过滤与通知诊断。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 修复近似代码错价，优化搜索、首页和深浅色主题。安装前请先导出备份。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.1.71/GuanChao-v13.1.71.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.72/GuanChao-v13.2.72.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 129345235,
+      "size": 136866590,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "13.1.71",
-          "date": "2026-12-29T23:15:21+08:00",
-          "localizedDescription": "观潮 v13.1.71 · 量化与定投更新\n1. 43 张表，新增沪深北日线、资金流、风险分位与指数样本详情。\n2. 修订因子模拟、定投再平衡与成本计算，打卡需确认实际成交，可备份明细。\n3. 预警增加系统诊断、已受理记录、5 秒锁屏测试。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 增加组合快搜与无障碍显示优化。安装前请先导出备份。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.1.71/GuanChao-v13.1.71.ipa",
-          "size": 129345235
+          "version": "13.2.72",
+          "date": "2026-12-30T08:53:48+08:00",
+          "localizedDescription": "观潮 v13.2.72 · 量化与定投更新\n1. 44 张表，新增 123,627 条财报。F10 支持按报告期看滚动营收与盈利，量化增至 15 个因子、7 组策略。\n2. 定投新增月度限额、剩余预算和成交明细，调整估值分位、缺月处理与历史模拟。\n3. 修复预警点击跳转，改进旧行情过滤与通知诊断。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 修复近似代码错价，优化搜索、首页和深浅色主题。安装前请先导出备份。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.72/GuanChao-v13.2.72.ipa",
+          "size": 136866590
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v13.1.71 已发布",
-      "identifier": "news_13.1.71",
-      "date": "2026-12-29T23:15:21+08:00",
+      "title": "观潮 v13.2.72 已发布",
+      "identifier": "news_13.2.72",
+      "date": "2026-12-30T08:53:48+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v13.1.71 · 量化与定投更新\n1. 43 张表，新增沪深北日线、资金流、风险分位与指数样本详情。\n2. 修订因子模拟、定投再平衡与成本计算，打卡需确认实际成交，可备份明细。\n3. 预警增加系统诊断、已受理记录、5 秒锁屏测试。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 增加组合快搜与无障碍显示优化。安装前请先导出备份。",
+      "body": "观潮 v13.2.72 · 量化与定投更新\n1. 44 张表，新增 123,627 条财报。F10 支持按报告期看滚动营收与盈利，量化增至 15 个因子、7 组策略。\n2. 定投新增月度限额、剩余预算和成交明细，调整估值分位、缺月处理与历史模拟。\n3. 修复预警点击跳转，改进旧行情过滤与通知诊断。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n4. 修复近似代码错价，优化搜索、首页和深浅色主题。安装前请先导出备份。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.1.71"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.72"
     }
   ]
 }
