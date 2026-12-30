@@ -28,11 +28,11 @@ permissions:
 # Avoid publishing stale packages when a new commit supersedes a queued release.
 concurrency:
   group: ios-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[replace-queued]') }}
 
 jobs:
   build-ipa:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -40,6 +40,10 @@ jobs:
       - name: Require iOS 26 SDK for native Liquid Glass
         run: |
           set -euo pipefail
+          if [[ "$(uname -m)" == x86_64 && -d /Applications/Xcode_26.3.app ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           echo "iPhoneOS SDK $sdk"
