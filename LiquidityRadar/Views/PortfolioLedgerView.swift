@@ -404,7 +404,7 @@ struct PortfolioLedgerView: View {
                 if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: pos.symbol) {
                     out[pos.symbol] = snap; continue
                 }
-                if let hit = UniverseDB.shared.queryCNFunds(query: pos.symbol, limit: 3).first(where: { $0.symbol == pos.symbol || $0.code == pos.symbol }) {
+                if let hit = UniverseDB.shared.queryCNFunds(query: pos.symbol, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(pos.symbol) == .orderedSame || $0.code == pos.symbol }) {
                     out[pos.symbol] = (hit.price, hit.pct); continue
                 }
                 if let hit = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: pos.symbol).first(where: { $0.symbol.caseInsensitiveCompare(pos.symbol) == .orderedSame }) {
@@ -1135,10 +1135,10 @@ struct AddPositionSheet: View {
                     if let hit = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame }) {
                         return (hit.symbol, hit.name, hit.market, hit.price)
                     }
-                    if let st = UniverseDB.shared.queryCNStocks(query: sym, preset: .hotAmount, sort: .amountDesc, limit: 3).first {
+                    if let st = UniverseDB.shared.queryCNStocks(query: sym, preset: .hotAmount, sort: .amountDesc, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame || $0.code == sym }) {
                         return (st.symbol, st.name, "CN", st.price)
                     }
-                    if let fn = UniverseDB.shared.queryCNFunds(query: sym, limit: 3).first {
+                    if let fn = UniverseDB.shared.queryCNFunds(query: sym, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame || $0.code == sym }) {
                         return (fn.symbol, fn.name, "ETF", fn.price)
                     }
                     return nil

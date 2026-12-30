@@ -746,8 +746,8 @@ enum ValuationDCAEngine {
             mult = min(mult, riskProfile == .aggressive ? 0.8 : 0.5)
         }
 
-        let monthlyAmt = (baseMonthlyBudget * mult).rounded()
-        let perPeriod = (monthlyAmt / frequency.periodsPerMonth).rounded()
+        let monthlyAmt = (baseMonthlyBudget * mult * 100).rounded() / 100
+        let perPeriod = (monthlyAmt * 100 / frequency.periodsPerMonth).rounded() / 100
         let annualProj = monthlyAmt * 12.0
 
         // 单指数建议最大仓位上限（结合波动率分级）
@@ -773,7 +773,7 @@ enum ValuationDCAEngine {
         }()
 
         let headline: String = {
-            if monthlyAmt <= 1 {
+            if monthlyAmt <= 0 {
                 return "当前暂停新增定投（¥0/\(frequency.rawValue)），保留底仓并按纪律执行分批止盈"
             }
             return "建议本期投入 ¥\(Fmt.num(monthlyAmt, digits: 0))/月（折合 \(frequency.rawValue) ¥\(Fmt.num(perPeriod, digits: 0)) · \(Fmt.num(mult, digits: 1))× 倍率）"
@@ -1168,37 +1168,42 @@ enum ValuationDCAEngine {
         return Array(list.prefix(4))
     }
 
-    // MARK: 7. 专业级资金加权年化收益率（XIRR）求解器（Newton-Raphson + 二分法兜底）
+    // MARK: 7. 专业级资金加权年化收益率（XIRR）求解器（区间扩展 + 二分法）
 
     /// cashFlows: [(日期间隔天数, 现金流金额)]，投入为负数，期末总资产/赎回为正数
     static func solveXIRR(cashFlows: [(days: Double, amount: Double)]) -> Double? {
         guard cashFlows.count >= 2 else { return nil }
         let hasNeg = cashFlows.contains { $0.amount < 0 }
         let hasPos = cashFlows.contains { $0.amount > 0 }
-        guard hasNeg && hasPos else { return nil }
+        guard hasNeg && hasPos, cashFlows.allSatisfy({ $0.days.isFinite && $0.amount.isFinite }),
+              let origin = cashFlows.first(where: { $0.amount != 0 })?.days,
+              cashFlows.contains(where: { $0.amount != 0 && $0.days != origin }) else { return nil }
 
         func npv(_ r: Double) -> Double {
             var sum = 0.0
             for cf in cashFlows {
-                let t = cf.days / 365.25
+                let t = (cf.days - origin) / 365.25
                 sum += cf.amount / pow(1.0 + r, t)
             }
             return sum
         }
 
-        // 先尝试二分法稳定收敛（区间 [-0.85, 3.00]，即 -85% 至 +300% 年化）
-        var lo = -0.85
-        var hi = 3.00
-        let fLo = npv(lo)
-        let fHi = npv(hi)
-        guard fLo.isFinite && fHi.isFinite else { return nil }
-        if fLo * fHi > 0 { return nil }
+        var lo = -0.85, hi = 3.0
+        var fLo = npv(lo), fHi = npv(hi)
+        for _ in 0..<10 where fLo * fHi > 0 {
+            lo = (1 + lo) / 2 - 1
+            hi = hi * 2
+            fLo = npv(lo)
+            fHi = npv(hi)
+        }
+        guard fLo.isFinite, fHi.isFinite, fLo * fHi <= 0 else { return nil }
 
         var mid = 0.0
         for _ in 0..<56 {
             mid = (lo + hi) * 0.5
             let fMid = npv(mid)
-            if abs(fMid) < 1e-4 { break }
+            guard fMid.isFinite else { return nil }
+            if fMid == 0 || hi - lo < 1e-10 { break }
             if fLo * fMid <= 0 {
                 hi = mid
             } else {
@@ -1229,7 +1234,14 @@ enum ValuationDCAEngine {
     ) -> [DCARollingHorizonStat] {
         guard points.count >= 13, points.allSatisfy({ $0.price > 0 && $0.price.isFinite }) else { return [] }
         let n = points.count
-        // 预计算价格倒数前缀和，将全部滚动起点模拟加速至 O(N) 毫秒级！
+        // 滚动区间不能跨缺失月份，收益计算复用倒数前缀和。
+        var gaps = Array(repeating: 0, count: n)
+        var priorMonth: Int?
+        for i in points.indices {
+            guard let month = PlanCalendar.period(points[i].dateStr, frequency: "每月") else { return [] }
+            if let priorMonth { gaps[i] = gaps[i - 1] + (month == priorMonth + 1 ? 0 : 1) }
+            priorMonth = month
+        }
         var invPrefix = [Double](repeating: 0.0, count: n + 1)
         for i in 0..<n {
             invPrefix[i + 1] = invPrefix[i] + 1.0 / max(1e-6, points[i].price)
@@ -1244,7 +1256,7 @@ enum ValuationDCAEngine {
                 let end = start + h
                 let startDate = points[start].date
                 let elapsed = points[end].date.timeIntervalSince(startDate) / 86400
-                guard abs(elapsed - Double(h) * 30.4375) <= 16 else { continue }
+                guard gaps[end] == gaps[start], elapsed > 0 else { continue }
                 let finalValue = (invPrefix[end] - invPrefix[start]) * points[end].price
                 rets.append((finalValue / Double(h) - 1) * 100)
                 var flows: [(days: Double, amount: Double)] = []
@@ -1277,7 +1289,7 @@ enum ValuationDCAEngine {
         return out
     }
 
-    // MARK: 9. 全 6 大机构定投策略无未来函数回测引擎（后台线程运行，含股息再投资与实盘费率）
+    // MARK: 9. 全 7 种定投策略无未来函数回测引擎（后台线程运行，含股息再投资与实盘费率）
 
     struct DCAStrategyPKRow: Identifiable {
         let modeId: Int
@@ -1299,10 +1311,59 @@ enum ValuationDCAEngine {
         return 1.8
     }
 
+    struct ValuationObservation {
+        let value: Double
+        let rank: Double?
+    }
+
+    /// 按原始估值日期计算历史分位，再对齐成交样本。月度数据次月才可用，重复引用不增加样本数。
+    /// 树状数组只加入当时可见的观测，7 个策略共享计算结果。并列值使用中秩。
+    static func valuationHistory(_ history: [TimePoint], on dates: [String]) -> [ValuationObservation?] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        var unique: [String: Double] = [:]
+        for point in history where point.dateStr.count == 7 || point.dateStr.count == 10 {
+            let day = point.dateStr.count == 7 ? point.dateStr + "-01" : point.dateStr
+            guard PlanCalendar.period(day, frequency: "每月") != nil else { continue }
+            let key = point.dateStr.count == 7 ? point.dateStr + "-32" : point.dateStr
+            unique[key] = point.value
+        }
+        let keys = unique.keys.sorted()
+        let values = Set(unique.values.filter { $0.isFinite && $0 > 0 }).sorted()
+        var positions: [Double: Int] = [:]
+        for (i, value) in values.enumerated() { positions[value] = i + 1 }
+        var tree = Array(repeating: 0, count: values.count + 1)
+        func count(_ index: Int) -> Int {
+            var i = index, sum = 0
+            while i > 0 { sum += tree[i]; i &= i - 1 }
+            return sum
+        }
+        var cursor = 0, total = 0
+        var last: ValuationObservation?
+        var validThrough = Date.distantPast
+        return dates.map { day -> ValuationObservation? in
+            while cursor < keys.count && keys[cursor] <= day {
+                let key = keys[cursor]
+                cursor += 1
+                guard let value = unique[key], let position = positions[value] else { last = nil; continue }
+                var i = position
+                while i < tree.count { tree[i] += 1; i += i & (-i) }
+                total += 1
+                let rank = 50.0 * Double(count(position - 1) + count(position)) / Double(total)
+                last = ValuationObservation(value: value, rank: total >= 6 ? rank : nil)
+                let monthly = key.hasSuffix("-32")
+                let stamp = DateParse.parse(monthly ? String(key.prefix(7)) + "-01" : key)
+                let monthEnd = monthly ? (cal.range(of: .day, in: .month, for: stamp)?.count ?? 28) - 1 : 0
+                validThrough = stamp.addingTimeInterval(Double(45 + monthEnd) * 86400)
+            }
+            return last != nil && DateParse.parse(day) <= validThrough ? last : nil
+        }
+    }
+
     static func computeDCARun(
         fullPoints: [(dateStr: String, date: Date, price: Double)],
-        allPEHistory: [Double?],
-        allPBHistory: [Double?],
+        allPEHistory: [ValuationObservation?],
+        allPBHistory: [ValuationObservation?],
         startIndex: Int,
         modeId: Int,
         periodsPerYear: Double,
@@ -1320,14 +1381,16 @@ enum ValuationDCAEngine {
         smartInvested: Double, smartValue: Double, smartCashPool: Double, smartRet: Double, smartXIRR: Double?, smartMaxDD: Double, smartWinRate: Double,
         lumpSumRet: Double, lumpSumMaxDD: Double, costAdvPct: Double,
         lowInv: Double, midInv: Double, highInv: Double, tpEvents: Int,
-        peSignalPeriods: Int, priceFallbackPeriods: Int,
+        valuationPeriods: Int, priceFallbackPeriods: Int, warmupPeriods: Int,
         cNorm: [TimePoint], cSmart: [TimePoint], cLump: [TimePoint], yearlyRows: [DCAYearRow],
         priceCurve: [TimePoint], normCostCurve: [TimePoint], smartCostCurve: [TimePoint],
-        maxFloatingLossYuan: Double, maxUnderwaterPeriods: Int, peakPeriodAmount: Double, smartSharpe: Double?
+        maxFloatingLossYuan: Double, maxUnderwaterPeriods: Int, peakPeriodAmount: Double, peakYearAmount: Double, smartSharpe: Double?
     )? {
         guard fullPoints.indices.contains(startIndex), (0...6).contains(modeId),
               periodsPerYear.isFinite, (1...366).contains(periodsPerYear), perPeriodAmount.isFinite,
               perPeriodAmount > 0, (0..<1).contains(feeRate),
+              (0...100).contains(annualDivYieldPct), lowMultiplier.isFinite, lowMultiplier > 0,
+              takeProfitPct.isFinite, targetProfitPct.isFinite,
               fullPoints.allSatisfy({ $0.price.isFinite && $0.price > 0 }),
               fullPoints.indices.dropFirst().allSatisfy({ fullPoints[$0].date > fullPoints[$0-1].date }) else { return nil }
         let activeCount = fullPoints.count - startIndex
@@ -1338,7 +1401,7 @@ enum ValuationDCAEngine {
         var smartShares = 0.0, smartInv = 0.0, smartCash = 0.0
         var normUnits = 0.0, normUnitNav = 1.0
         var smartUnits = 0.0, smartUnitNav = 1.0
-        var peSignalPeriods = 0, priceFallbackPeriods = 0
+        var valuationPeriods = 0, priceFallbackPeriods = 0, warmupPeriods = 0
         var lowInv = 0.0, midInv = 0.0, highInv = 0.0
         var tpEvents = 0
         var normWins = 0, smartWins = 0
@@ -1347,8 +1410,10 @@ enum ValuationDCAEngine {
         var lumpPeakNav = 1.0, lumpMaxDD = 0.0
         var maxFloatingLossYuan = 0.0
         var curUnderwaterPeriods = 0, maxUnderwaterPeriods = 0
-        var peakPeriodAmount = 0.0
-        var cycleBasis = 0.0
+        var peakPeriodAmount = 0.0, peakYearAmount = 0.0, recentContributions = 0.0
+        var firstRecentFlow = 0
+        var cycleBasis = 0.0, smartBookCost = 0.0
+        var investedPeriods = 0
         var smartPeriodNavRets: [Double] = []
         var prevSmartUnitNav = 1.0
         var normCF: [(days: Double, amount: Double)] = []
@@ -1364,7 +1429,6 @@ enum ValuationDCAEngine {
         let divRate = includeDividend ? (annualDivYieldPct / 100.0) : 0.0
         let feeMult = max(0.0, 1.0 - feeRate)
 
-        // Precompute sorted-friendly prefix slices for speed
         for globalIdx in startIndex..<fullPoints.count {
             let pt = fullPoints[globalIdx]
             let px = pt.price
@@ -1375,44 +1439,34 @@ enum ValuationDCAEngine {
             let signal = max(0, globalIdx - 1)
             let signalPx = allPrices[signal]
             let tempPct: Double
-            let peVal = signal < allPEHistory.count ? (allPEHistory[signal] ?? 0) : 0
-            if signal >= 5 && peVal > 0 && allPEHistory.prefix(signal+1).compactMap({ $0 }).filter({ $0 > 0 }).count >= 6 {
-                peSignalPeriods += 1
-                var leCount = 0, totPE = 0
-                for k in 0...signal {
-                    if let pv = allPEHistory[k], pv > 0 {
-                        totPE += 1
-                        if pv <= peVal { leCount += 1 }
-                    }
-                }
-                let pePct = Double(leCount) / Double(max(1, totPE)) * 100.0
-                if signal < allPBHistory.count, let curPb = allPBHistory[signal], curPb > 0 {
-                    var pbLe = 0, totPB = 0
-                    for k in 0...signal {
-                        if let pbv = allPBHistory[k], pbv > 0 {
-                            totPB += 1
-                            if pbv <= curPb { pbLe += 1 }
-                        }
-                    }
-                    if totPB >= 6 {
-                        let pbPct = Double(pbLe) / Double(totPB) * 100.0
-                        tempPct = 0.65 * pePct + 0.35 * pbPct
-                    } else {
-                        tempPct = pePct
-                    }
-                } else {
-                    tempPct = pePct
-                }
+            let pe = globalIdx > 0 && signal < allPEHistory.count ? allPEHistory[signal] : nil
+            let pb = globalIdx > 0 && signal < allPBHistory.count ? allPBHistory[signal] : nil
+            let peVal = pe?.value ?? 0
+            if let pePct = pe?.rank {
+                valuationPeriods += 1
+                tempPct = 0.65 * pePct + 0.35 * (pb?.rank ?? pePct)
+            } else if let pbPct = pb?.rank {
+                valuationPeriods += 1
+                tempPct = pbPct
             } else {
-                priceFallbackPeriods += 1
-                let winStart = max(0, signal - maWindow * 3)
-                var lePx = 0
+                let winStart = max(0, signal - maWindow * 3 + 1)
+                var score = 0.0
                 let len = signal - winStart + 1
-                for k in winStart...signal where allPrices[k] <= signalPx { lePx += 1 }
-                tempPct = len < 6 ? 50 : Double(lePx) / Double(len) * 100.0
+                for k in winStart...signal {
+                    if allPrices[k] < signalPx { score += 1 }
+                    else if allPrices[k] == signalPx { score += 0.5 }
+                }
+                if len < 6 {
+                    warmupPeriods += 1
+                    tempPct = 50
+                } else {
+                    priceFallbackPeriods += 1
+                    tempPct = score / Double(len) * 100.0
+                }
             }
 
-            // 2) 现金池货基收益 + 可选股息再投资份额滚存
+            let signalShares = smartShares
+            // 2) 可选股息再投资，决策只使用上一期份额
             // 未投入现金按零收益处理
             if divRate > 0 && dtDays > 0 {
                 let g = pow(1.0 + divRate, dtDays / 365.0)
@@ -1449,6 +1503,7 @@ enum ValuationDCAEngine {
                     let redeemRatio = isMonthlyFreq ? 0.20 : (isBiweeklyFreq ? 0.12 : 0.06)
                     if smartShares > 0 {
                         let rs = smartShares * redeemRatio
+                        smartBookCost *= max(0, 1 - rs / smartShares)
                         smartShares -= rs
                         smartCash += rs * px * feeMult
                         tpEvents += 1
@@ -1457,6 +1512,7 @@ enum ValuationDCAEngine {
                 if tempPct < 35 && smartCash > 100 {
                     let redeploy = smartCash * (isMonthlyFreq ? 0.35 : 0.18)
                     smartCash -= redeploy
+                    smartBookCost += redeploy
                     cycleBasis += redeploy
                     smartShares += (redeploy * feeMult) / px
                 }
@@ -1470,6 +1526,7 @@ enum ValuationDCAEngine {
                         mult = 0.0
                         if smartShares > 0 {
                             let rs = smartShares * (isMonthlyFreq ? 0.15 : 0.05)
+                            smartBookCost *= max(0, 1 - rs / smartShares)
                             smartShares -= rs
                             smartCash += rs * px * feeMult
                             tpEvents += 1
@@ -1497,15 +1554,15 @@ enum ValuationDCAEngine {
             case 4: // 价值平均法 (Value Averaging)
                 let rate = pow(1.08, 1.0 / periodsPerYear) - 1
                 let targetVal = perPeriodAmount * (pow(1 + rate, Double(stepIdx + 1)) - 1) / rate
-                let curHoldVal = smartShares * px
-                let gap = targetVal - smartShares * signalPx
+                let gap = targetVal - signalShares * signalPx
                 let maxCap = perPeriodAmount * lowMultiplier
                 if gap >= 0 {
                     mult = min(maxCap, gap) / perPeriodAmount
                 } else if gap < -perPeriodAmount * 0.5 && smartShares > 0 {
                     mult = 0.0
-                    let trimAmt = min(curHoldVal * 0.25, -gap * 0.45)
-                    let rs = trimAmt / px
+                    let rs = min(signalShares * 0.25, -gap * 0.45 / signalPx)
+                    let trimAmt = rs * px
+                    smartBookCost *= max(0, 1 - rs / smartShares)
                     smartShares -= rs
                     smartCash += trimAmt * feeMult
                     tpEvents += 1
@@ -1513,9 +1570,11 @@ enum ValuationDCAEngine {
                     mult = 0.0
                 }
             case 6: // 目标收益止盈循环（Target Profit Reset）
-                let curHoldRet = cycleBasis > 0 ? ((smartShares * signalPx / cycleBasis - 1.0) * 100.0) : 0.0
-                if smartShares > 0 && stepIdx >= 6 && curHoldRet >= max(10.0, targetProfitPct) && smartShares * signalPx > perPeriodAmount * 3 {
+                let curHoldRet = cycleBasis > 0 ? ((signalShares * signalPx / cycleBasis - 1.0) * 100.0) : 0.0
+                let cashBeforeSale = smartCash
+                if smartShares > 0 && stepIdx >= 6 && curHoldRet >= max(10.0, targetProfitPct) && signalShares * signalPx > perPeriodAmount * 3 {
                     let rs = smartShares * 0.80
+                    smartBookCost *= max(0, 1 - rs / smartShares)
                     smartShares -= rs
                     cycleBasis = smartShares * px
                     smartCash += rs * px * feeMult
@@ -1528,14 +1587,15 @@ enum ValuationDCAEngine {
                 } else {
                     mult = 0.6
                 }
-                if tempPct < 30 && smartCash > perPeriodAmount * 2 {
-                    let redeploy = smartCash * (isMonthlyFreq ? 0.25 : 0.12)
+                if tempPct < 30 && cashBeforeSale > perPeriodAmount * 2 {
+                    let redeploy = cashBeforeSale * (isMonthlyFreq ? 0.25 : 0.12)
                     smartCash -= redeploy
+                    smartBookCost += redeploy
                     cycleBasis += redeploy
                     smartShares += (redeploy * feeMult) / px
                 }
             default: // 5: 回撤阶梯微笑补仓（无PE依赖，适合所有标的）
-                let winStart = max(0, signal - maWindow * 2)
+                let winStart = max(0, signal - maWindow * 2 + 1)
                 var peakP = signalPx
                 for k in winStart...signal where allPrices[k] > peakP { peakP = allPrices[k] }
                 let dd = peakP > 0 ? ((signalPx / peakP - 1.0) * 100.0) : 0.0
@@ -1550,10 +1610,17 @@ enum ValuationDCAEngine {
             if amt > peakPeriodAmount { peakPeriodAmount = amt }
             if amt > 0 {
                 smartInv += amt
+                smartBookCost += amt
                 cycleBasis += amt
                 smartShares += (amt * feeMult) / px
                 smartUnits += amt / max(smartUnitNav, 1e-6)
                 smartCF.append((daysSinceStart, -amt))
+                recentContributions += amt
+                while firstRecentFlow < smartCF.count && daysSinceStart - smartCF[firstRecentFlow].days >= 365 {
+                    recentContributions += smartCF[firstRecentFlow].amount
+                    firstRecentFlow += 1
+                }
+                peakYearAmount = max(peakYearAmount, recentContributions)
                 if tempPct < 30 { lowInv += amt }
                 else if tempPct < 70 { midInv += amt }
                 else { highInv += amt }
@@ -1566,6 +1633,7 @@ enum ValuationDCAEngine {
             let divFactor = divRate > 0 ? pow(1.0 + divRate, daysSinceStart / 365.0) : 1.0
             let lRet = ((px * divFactor * feeMult) / startPrice - 1.0) * 100.0
             if nRet > 0 { normWins += 1 }
+            if smartInv > 0 { investedPeriods += 1 }
             if sRet > 0 { smartWins += 1 }
 
             let floatDiffYuan = sVal - smartInv
@@ -1597,7 +1665,7 @@ enum ValuationDCAEngine {
 
             // 真实微笑曲线：归一化市价 vs 普通定投持仓均价 vs 智能定投持仓均价（以起投价为 100）
             let normCostPx = normShares > 0 ? (normInv / normShares) : px
-            let smartCostPx = smartShares > 0 ? max(0.0001, max(0, smartInv - smartCash) / smartShares) : px
+            let smartCostPx = smartShares > 0 ? max(0.0001, smartBookCost / smartShares) : px
             cPrice.append(TimePoint(dateStr: pt.dateStr, value: (px / startPrice * 1000.0).rounded() / 10.0))
             cNormCost.append(TimePoint(dateStr: pt.dateStr, value: (normCostPx / startPrice * 1000.0).rounded() / 10.0))
             cSmartCost.append(TimePoint(dateStr: pt.dateStr, value: (smartCostPx / startPrice * 1000.0).rounded() / 10.0))
@@ -1615,7 +1683,7 @@ enum ValuationDCAEngine {
         smartCF.append((finalDays, sValFinal))
 
         let normAvgCost = normShares > 0 ? (normInv / normShares) : lastPt.price
-        let smartAvgCost = smartShares > 0 ? (max(0, smartInv - smartCash) / smartShares) : lastPt.price
+        let smartAvgCost = smartShares > 0 ? (smartBookCost / smartShares) : lastPt.price
         let costAdv = normAvgCost > 0 ? ((1.0 - smartAvgCost / normAvgCost) * 100.0) : 0
 
         let smartSharpe: Double? = {
@@ -1641,12 +1709,12 @@ enum ValuationDCAEngine {
 
         return (
             normInv, nValFinal, (nValFinal / normInv - 1.0) * 100.0, solveXIRR(cashFlows: normCF), normMaxDD, Double(normWins) / Double(activeCount) * 100.0,
-            smartInv, sValFinal, smartCash, (sValFinal / smartInv - 1.0) * 100.0, solveXIRR(cashFlows: smartCF), smartMaxDD, Double(smartWins) / Double(activeCount) * 100.0,
+            smartInv, sValFinal, smartCash, (sValFinal / smartInv - 1.0) * 100.0, solveXIRR(cashFlows: smartCF), smartMaxDD, Double(smartWins) / Double(max(1, investedPeriods)) * 100.0,
             ((lastPt.price * finalDivFactor * feeMult) / startPrice - 1.0) * 100.0, lumpMaxDD, costAdv,
-            lowInv, midInv, highInv, tpEvents, peSignalPeriods, priceFallbackPeriods,
+            lowInv, midInv, highInv, tpEvents, valuationPeriods, priceFallbackPeriods, warmupPeriods,
             cNorm.renderSampled(maxPoints: 180), cSmart.renderSampled(maxPoints: 180), cLump.renderSampled(maxPoints: 180), yearlyList,
             cPrice.renderSampled(maxPoints: 160), cNormCost.renderSampled(maxPoints: 160), cSmartCost.renderSampled(maxPoints: 160),
-            maxFloatingLossYuan, maxUnderwaterPeriods, peakPeriodAmount, smartSharpe
+            maxFloatingLossYuan, maxUnderwaterPeriods, peakPeriodAmount, peakYearAmount, smartSharpe
         )
     }
 
@@ -1691,7 +1759,8 @@ enum ValuationDCAEngine {
         let validLegs = legs.filter { $0.weight > 0.001 && $0.points.count >= 12 }
         guard validLegs.count >= 2, validLegs.count == legs.count, perPeriodAmount > 0, (0..<1).contains(feeRate) else { return nil }
         let wSum = validLegs.map(\.weight).reduce(0, +)
-        guard wSum > 0 else { return nil }
+        guard wSum > 0, wSum.isFinite, perPeriodAmount.isFinite,
+              validLegs.allSatisfy({ (0...100).contains($0.divYieldPct) }) else { return nil }
         let normW = validLegs.map { $0.weight / wSum }
 
         // 按年月 YYYY-MM 对齐公共交易月份
@@ -1699,8 +1768,10 @@ enum ValuationDCAEngine {
         var commonYMs: Set<String>? = nil
         for leg in validLegs {
             var mp: [String: (String, Date, Double)] = [:]
-            for pt in leg.points where pt.price > 0 {
+            for pt in leg.points where pt.price > 0 && pt.price.isFinite {
+                guard PlanCalendar.period(pt.dateStr, frequency: "每月") != nil else { continue }
                 let ym = String(pt.dateStr.prefix(7))
+                if let prior = mp[ym], prior.1 >= pt.date { continue }
                 mp[ym] = pt
             }
             legMaps.append(mp)
@@ -1708,7 +1779,17 @@ enum ValuationDCAEngine {
             commonYMs = commonYMs.map { $0.intersection(ks) } ?? ks
         }
         guard let ymSet = commonYMs, ymSet.count >= 12 else { return nil }
-        let sortedYMs = ymSet.sorted()
+        // 仅使用截至最后共同月份的连续数据，避免把缺失的数月算作一期收益。
+        var suffix: [String] = []
+        var next: Int?
+        for ym in ymSet.sorted().reversed() {
+            guard let month = PlanCalendar.period(ym + "-01", frequency: "每月") else { return nil }
+            if let next, next != month + 1 { break }
+            suffix.append(ym)
+            next = month
+        }
+        guard suffix.count >= 12 else { return nil }
+        let sortedYMs = Array(suffix.reversed())
         guard let firstYM = sortedYMs.first, let startPt0 = legMaps[0][firstYM] else { return nil }
 
         let k = validLegs.count
@@ -1730,7 +1811,7 @@ enum ValuationDCAEngine {
         let feeMult = max(0.0, 1.0 - feeRate)
 
         for (idx, ym) in sortedYMs.enumerated() {
-            guard let refPt = legMaps[0][ym] else { continue }
+            guard let refPt = legMaps[0][ym] else { return nil }
             let days = max(0.0, refPt.date.timeIntervalSince(startPt0.date) / 86400.0)
             let dtDays = max(0.0, days - prevDays)
             prevDays = days
@@ -1801,7 +1882,7 @@ enum ValuationDCAEngine {
         }
 
         guard let lastYM = sortedYMs.last, let lastRef = legMaps[0][lastYM], invested > 0 else { return nil }
-        let finalDays = max(30.0, lastRef.date.timeIntervalSince(startPt0.date) / 86400.0)
+        let finalDays = lastRef.date.timeIntervalSince(startPt0.date) / 86400.0
         var finalLegVals: [Double] = []
         var finalTotal = 0.0
         for j in 0..<k {
@@ -1846,7 +1927,7 @@ enum ValuationDCAEngine {
             benchRet: (finalBench / invested - 1.0) * 100.0,
             benchXIRR: solveXIRR(cashFlows: benchCF),
             benchMaxDD: benchMaxDD,
-            ddReductionPct: abs(portMaxDD) - abs(benchMaxDD),
+            ddReductionPct: abs(benchMaxDD) - abs(portMaxDD),
             rebalanceCount: rebalanceCount,
             curvePort: cPort.renderSampled(maxPoints: 180),
             curveBench: cBench.renderSampled(maxPoints: 180),

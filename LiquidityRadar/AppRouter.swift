@@ -271,10 +271,10 @@ final class AppRouter: ObservableObject {
                     }()
                     return .universeStockDetail(symbol: u.symbol, title: u.name, subtitle: "\(u.market) · \(u.sector) · \(u.barsCount)日K", market: u.market, currency: cur, price: u.price, pct: u.pct1d)
                 }
-                if let st = UniverseDB.shared.queryCNStocks(query: targetId, preset: .hotAmount, sort: .amountDesc, limit: 3).first {
+                if let st = UniverseDB.shared.queryCNStocks(query: targetId, preset: .hotAmount, sort: .amountDesc, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(targetId) == .orderedSame || $0.code == targetId }) {
                     return .universeStockDetail(symbol: st.symbol, title: st.name, subtitle: "A股 \(st.code) · 市值 \(Fmt.num(st.mktcapYi, digits: 0))亿", market: "CN", currency: "¥", price: st.price, pct: st.pct)
                 }
-                if let fn = UniverseDB.shared.queryCNFunds(query: targetId, limit: 3).first {
+                if let fn = UniverseDB.shared.queryCNFunds(query: targetId, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(targetId) == .orderedSame || $0.code == targetId }) {
                     return .universeStockDetail(symbol: fn.symbol, title: fn.name, subtitle: "\(fn.fundType) \(fn.code) · 成交 \(Fmt.num(fn.amountYi, digits: 2))亿", market: "ETF", currency: "¥", price: fn.price, pct: fn.pct)
                 }
                 return .stockScreener(initialMode: 0, initialPreset: "成交活跃")

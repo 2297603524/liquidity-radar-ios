@@ -19,7 +19,7 @@ struct OverviewView: View {
         Group {
             if let d = store.data {
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         if updater.shouldShowOverviewBanner, let rel = updater.latestRelease {
                             updateBanner(rel)
                         }
@@ -53,35 +53,36 @@ struct OverviewView: View {
                 RadarToolbarControls(activeSheet: $activeSheet)
             }
         }
-        .task {
+        .task(id: updater.hotDBSuccessMessage) {
             let reg = await Task.detached(priority: .utility) {
                 UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first
             }.value
             guard !Task.isCancelled else { return }
             latestRegime = reg
         }
-        .task(id: store.universalWatchlist.map(\.key)) {
-            let nonCatalog = store.universalWatchlist.filter { $0.kind == .stock || $0.kind == .etf || $0.kind == .global }.prefix(12)
+        .task(id: [updater.hotDBSuccessMessage ?? ""] + store.universalWatchlist.prefix(12).map(\.id)) {
+            let nonCatalog = store.universalWatchlist.prefix(12).filter { $0.kind == .stock || $0.kind == .etf || $0.kind == .global }
             guard !nonCatalog.isEmpty else {
                 watchOfflinePrices = [:]
                 return
             }
-            let items = Array(nonCatalog)
+            let items = nonCatalog
             let fetched = await Task.detached(priority: .utility) { () -> [String: (price: Double, pct: Double)] in
                 var out: [String: (price: Double, pct: Double)] = [:]
                 for it in items {
                     switch it.kind {
                     case .stock:
                         if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: it.extraCode.isEmpty ? it.key : it.extraCode) {
-                            out[it.key] = snap
+                            out[it.id] = snap
                         }
                     case .etf:
-                        if let fn = UniverseDB.shared.queryCNFunds(query: it.extraCode.isEmpty ? it.key : it.extraCode, limit: 1).first {
-                            out[it.key] = (fn.price, fn.pct)
+                        let code = String((it.extraCode.isEmpty ? it.key : it.extraCode).suffix(6))
+                        if let fn = UniverseDB.shared.queryCNFunds(query: code, limit: 16).first(where: { $0.code == code }) {
+                            out[it.id] = (fn.price, fn.pct)
                         }
                     case .global:
-                        if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: it.key).first {
-                            out[it.key] = (u.price, u.pct1d)
+                        if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: it.key).first(where: { $0.symbol.caseInsensitiveCompare(it.key) == .orderedSame }) {
+                            out[it.id] = (u.price, u.pct1d)
                         }
                     default:
                         break
@@ -119,31 +120,36 @@ struct OverviewView: View {
 
     private var marketStatusRow: some View {
         let sessions = MarketSessionStatus.currentSessions()
+        let passed = store.channels.filter(\.ok).count
+        let syncColor = store.channels.isEmpty ? theme.inkMuted : (passed == 0 ? theme.rawRed : (passed == store.channels.count ? theme.rawGreen : theme.accent))
+        let syncLabel = store.channels.isEmpty ? "本地快照" : "可用通道 \(passed) 个，共 \(store.channels.count) 个"
         return HStack(spacing: 0) {
             Button { router.presentSheet(.drillDown(.marketSessions)) } label: {
                 HStack(spacing: 10) {
                     ForEach(sessions) { s in
                         HStack(spacing: 4) {
-                            Circle()
-                                .fill(s.isOpen ? theme.rawGreen : theme.inkMuted.opacity(0.4))
-                                .frame(width: 5.5, height: 5.5)
+                            Image(systemName: s.isOpen ? "circle.fill" : "circle")
+                                .font(.system(size: 6.5, weight: .bold))
+                                .foregroundStyle(s.isOpen ? theme.rawGreen : theme.inkMuted)
                             Text(s.name).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(theme.inkSecondary)
                         }
                     }
                 }
             }.buttonStyle(.plain)
+            .accessibilityLabel(sessions.map { "\($0.name) \($0.statusText)" }.joined(separator: "，"))
 
             Spacer()
 
             Button { router.push(.dataHealthCenter) } label: {
                 HStack(spacing: 4) {
-                    Circle().fill(theme.rawGreen).frame(width: 5.5, height: 5.5)
+                    Circle().fill(syncColor).frame(width: 5.5, height: 5.5)
                     Text(store.lastSyncText)
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(theme.inkMuted)
                     Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
                 }
             }.buttonStyle(.plain)
+            .accessibilityLabel("数据状态，\(store.lastSyncText)，\(syncLabel)")
         }
         .padding(.horizontal, 4)
     }
@@ -176,9 +182,10 @@ struct OverviewView: View {
                         .foregroundStyle(theme.inkMuted)
                 }
                 Text(headline)
-                    .font(.system(size: 17.5, weight: .bold))
+                    .font(.headline)
                     .foregroundStyle(theme.ink)
-                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
             }
 
             // 3 列清爽宏观仪表（无多余边框嵌套）
@@ -519,7 +526,7 @@ struct OverviewView: View {
     @ViewBuilder
     private func overviewUniversalWatchRow(item: UniversalWatchItem, snapshot: V5Snapshot) -> some View {
         let live = store.liveQuote(for: item.key)
-        let off = watchOfflinePrices[item.key]
+        let off = watchOfflinePrices[item.id]
         let px = live?.price ?? off?.price ?? 0
         let pct = live?.pct ?? off?.pct ?? 0
         Button {

@@ -310,7 +310,7 @@ struct AShareAlphaCenterView: View {
             }
 
             HStack {
-                Text("命中 Top \(rows.count) 只 · 基于 543 万+ 根日K + 12季财报 + 全维 40 表排雷")
+                Text("命中 Top \(rows.count) 只 · 日线、财务、成交与风险联合筛选")
                     .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                 Spacer()
                 Menu {
@@ -422,7 +422,7 @@ struct AShareAlphaCenterView: View {
         .radarCard(padding: 12)
     }
 
-    // MARK: Tab 1 — 因子截面 IC 实证 + 6 大 Top-30 月度调仓净值曲线 vs 沪深300（2022–2026）
+    // MARK: Tab 1 — 因子截面 IC 实证 + Top-30 月度调仓净值曲线 vs 沪深300（2022–2026）
 
     @ViewBuilder
     private var factorValidationSection: some View {
@@ -436,7 +436,7 @@ struct AShareAlphaCenterView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("月度模拟 · 最多 30 只 · 起始 100")
                             .font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("2022–2026 全 A 股月度等权调仓 · 扣单边万5成本 · 对比沪深300")
+                        Text("\(activeStrat.points.first?.dt.prefix(7) ?? "") 至 \(activeStrat.points.last?.dt.prefix(7) ?? "") · 等权 · 扣单边万5成本 · 对比沪深300")
                             .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                     Spacer()
@@ -485,15 +485,15 @@ struct AShareAlphaCenterView: View {
                     miniStat("最大回撤", "\(Fmt.num(activeStrat.maxDD, digits: 1))%", theme.downGreen)
                     miniStat("月胜率", "\(Fmt.num(activeStrat.winRate, digits: 0))%", theme.rawGreen)
                 }
-                Text("按月末收盘模拟，单边万五，空位持现金，缺报价按持平。财报按报告期滞后 36–125 天估算。限当前股票池，存在存续、复权与披露时点偏差。")
+                Text("按月末收盘模拟，单边万五，空位持现金，缺报价按持平。随包财报在公告与更新中较晚日期的次日纳入。旧库按报告期估算。结果仍受存续偏差、复权和财报修订影响。")
                     .font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
             }
             .radarCard(padding: 13, highlight: true)
         }
 
-        // 10 大核心量化因子截面 IC / ICIR / Q1→Q5 五分层单调性实证
+        // 量化因子截面 IC / ICIR / Q1→Q5 五分层单调性实证
         VStack(alignment: .leading, spacing: 9) {
-            Text("10 大机构因子横截面 IC 与 Q1→Q5 五分层年化收益")
+            Text("\(factorICRows.count) 个因子的排名相关性与五组年化收益")
                 .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
             Text("IC 描述因子排名和下一月收益排名的相关性。各因子剔除缺失值，样本不同，历史相关性不代表未来表现。")
                 .font(.system(size: 10.5)).foregroundStyle(theme.inkMuted)
@@ -503,7 +503,7 @@ struct AShareAlphaCenterView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         Text(f.factorName).font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
-                        Text(f.category).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.blue)
+                        Text("\(f.category) · \(f.sampleMonths) 个月").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.blue)
                             .padding(.horizontal, 5.5).padding(.vertical, 1.5).background(Capsule().fill(theme.blue.opacity(0.12)))
                         Spacer()
                         Text(f.verdict).font(.system(size: 10, weight: .bold)).foregroundStyle(icCol)

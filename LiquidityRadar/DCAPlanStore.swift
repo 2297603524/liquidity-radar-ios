@@ -9,6 +9,25 @@ final class DCAPlanStore: ObservableObject {
     @Published var plans: [DCAPlanItem] = []
     @Published var records: [DCAExecutionRecord] = []
 
+    /// 只约束计划建议，不拦截真实成交的记账。0 表示不限额。
+    @Published private(set) var monthlyLimit = UserDefaults.standard.double(forKey: "lr.v13.dca.limit")
+
+    func setMonthlyLimit(_ amount: Double) {
+        guard (0...1e10).contains(amount) else { return }
+        monthlyLimit = (amount * 100).rounded() / 100
+        UserDefaults.standard.set(monthlyLimit, forKey: "lr.v13.dca.limit")
+        UserDataVault.shared.updateVault(monthlyDCALimit: monthlyLimit)
+    }
+
+    var spentThisMonth: Double {
+        let month = String(FastDateFmt.ymdShanghai().prefix(7))
+        return records.reduce(0.0) { $0 + ($1.date.hasPrefix(month) ? $1.amount : 0) }
+    }
+
+    var remainingThisMonth: Double? {
+        monthlyLimit > 0 ? max(0, monthlyLimit - spentThisMonth) : nil
+    }
+
     private let plansKey = "lr.v13.dca.plans"
     private let recordsKey = "lr.v13.dca.records"
 
@@ -17,6 +36,11 @@ final class DCAPlanStore: ObservableObject {
     }
 
     private func load() {
+        if UserDefaults.standard.object(forKey: "lr.v13.dca.limit") == nil,
+           let saved = UserDataVault.shared.loadVault()?.monthlyDCALimit, (0...1e10).contains(saved) {
+            monthlyLimit = saved
+            UserDefaults.standard.set(saved, forKey: "lr.v13.dca.limit")
+        }
         if let rawR = UserDefaults.standard.data(forKey: recordsKey),
            let decodedR = try? JSONDecoder().decode([DCAExecutionRecord].self, from: rawR) {
             records = decodedR
@@ -39,7 +63,7 @@ final class DCAPlanStore: ObservableObject {
         if let encR = try? JSONEncoder().encode(records) {
             UserDefaults.standard.set(encR, forKey: recordsKey)
         }
-        UserDataVault.shared.updateVault(dcaPlans: plans, executions: records)
+        UserDataVault.shared.updateVault(dcaPlans: plans, executions: records, monthlyDCALimit: monthlyLimit)
     }
 
     func addOrUpdatePlan(
@@ -101,7 +125,7 @@ final class DCAPlanStore: ObservableObject {
         shares: Double = 0,
         note: String = ""
     ) -> Bool {
-        guard amount.isFinite, amount > 0, amount <= 1e10, let idx = plans.firstIndex(of: plan), plan.enabled else { return false }
+        guard (0.01...1e10).contains(amount), temperature.isFinite, multiplier.isFinite, let idx = plans.firstIndex(of: plan), plan.enabled else { return false }
         let today = FastDateFmt.ymdShanghai()
         guard !PlanCalendar.completed(plan, today: today) else { return false }
         if syncToLedger {
@@ -176,6 +200,16 @@ final class DCAPlanStore: ObservableObject {
                 out.append((p, 0, 0, 0, "待估值"))
             }
         }
-        return (out, total)
+        guard let remaining = remainingThisMonth, total > remaining else { return (out, total) }
+        let scale = remaining / total
+        var adjusted = 0.0
+        for i in out.indices {
+            let row = out[i]
+            guard !PlanCalendar.completed(row.0, today: today), row.3 > 0 else { continue }
+            let allowed = (row.3 * scale * 100).rounded(.down) / 100
+            out[i] = (row.0, row.1, row.2, allowed, "预算调整")
+            adjusted += allowed
+        }
+        return (out, adjusted)
     }
 }

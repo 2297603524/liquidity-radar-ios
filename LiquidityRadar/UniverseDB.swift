@@ -387,7 +387,7 @@ final class UniverseDB {
         }
         guard scalar("PRAGMA quick_check(1)") == "ok",
               (Int(scalar("SELECT COUNT(*) FROM universe_assets") ?? "") ?? 0) >= 100 else { return false }
-        return ["stocks_cn", "funds_cn", "kline_daily", "a_share_quant_factors"].allSatisfy {
+        return ["stocks_cn", "funds_cn", "kline_daily", "a_share_quant_factors", "a_share_filing_history", "a_share_risk_lens", "a_share_factor_ic", "a_share_strategy_curves", "index_evidence"].allSatisfy {
             scalar("SELECT 1 FROM \($0) LIMIT 1") == "1"
         }
     }
@@ -410,15 +410,13 @@ final class UniverseDB {
     func fetchCNStockPriceSnapshot(symbolOrCode: String) -> (price: Double, pct: Double)? {
         lock.lock(); defer { lock.unlock() }
         guard let db = db else { return nil }
-        let code = symbolOrCode.lowercased()
-            .replacingOccurrences(of: "sh", with: "")
-            .replacingOccurrences(of: "sz", with: "")
-            .replacingOccurrences(of: "bj", with: "")
+        // A prefixed index such as sh000001 must never fall back to sz000001.
+        let code = symbolOrCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var stmt: OpaquePointer?
         var res: (Double, Double)? = nil
         if sqlite3_prepare_v2(db, "SELECT price, pct FROM stocks_cn WHERE code = ? OR symbol = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
             sqlite3_bind_text(stmt, 1, code, -1, transient)
-            sqlite3_bind_text(stmt, 2, symbolOrCode, -1, transient)
+            sqlite3_bind_text(stmt, 2, code, -1, transient)
             if sqlite3_step(stmt) == SQLITE_ROW {
                 let p = sqlite3_column_double(stmt, 0)
                 if p > 0 { res = (p, sqlite3_column_double(stmt, 1)) }
@@ -528,7 +526,7 @@ final class UniverseDB {
         guard let db = db else { return [] }
         var clauses: [String] = ["price > 0"]
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !q.isEmpty { clauses.append("(code LIKE ? OR name LIKE ?)") }
+        if !q.isEmpty { clauses.append("(code LIKE ? OR name LIKE ? OR symbol LIKE ?)") }
         if fundType != "ALL" { clauses.append("fund_type = '\(fundType == "LOF" ? "LOF" : "ETF")'") }
         let sql = "SELECT symbol,code,name,fund_type,price,pct,amount_yi,turnover,volume FROM funds_cn WHERE \(clauses.joined(separator: " AND ")) ORDER BY amount_yi DESC LIMIT \(limit)"
         var stmt: OpaquePointer?
@@ -538,6 +536,7 @@ final class UniverseDB {
                 let pat = "%\(q)%"
                 sqlite3_bind_text(stmt, 1, pat, -1, transient)
                 sqlite3_bind_text(stmt, 2, pat, -1, transient)
+                sqlite3_bind_text(stmt, 3, pat, -1, transient)
             }
             while sqlite3_step(stmt) == SQLITE_ROW {
                 out.append(CNFundItem(
@@ -699,7 +698,7 @@ final class UniverseDB {
             ]
         }
         let st = queryCNStocks(query: symbol, preset: .hotAmount, sort: .amountDesc, limit: 3)
-        if let s = st.first(where: { $0.symbol == symbol || $0.code == symbol }) {
+        if let s = st.first(where: { $0.symbol.caseInsensitiveCompare(symbol) == .orderedSame || $0.code == symbol }) {
             return [
                 ("市盈率 PE", s.pe > 0 ? Fmt.num(s.pe, digits: 1) : "亏损"),
                 ("市净率 PB", Fmt.num(s.pb, digits: 2)),
@@ -710,7 +709,7 @@ final class UniverseDB {
             ]
         }
         let f = queryCNFunds(query: symbol, limit: 3)
-        if let fn = f.first(where: { $0.symbol == symbol || $0.code == symbol }) {
+        if let fn = f.first(where: { $0.symbol.caseInsensitiveCompare(symbol) == .orderedSame || $0.code == symbol }) {
             return [
                 ("基金类型", fn.fundType),
                 ("最新价", "¥\(Fmt.num(fn.price, digits: 4))"),

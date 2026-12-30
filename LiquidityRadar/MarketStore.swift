@@ -35,9 +35,13 @@ final class MarketStore: ObservableObject {
     @Published var notificationDiagnosis = "正在读取系统通知设置"
     @Published var alertDeliveryStatus = ""
     private var deliveringAlerts = false
+    private var latestTestID = ""
     private var repeatScan = false
     private var lastLocalHit: [String: Double] = [:]
-    private var lastHookHit: [String: Double] = [:]
+    private var lastHookHit = UserDefaults.standard.dictionary(forKey: "gc.hook.hits") as? [String: Double] ?? [:] {
+        didSet { UserDefaults.standard.set(lastHookHit, forKey: "gc.hook.hits") }
+    }
+    private var quantDates: [String: String] = [:]
     private var breadthStamp = ""
     private var rsiDates: [String: String] = [:]
     private var cacheGeneration = 0
@@ -426,6 +430,10 @@ final class MarketStore: ObservableObject {
             UserDefaults.standard.set(encoded, forKey: alertsKey)
         }
         UserDataVault.shared.updateVault(alerts: alerts)
+        let activeIDs = Set(alerts.map(\.id))
+        if !lastHookHit.isEmpty { lastHookHit = lastHookHit.filter { activeIDs.contains($0.key) } }
+        lastLocalHit = lastLocalHit.filter { activeIDs.contains($0.key) }
+        if !hasEnabledAlerts { AlertBackgroundScheduler.scheduleNextRefresh(hasEnabledAlerts: false) }
         recomputeTriggeredAlertCount()
         Task {
             await self.hydrateAlertDBCache()
@@ -451,8 +459,10 @@ final class MarketStore: ObservableObject {
             UserDefaults.standard.set(enc, forKey: alertPrefsKey)
         }
         if notificationsAuthorized {
-            AlertScheduleManager.syncDailyCalendarNotifications(prefs: next)
-            Task { await checkNotificationChannels() }
+            Task {
+                await AlertScheduleManager.syncDailyCalendarNotifications(prefs: alertPrefs)
+                await checkNotificationChannels()
+            }
         }
     }
 
@@ -468,7 +478,10 @@ final class MarketStore: ObservableObject {
         let banner = settings.alertSetting == .enabled && settings.alertStyle != .none ? "开" : "关"
         let bg = UIApplication.shared.backgroundRefreshStatus == .available ? "可用" : "受限"
         let quiet = AlertScheduleManager.isInQuietHours(alertPrefs) ? " · 勿扰中" : ""
-        notificationDiagnosis = "提醒 \(banner) · 声音 \(sound) · 后台刷新\(bg)\(quiet)\n定时任务 \(queued)/\(enabled)" + (UserDefaults.standard.string(forKey: "gc.schedule.error").map { " · " + $0 } ?? "")
+        let lock = settings.lockScreenSetting == .enabled ? "开" : "关"
+        let list = settings.notificationCenterSetting == .enabled ? "开" : "关"
+        let errors = ["gc.schedule.error", "gc.refresh.error"].compactMap { UserDefaults.standard.string(forKey: $0) }
+        notificationDiagnosis = "横幅 \(banner) · 锁屏 \(lock) · 通知中心 \(list)\n声音 \(sound) · 后台刷新\(bg)\(quiet) · 定时任务 \(queued)/\(enabled)" + errors.map { " · " + $0 }.joined()
     }
 
     func testWebhookPush() async -> (ok: Bool, detail: String) {
@@ -566,12 +579,13 @@ final class MarketStore: ObservableObject {
         if let idx = alerts.firstIndex(where: { $0.id == updated.id }) {
             let old = alerts[idx]
             alerts[idx] = updated
-            if old.assetId != updated.assetId || old.condition != updated.condition || old.threshold != updated.threshold {
+            if old.assetId != updated.assetId || old.symbol != updated.symbol || old.market != updated.market || old.condition != updated.condition || old.threshold != updated.threshold {
                 alerts[idx].lastTriggeredAt = 0
                 lastLocalHit[old.id] = nil
                 lastHookHit[old.id] = nil
             }
             saveAlerts()
+            if updated.enabled && alertAuthStatus == .notDetermined { requestNotificationPermission() }
             showToast("已更新预警：\(updated.assetTitle)")
         } else {
             addAlert(updated)
@@ -629,23 +643,29 @@ final class MarketStore: ObservableObject {
         cacheGeneration += 1
         let generation = cacheGeneration
         let targets = alerts.filter { Self.catalogById[$0.assetId] == nil && $0.market != "EVA" && !$0.condition.isRegimeCondition }
-        let fetched = await Task.detached(priority: .utility) { () -> (prices: [String: (price: Double, pct: Double)], quants: [String: Double], rsis: [String: Double], breadthMA20: Double?, stamp: String, dates: [String: String]) in
+        let fetched = await Task.detached(priority: .utility) { () -> (prices: [String: (price: Double, pct: Double)], quants: [String: Double], rsis: [String: Double], breadthMA20: Double?, stamp: String, dates: [String: String], quantDates: [String: String]) in
             var pMap: [String: (price: Double, pct: Double)] = [:]
             var qMap: [String: Double] = [:]
             var rMap: [String: Double] = [:]
             var dates: [String: String] = [:]
+            var quantDates: [String: String] = [:]
             let latestBreadth = UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first
 
             for alert in targets {
                 let sym = alert.symbol.isEmpty ? alert.assetId : alert.symbol
-                let cleanCode = sym.lowercased()
-                    .replacingOccurrences(of: "sh", with: "")
-                    .replacingOccurrences(of: "sz", with: "")
-                    .replacingOccurrences(of: "bj", with: "")
-                if let qd = UniverseDB.shared.fetchQuantDeep(code: cleanCode) {
-                    qMap[sym] = qd.alphaScore
-                } else if let qf = UniverseDB.shared.fetchQuantFactor(code: cleanCode) {
-                    qMap[sym] = Double(qf.compositeScore)
+                if alert.condition.isQuantCondition {
+                    let cleanCode = String(sym.suffix(6))
+                    if cleanCode.count == 6, cleanCode.allSatisfy(\.isNumber) {
+                        if let qd = UniverseDB.shared.fetchQuantDeep(code: cleanCode), qd.symbol.caseInsensitiveCompare(sym) == .orderedSame || cleanCode == sym {
+                            qMap[sym] = qd.alphaScore
+                        } else if let qf = UniverseDB.shared.fetchQuantFactor(code: cleanCode), qf.symbol.caseInsensitiveCompare(sym) == .orderedSame || cleanCode == sym {
+                            qMap[sym] = Double(qf.compositeScore)
+                        }
+                        if qMap[sym] != nil {
+                            quantDates[sym] = latestBreadth?.dt
+                            continue
+                        }
+                    }
                 }
                 if alert.condition.isRsiCondition {
                     let bars = UniverseDB.shared.fetchKlineBars(symbol: sym, limit: 60)
@@ -654,25 +674,29 @@ final class MarketStore: ObservableObject {
                         dates[sym] = bars.last?.dateStr
                     }
                 }
-                if alert.market == "CN" || sym.hasPrefix("sh") || sym.hasPrefix("sz") || sym.hasPrefix("bj") {
+                if !alert.condition.isQuantCondition && (alert.market == "CN" || sym.hasPrefix("sh") || sym.hasPrefix("sz") || sym.hasPrefix("bj")) {
                     if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) {
                         pMap[sym] = snap; continue
                     }
-                    if let fn = UniverseDB.shared.queryCNFunds(query: sym, limit: 1).first {
+                    if let fn = UniverseDB.shared.queryCNFunds(query: sym, limit: 5).first(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame || $0.code == sym }) {
                         pMap[sym] = (fn.price, fn.pct); continue
                     }
                 }
-                if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first {
+                if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame }) {
                     pMap[sym] = (u.price, u.pct1d)
-                    if qMap[sym] == nil { qMap[sym] = Double(u.trendScore) }
+                    if qMap[sym] == nil && u.barsCount > 0 {
+                        qMap[sym] = Double(u.trendScore)
+                        quantDates[sym] = u.endDate
+                    }
                     
                 }
             }
-            return (pMap, qMap, rMap, latestBreadth?.pctAboveMa20, latestBreadth?.dt ?? "", dates)
+            return (pMap, qMap, rMap, latestBreadth?.pctAboveMa20, latestBreadth?.dt ?? "", dates, quantDates)
         }.value
         guard generation == cacheGeneration else { return }
         breadthStamp = fetched.stamp
         rsiDates = fetched.dates
+        quantDates = fetched.quantDates
         alertDBPriceCache = fetched.prices
         alertQuantCache = fetched.quants
         alertRsiCache = fetched.rsis
@@ -717,7 +741,7 @@ final class MarketStore: ObservableObject {
         let rsiVal = alertRsiCache[sym]
         if alert.condition.isQuantCondition {
             if let q = qScore {
-                return (q, nil, nil, q, rsiVal, latestMarketBreadthMA20, QuoteClock.usable(breadthStamp, days: 9), "离线评分", breadthStamp)
+                return (q, nil, nil, q, rsiVal, latestMarketBreadthMA20, QuoteClock.usable(quantDates[sym] ?? "", days: 9), "离线评分", quantDates[sym] ?? "—")
             }
             return (nil, nil, nil, nil, rsiVal, latestMarketBreadthMA20, false, "待加载", "—")
         }
@@ -728,10 +752,11 @@ final class MarketStore: ObservableObject {
             return (nil, nil, nil, qScore, nil, latestMarketBreadthMA20, false, "待加载", "—")
         }
 
-        if let live = liveQuoteMap[sym] {
+        if let live = liveQuoteMap[sym], alert.market != "FUT", alert.market != "CRYPTO" {
             let age = now.timeIntervalSince(live.updatedAt)
-            let isFresh = (-120...1800).contains(age)
-            return (live.price, live.pct, nil, qScore, rsiVal, latestMarketBreadthMA20, isFresh, isFresh ? "实时" : "缓存过期", FastDateFmt.hm(live.updatedAt))
+            let delayed = alert.market == "US" || alert.market == "HK" || sym.hasPrefix("hk") || sym.hasPrefix("us") || sym == "nasdaq"
+            let isFresh = age >= -120 && age <= (delayed ? 1200 : 300)
+            return (live.price, live.pct, nil, qScore, rsiVal, latestMarketBreadthMA20, isFresh, isFresh ? (age > 300 ? "延迟行情" : "实时") : "缓存过期", FastDateFmt.hm(live.updatedAt))
         }
         let s = series(for: alert.assetId)
         if let last = s.last {
@@ -781,16 +806,17 @@ final class MarketStore: ObservableObject {
 
     func refreshAlertQuotes() async {
         lastAlertQuoteRefreshAt = Date()
-        lastAlertCheckAt = Date()
         let targets: [(String, String)] = alerts.compactMap { a in
-            guard a.enabled, a.market != "EVA", !a.condition.isValuationCondition, !a.condition.isQuantCondition, !a.condition.isRegimeCondition else { return nil }
+            guard a.enabled, a.market != "EVA", !a.condition.isValuationCondition, !a.condition.isQuantCondition, !a.condition.isRsiCondition, !a.condition.isRegimeCondition else { return nil }
             let sym = a.symbol.isEmpty ? a.assetId : a.symbol
             if Self.catalogById[a.assetId] != nil && FullHistoryKlineLoader.tencentSymbol(forCatalogId: sym) == nil { return nil }
             return (sym, a.market)
         }
         if !targets.isEmpty {
-            await refreshLiveBatchQuotes(symbols: targets, force: true)
+            await refreshLiveBatchQuotes(symbols: targets, force: true, evaluateAlerts: false)
         }
+        guard !Task.isCancelled else { return }
+        lastAlertCheckAt = Date()
         await deliverTriggeredAlertNotifications()
     }
 
@@ -819,19 +845,31 @@ final class MarketStore: ObservableObject {
             let content = UNMutableNotificationContent()
             content.title = "观潮 · 手机通知测试"
             content.body = "看到此消息说明系统已展示本次本地通知。点按查看沪深300。"
-            content.sound = .default
+            let silent = AlertScheduleManager.isInQuietHours(alertPrefs, now: Date(timeIntervalSinceNow: 5))
+            content.sound = silent ? nil : .default
             content.categoryIdentifier = AlertNotificationDelegate.alertCategoryId
             content.userInfo = ["assetId": "hs300", "symbol": "hs300", "market": "MACRO"]
             if #available(iOS 15.0, *) {
-                content.interruptionLevel = .active
+                content.interruptionLevel = silent ? .passive : .active
             }
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 5.0, repeats: false)
-            let req = UNNotificationRequest(identifier: "gc_test_\(Int(Date().timeIntervalSince1970))", content: content, trigger: trigger)
+            latestTestID = "gc_test_" + UUID().uuidString
+            let req = UNNotificationRequest(identifier: latestTestID, content: content, trigger: trigger)
             do {
                 try await center.add(req)
-                self.showToast("已提交，5 秒后请查看通知中心或锁屏")
+                guard self.latestTestID == req.identifier else { return }
+                let statusText = silent ? "勿扰时段内测试将静默送达，5 秒后请查看通知中心" : "测试已提交，5 秒后请查看通知中心或锁屏"
+                self.alertDeliveryStatus = statusText
+                self.showToast(statusText)
+                try? await Task.sleep(nanoseconds: 7_000_000_000)
+                let delivered = await center.deliveredNotifications()
+                guard self.latestTestID == req.identifier, self.alertDeliveryStatus == statusText else { return }
+                self.alertDeliveryStatus = delivered.contains { $0.request.identifier == req.identifier }
+                    ? (silent ? "通知中心已收到静默测试消息。" : "通知中心已收到测试消息。若未弹出，请检查横幅和专注模式。")
+                    : "通知中心未查到测试消息。若未点开或清除，请检查锁屏和专注模式设置。"
             } catch {
-                self.showToast("测试通知发送失败：\(error.localizedDescription)")
+                self.alertDeliveryStatus = "测试通知提交失败 · " + error.localizedDescription
+                self.showToast(self.alertDeliveryStatus)
             }
         }
     }
@@ -846,10 +884,8 @@ final class MarketStore: ObservableObject {
     func refreshNotificationAuthorizationStatus() {
         Task {
             await checkNotificationChannels()
-            if notificationsAuthorized {
-                AlertScheduleManager.syncDailyCalendarNotifications(prefs: alertPrefs)
-                await checkNotificationChannels()
-            }
+            await AlertScheduleManager.syncDailyCalendarNotifications(prefs: notificationsAuthorized ? alertPrefs : AlertPushPreferences())
+            await checkNotificationChannels()
         }
     }
 
@@ -882,23 +918,32 @@ final class MarketStore: ObservableObject {
 
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
-        let canPush = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral
+        let authorized = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral
+        let centerVisible = settings.notificationCenterSetting == .enabled
+        let visible = centerVisible || settings.lockScreenSetting == .enabled ||
+            (settings.alertSetting == .enabled && settings.alertStyle != .none)
         self.alertAuthStatus = settings.authorizationStatus
-        self.notificationsAuthorized = canPush
+        self.notificationsAuthorized = authorized
 
         let nowEpoch = Date().timeIntervalSince1970
         let hits = triggeredAlerts
         var changed = false
         var newHistory: [AlertTriggerRecord] = []
+        var hooks: [(id: String, title: String, body: String)] = []
+        let hookURL = alertPrefs.webhookURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
         for alert in hits {
             guard !Task.isCancelled, alerts.contains(alert), alert.canNotifyNow(now: nowEpoch) else { continue }
+            let inQuiet = AlertScheduleManager.isInQuietHours(alertPrefs)
+            let canPush = authorized && (inQuiet ? centerVisible : visible)
             if !canPush && nowEpoch - (lastLocalHit[alert.id] ?? 0) < 300 { continue }
             let snap = alertCurrentSnapshot(for: alert)
-            guard snap.isFresh else { continue }
+            guard snap.isFresh, alert.isTriggered(currentValue: snap.value, dayPct: snap.dayPct, valTemp: snap.valTemp, quantScore: snap.quantScore, rsi14: snap.rsi14, marketBreadth: snap.marketBreadth) else { continue }
+            let priceDigits = alert.market == "ETF" ? 3 : 2
 
             let condUnit = alert.condition.displayUnit(defaultUnit: alert.unit)
-            let condText = "\(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: alert.condition.isQuantCondition ? 0 : 2))\(condUnit)"
+            let displayedThreshold = alert.condition == .pctDown ? -abs(alert.threshold) : alert.threshold
+            let condText = "\(alert.condition.symbol) \(Fmt.num(displayedThreshold, digits: alert.condition.isQuantCondition ? 0 : priceDigits))\(condUnit)"
             let actualText: String = {
                 if alert.condition.isPctCondition {
                     return "日涨跌 \(Fmt.signed(snap.dayPct, digits: 2, suffix: "%"))"
@@ -911,15 +956,15 @@ final class MarketStore: ObservableObject {
                 } else if alert.condition.isRegimeCondition {
                     return "全A站上MA20 \(Fmt.num(snap.marketBreadth, digits: 1))%"
                 }
-                return "现值 \(Fmt.num(snap.value, digits: 2))\(alert.unit)"
+                return "现值 \(Fmt.num(snap.value, digits: priceDigits))\(alert.unit)"
             }()
 
-            let inQuiet = AlertScheduleManager.isInQuietHours(alertPrefs)
+            let message = "\(actualText) 已触及 \(condText) · \(snap.sourceLabel) \(snap.quoteTime)" + (alert.note.isEmpty ? "" : " · \(alert.note)")
             var submitted = false
             if canPush {
                 let content = UNMutableNotificationContent()
                 content.title = "观潮预警：\(alert.assetTitle)"
-                content.body = "\(actualText) 已触及 \(condText)" + (alert.note.isEmpty ? "" : " · \(alert.note)")
+                content.body = message
                 content.sound = inQuiet ? nil : .default
                 content.badge = NSNumber(value: max(1, hits.count))
                 content.categoryIdentifier = AlertNotificationDelegate.alertCategoryId
@@ -945,7 +990,9 @@ final class MarketStore: ObservableObject {
                     alertDeliveryStatus = "通知提交失败，将重试 · " + error.localizedDescription
                 }
             } else {
-                alertDeliveryStatus = "通知未授权，规则仍保留，开启后重新核验"
+                alertDeliveryStatus = authorized
+                    ? "请在系统设置开启通知中心或横幅。勿扰时段仅使用通知中心。"
+                    : "通知未授权，规则仍保留，开启后重新核验"
             }
             let hookDelay = alert.cooldownMinutes == 0 ? Double.infinity : Double(alert.cooldownMinutes) * 60
             let sendHook = lastHookHit[alert.id].map { nowEpoch - $0 >= hookDelay } ?? true
@@ -953,18 +1000,13 @@ final class MarketStore: ObservableObject {
                 continue
             }
 
-            let hookURL = alertPrefs.webhookURL.trimmingCharacters(in: .whitespacesAndNewlines)
             if sendHook && !hookURL.isEmpty && !inQuiet {
-                let hTitle = "观潮预警：\(alert.assetTitle)"
-                let hBody = "\(actualText) 已触及 \(condText)" + (alert.note.isEmpty ? "" : " · \(alert.note)")
-                let result = await AlertWebhookDispatcher.send(urlString: hookURL, title: hTitle, body: hBody)
-                if result.ok { lastHookHit[alert.id] = nowEpoch }
-                else { alertDeliveryStatus += " · " + result.detail }
+                hooks.append((alert.id, "观潮预警：\(alert.assetTitle)", message))
             }
             guard let idx = alerts.firstIndex(of: alert) else { continue }
             if submitted {
                 alerts[idx].lastTriggeredAt = nowEpoch
-                alerts[idx].triggerCount += 1
+                if alerts[idx].triggerCount < Int.max { alerts[idx].triggerCount += 1 }
                 changed = true
             }
             lastLocalHit[alert.id] = nowEpoch
@@ -994,11 +1036,21 @@ final class MarketStore: ObservableObject {
             alertHistory.insert(contentsOf: newHistory, at: 0)
             if alertHistory.count > 120 { alertHistory = Array(alertHistory.prefix(120)) }
             saveAlertHistory()
-            if let latest = newHistory.first {
+            if let latest = newHistory.first, !AlertScheduleManager.isInQuietHours(alertPrefs) {
                 showAlertBanner(latest)
             }
         }
         recomputeTriggeredAlertCount()
+
+        // 所有本地通知和冷却状态先落盘，慢速第三方接口不应拖延下一条手机通知。
+        for hook in hooks {
+            guard !Task.isCancelled, !AlertScheduleManager.isInQuietHours(alertPrefs),
+                  hookURL == alertPrefs.webhookURL.trimmingCharacters(in: .whitespacesAndNewlines) else { break }
+            guard lastLocalHit[hook.id] == nowEpoch, alerts.contains(where: { $0.id == hook.id && $0.enabled }) else { continue }
+            let result = await AlertWebhookDispatcher.send(urlString: hookURL, title: hook.title, body: hook.body)
+            if result.ok && lastLocalHit[hook.id] == nowEpoch { lastHookHit[hook.id] = nowEpoch }
+            else if !result.ok { alertDeliveryStatus = "Webhook · " + result.detail }
+        }
     }
 
     // MARK: - Live Multi-Market Batch Quote Overlay (CN / ETF / HK / US via Tencent <100ms)
@@ -1014,25 +1066,29 @@ final class MarketStore: ObservableObject {
         await refreshLiveBatchQuotes(symbols: Array(topFlagships), force: force)
     }
 
-    func refreshLiveBatchQuotes(symbols: [(String, String)], force: Bool = false) async {
+    func refreshLiveBatchQuotes(symbols: [(String, String)], force: Bool = false, evaluateAlerts: Bool = true) async {
         let now = Date()
         var txToOrig: [String: Set<String>] = [:]
         for (sym, mkt) in symbols {
             if !force, let hit = liveQuoteMap[sym], now.timeIntervalSince(hit.updatedAt) < 30 { continue }
-            let low = sym.lowercased()
             let tx: String?
-            if let mapped = FullHistoryKlineLoader.tencentSymbol(forCatalogId: sym) { tx = mapped.sym }
-            else if low.hasPrefix("sh") || low.hasPrefix("sz") || low.hasPrefix("bj") || low.hasPrefix("hk") {
-                tx = low
-            } else if mkt == "CN" || mkt == "ETF" {
+            if mkt == "US" && Self.catalogById[sym] == nil {
+                let ticker = sym.hasPrefix("us") ? String(sym.dropFirst(2)) : sym
+                guard !ticker.isEmpty, ticker.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else { continue }
+                tx = "us" + ticker.uppercased()
+            } else if mkt == "HK" && sym.allSatisfy(\.isNumber) && (1...5).contains(sym.count) {
+                tx = "hk" + String(repeating: "0", count: 5 - sym.count) + sym
+            } else if let mapped = FullHistoryKlineLoader.tencentSymbol(forCatalogId: sym) {
+                tx = mapped.sym
+            } else if (mkt == "CN" || mkt == "ETF") && sym.count == 6 && sym.allSatisfy(\.isNumber) {
                 let pfx = (sym.hasPrefix("6") || sym.hasPrefix("5")) ? "sh" : ((sym.hasPrefix("4") || sym.hasPrefix("8") || sym.hasPrefix("92")) ? "bj" : "sz")
                 tx = pfx + sym
-            } else if mkt == "US" || (sym.first?.isLetter == true && !sym.contains("_") && !sym.contains("-")) {
-                tx = "us" + sym.uppercased()
             } else {
                 tx = nil
             }
-            if let t = tx { txToOrig[t, default: []].insert(sym) }
+            if let t = tx, t.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) {
+                txToOrig[t, default: []].insert(sym)
+            }
         }
         guard !txToOrig.isEmpty else { return }
         let allKeys = Array(txToOrig.keys)
@@ -1046,7 +1102,9 @@ final class MarketStore: ObservableObject {
         }
 
         let session = fastSession
-        let mapCopy = txToOrig
+        let mapCopy = txToOrig.reduce(into: [String: Set<String>]()) { result, entry in
+            result[entry.key.lowercased(), default: []].formUnion(entry.value)
+        }
         let merged: [String: LiveQuotePatch] = await withTaskGroup(of: [String: LiveQuotePatch].self) { group in
             for chunk in batches {
                 group.addTask {
@@ -1054,19 +1112,27 @@ final class MarketStore: ObservableObject {
                     var req = URLRequest(url: url)
                     req.setValue("https://gu.qq.com/", forHTTPHeaderField: "Referer")
                     do {
-                        let (bytes, _) = try await session.data(for: req)
+                        let (bytes, response) = try await session.data(for: req)
+                        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return [:] }
                         let txt = String(decoding: bytes, as: UTF8.self)
                         var local: [String: LiveQuotePatch] = [:]
-                        for line in txt.split(separator: "\n") {
+                        for line in txt.split(whereSeparator: { $0.isNewline || $0 == ";" }) {
                             let s = String(line)
                             guard let eq = s.range(of: "=\"") else { continue }
-                            let key = String(s[..<eq.lowerBound]).replacingOccurrences(of: "v_", with: "").trimmingCharacters(in: .whitespaces)
+                            let key = String(s[..<eq.lowerBound]).replacingOccurrences(of: "v_", with: "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                             let body = String(s[eq.upperBound...]).split(separator: "\"", maxSplits: 1).first.map(String.init) ?? ""
                             let cols = body.split(separator: "~", omittingEmptySubsequences: false)
-                            if cols.count > 32, let px = Double(cols[3]), px > 0 {
+                            if cols.count > 32, let px = Double(cols[3]), px.isFinite, px > 0 {
                                 let prevClose = Double(cols[4]) ?? 0
-                                let pctRaw = Double(cols[32]) ?? (prevClose > 0 ? ((px / prevClose - 1.0) * 100.0) : 0)
-                                guard let stamp = QuoteClock.parse(String(cols[30]), us: key.hasPrefix("us")) else { continue }
+                                let fallbackPct: Double? = prevClose > 0 ? (px / prevClose - 1.0) * 100.0 : nil
+                                let responseCode = String(cols[2]).lowercased()
+                                let expected = String(key.dropFirst(2))
+                                let sameSymbol = responseCode == expected || (key.hasPrefix("us") && responseCode.hasPrefix(expected + "."))
+                                guard sameSymbol, prevClose.isFinite, prevClose >= 0,
+                                      let pctRaw = Double(cols[32]) ?? fallbackPct,
+                                      (pctRaw * 100).isFinite,
+                                      let stamp = QuoteClock.parse(String(cols[30]), us: key.hasPrefix("us")),
+                                      stamp.timeIntervalSinceNow <= 120 else { continue }
                                 for orig in mapCopy[key] ?? [] {
                                     local[orig] = LiveQuotePatch(
                                         price: px,
@@ -1105,7 +1171,7 @@ final class MarketStore: ObservableObject {
                 recomputeTriggeredAlertCount()
             }
             let updatedKeys = Set(merged.keys)
-            if alerts.contains(where: { $0.enabled && (updatedKeys.contains($0.symbol) || updatedKeys.contains($0.assetId)) }) {
+            if evaluateAlerts && alerts.contains(where: { $0.enabled && (updatedKeys.contains($0.symbol) || updatedKeys.contains($0.assetId)) }) {
                 await deliverTriggeredAlertNotifications()
             }
         }
@@ -2655,7 +2721,7 @@ extension MarketStore {
             rules.append(["id": a.id, "symbol": code, "condition": a.condition.rawValue,
                           "threshold": a.threshold, "cooldownMinutes": a.cooldownMinutes, "lastTriggeredAt": a.lastTriggeredAt])
         }
-        guard let json = try? JSONSerialization.data(withJSONObject: ["rules": rules], options: [.sortedKeys]) else { return "" }
+        guard !rules.isEmpty, let json = try? JSONSerialization.data(withJSONObject: ["rules": rules], options: [.sortedKeys]) else { return "" }
         return String(decoding: json, as: UTF8.self)
     }
 }

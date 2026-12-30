@@ -23,8 +23,8 @@ targets:
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 观潮
-        CFBundleShortVersionString: "13.1.0"
-        CFBundleVersion: "2026122901"
+        CFBundleShortVersionString: "13.2.0"
+        CFBundleVersion: "2026123001"
         CADisableMinimumFrameDurationOnPhone: true
         UIBackgroundModes:
           - fetch

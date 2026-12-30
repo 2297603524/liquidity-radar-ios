@@ -47,6 +47,33 @@ struct LiquidityRadarApp: App {
         AlertBackgroundScheduler.registerTask()
     }
 
+    private func openPendingAlert() {
+        guard scenePhase == .active, let destination = AlertNotificationDelegate.takeDestination() else { return }
+        switch destination.target {
+        case "gc_brief":
+            router.activeModal = nil
+            router.presentSheet(.dailyBrief)
+        case "gc_dca":
+            // 计划预算和打卡账本位于宏观页的估值分区。
+            router.switchTabAndPush(.macro)
+            router.popToRoot(tab: .macro)
+        case "gc_close":
+            router.dismissOverlaysAndPush(.aShareAlphaCenter(initialTab: 2))
+        case "all_a_breadth":
+            router.dismissOverlaysAndPush(.aShareDeepHub(initialTab: 0))
+        default:
+            if destination.market == "REGIME" {
+                router.dismissOverlaysAndPush(.aShareDeepHub(initialTab: 0))
+            } else if destination.market == "EVA" {
+                router.dismissOverlaysAndPush(.valuationDetail(code: destination.assetId.isEmpty ? destination.target : destination.assetId))
+            } else {
+                router.activeSheet = nil
+                router.activeModal = nil
+                router.openSmartAsset(id: destination.target)
+            }
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             LiquidityRadarSceneHost(
@@ -64,12 +91,14 @@ struct LiquidityRadarApp: App {
             .onAppear {
                 configureLiquidGlassNavigationChrome()
                 if scenePhase == .active {
+                    openPendingAlert()
                     store.startAlertWatchdog()
                     Task { await store.refreshAlertQuotesIfNeeded() }
                 }
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
+                    openPendingAlert()
                     store.refreshNotificationAuthorizationStatus()
                     store.startAlertWatchdog()
                     Task {
@@ -82,19 +111,8 @@ struct LiquidityRadarApp: App {
                     AlertBackgroundScheduler.scheduleNextRefresh(hasEnabledAlerts: store.hasEnabledAlerts)
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .gcOpenAlertAsset)) { note in
-                let info = note.userInfo ?? [:]
-                let market = (info["market"] as? String) ?? ""
-                let assetId = (info["assetId"] as? String) ?? ""
-                let targetId = (info["targetId"] as? String) ?? assetId
-                guard !targetId.isEmpty else { return }
-                if market == "EVA" && !assetId.isEmpty {
-                    router.dismissOverlaysAndPush(.valuationDetail(code: assetId))
-                } else {
-                    router.activeSheet = nil
-                    router.activeModal = nil
-                    router.openSmartAsset(id: targetId)
-                }
+            .onReceive(NotificationCenter.default.publisher(for: .gcOpenAlertAsset)) { _ in
+                openPendingAlert()
             }
             .task {
                 if scenePhase == .active { store.startAlertWatchdog() }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CryptoKit
 
 // MARK: - App 内更新检测 + 全能签专属软件源 + 离线数据库免重签热更新引擎
 
@@ -136,14 +137,42 @@ final class AppUpdateManager: ObservableObject {
         }
     }
 
-    private nonisolated static func fetchDBManifest(from urlStr: String, session: URLSession) async -> (version: String, downloadURL: String?)? {
+    private struct DBRelease: Decodable, Sendable {
+        let version: String
+        let updatedAt: String
+        let downloadURL: String
+        let sizeBytes: Int64
+        let sha256: String?
+    }
+    private var latestDatabase: DBRelease?
+
+    private nonisolated static func verifyFile(_ url: URL, expected: DBRelease) -> Bool {
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              Int64(size) == expected.sizeBytes else { return false }
+        guard let checksum = expected.sha256 else { return true }
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            var hash = SHA256()
+            while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty {
+                if Task.isCancelled { return false }
+                hash.update(data: data)
+            }
+            return hash.finalize().map { String(format: "%02x", $0) }.joined() == checksum.lowercased()
+        } catch { return false }
+    }
+
+    private nonisolated static func fetchDBManifest(from urlStr: String, session: URLSession) async -> DBRelease? {
         guard let url = URL(string: "\(urlStr)?t=\(Int(Date().timeIntervalSince1970))") else { return nil }
         do {
             let (data, resp) = try await session.data(from: url)
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let ver = root["version"] as? String, !ver.isEmpty else { return nil }
-            return (ver, root["downloadURL"] as? String)
+                  let release = try? JSONDecoder().decode(DBRelease.self, from: data),
+                  !release.version.isEmpty, release.updatedAt.count == 16,
+                  release.sizeBytes > 1_000_000, release.sizeBytes < 1_073_741_824,
+                  release.downloadURL.hasPrefix("https://github.com/2297603524/liquidity-radar-ios/releases/download/"),
+                  release.downloadURL.hasSuffix("/titan_universe.db.gz") else { return nil }
+            return release
         } catch {
             return nil
         }
@@ -224,25 +253,29 @@ final class AppUpdateManager: ObservableObject {
         }
     }
 
-    func checkOfflineDBManifestAndSilentUpdate() async {
-        // 默认以随包内置库基线版本兜底，防止新装 IPA 重复下载同版本库
-        let localInstalledVer = UserDefaults.standard.string(forKey: hotDBVersionKey) ?? "2026.12.26.2"
+    private func refreshDBManifest() async -> Bool {
         let s = session
-        let manifests: [(version: String, downloadURL: String?)] = await withTaskGroup(of: (version: String, downloadURL: String?)?.self) { group in
-            for u in [Self.dbManifestRawURL, Self.dbManifestCdnURL] {
-                group.addTask { await Self.fetchDBManifest(from: u, session: s) }
+        let candidates = await withTaskGroup(of: DBRelease?.self, returning: [DBRelease].self) { group in
+            for url in [Self.dbManifestRawURL, Self.dbManifestCdnURL] {
+                group.addTask { await Self.fetchDBManifest(from: url, session: s) }
             }
-            var list: [(version: String, downloadURL: String?)] = []
-            for await m in group {
-                if let hit = m { list.append(hit) }
+            var found = [DBRelease]()
+            for await item in group {
+                if let item { found.append(item) }
             }
-            return list
+            return found
         }
-        guard let best = manifests.max(by: { Self.isVersion($1.version, newerThan: $0.version) }) else { return }
+        guard let best = candidates.max(by: { $0.updatedAt < $1.updatedAt }) else { return false }
+        let installed = await Task.detached(priority: .utility) { UniverseDB.shared.fetchStats().generatedAt }.value
+        latestDatabase = best
         remoteDBVersion = best.version
         remoteDBDownloadURL = best.downloadURL
-        hasNewerOfflineDB = Self.isVersion(best.version, newerThan: localInstalledVer)
+        hasNewerOfflineDB = best.updatedAt > installed
+        return true
+    }
 
+    func checkOfflineDBManifestAndSilentUpdate() async {
+        guard await refreshDBManifest(), let best = latestDatabase else { return }
         // 数据库有新版本时：后台全自动静默下载 + 流式解压 + 原子热替换，绝不跳弹窗打扰用户
         if hasNewerOfflineDB && !isHotUpdatingDB && !attemptedSilentDBVersions.contains(best.version) {
             attemptedSilentDBVersions.insert(best.version)
@@ -264,50 +297,47 @@ final class AppUpdateManager: ObservableObject {
             if silent { hotDBProgressText = "" }
         }
 
-        var urls: [String] = []
-        if let custom = remoteDBDownloadURL, !custom.isEmpty { urls.append(custom) }
-        urls.append(Self.hotDBRollingURL)
-        urls.append(Self.hotDBReleaseURL)
-        var seenURLs = Set<String>()
-        for (idx, uStr) in urls.enumerated() where seenURLs.insert(uStr).inserted {
-            guard let url = URL(string: "\(uStr)?t=\(Int(Date().timeIntervalSince1970))") else { continue }
-            if !silent {
-                hotDBProgressText = idx == 0 ? "正在从官方 Release 下载最新全市场离线库…" : "正在切换备用源下载全市场库…"
+        if !silent {
+            guard await refreshDBManifest() else {
+                hotDBProgressText = ""
+                hotDBErrorMessage = "未能获取数据库版本，请稍后重试。"
+                return false
             }
-            do {
-                let (localTmp, resp) = try await session.download(from: url)
-                guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                    try? FileManager.default.removeItem(at: localTmp)
-                    continue
-                }
-                if !silent {
-                    hotDBProgressText = "下载完成，正在流式解压并校验 SQLite 数据完整性…"
-                }
+        }
+        guard hasNewerOfflineDB, let expected = latestDatabase else {
+            if !silent {
+                hotDBProgressText = ""
+                hotDBSuccessMessage = "当前数据库已是最新版本"
+            }
+            return false
+        }
+        guard let url = URL(string: expected.downloadURL) else { return false }
+        do {
+            let (file, response) = try await session.download(from: url)
+            defer { try? FileManager.default.removeItem(at: file) }
+            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
+                if !silent { hotDBProgressText = "正在校验下载文件和数据库完整性…" }
                 let ok = await Task.detached(priority: .utility) {
-                    let installed = UniverseDB.shared.installHotDatabase(fromGzippedFile: localTmp)
-                    if installed { PinyinSearchEngine.shared.invalidate() }
-                    return installed
+                    guard Self.verifyFile(file, expected: expected),
+                          UniverseDB.shared.installHotDatabase(fromGzippedFile: file) else { return false }
+                    PinyinSearchEngine.shared.invalidate()
+                    return true
                 }.value
-                try? FileManager.default.removeItem(at: localTmp)
                 if ok {
-                    if let rv = remoteDBVersion {
-                        UserDefaults.standard.set(rv, forKey: hotDBVersionKey)
-                        hasNewerOfflineDB = false
-                    }
+                    UserDefaults.standard.set(expected.version, forKey: hotDBVersionKey)
+                    hasNewerOfflineDB = false
                     if !silent {
-                        let st = UniverseDB.shared.fetchStats()
                         hotDBProgressText = ""
-                        hotDBSuccessMessage = "热更新成功！已生效 \(st.stocksCount) A股 · \(st.universeCount) 旗舰 · \(st.klineBarsCount / 10000) 万根 K 线（无需重签）"
+                        hotDBSuccessMessage = "离线库已更新至 \(expected.updatedAt)"
                     }
                     return true
                 }
-            } catch {
-                continue
             }
-        }
+        } catch { /* A later attempt can retry the same release. */ }
+        attemptedSilentDBVersions.remove(expected.version)
         if !silent {
             hotDBProgressText = ""
-            hotDBErrorMessage = "离线数据库热更新失败，请检查网络连接后重试"
+            hotDBErrorMessage = "更新未完成，已保留原库。请检查网络、存储空间或稍后重试。"
         }
         return false
     }
@@ -430,7 +460,7 @@ struct AppUpdateCenterSheet: View {
                                 .font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                         }
 
-                        Text("行情、快讯与宏观数据已自动实时更新；如果扩充了全市场 5,504 股、527 全球旗舰历史 K 线、危机案例或 60 章书库，可在此直接热更新离线数据库，无需在全能签重新签名！")
+                        Text("本机数据库生成于 \(st.generatedAt)。行情、研究样本和财报各有更新日期。仅在检测到更新时下载并校验。")
                             .font(.system(size: 12.5)).lineSpacing(3.5).foregroundStyle(theme.inkSecondary)
 
                         HStack(spacing: 8) {

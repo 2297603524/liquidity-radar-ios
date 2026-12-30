@@ -24,6 +24,8 @@ struct RootTabView: View {
     @StateObject private var dockState = DockVisibilityState()
     @State private var visitedTabs: Set<RootTab> = [.overview]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Namespace private var dockNS
 
     /// 兼容旧子视图传递的 Binding，统一转发至 AppRouter 的 Full-Screen Modal 容器
@@ -104,6 +106,7 @@ struct RootTabView: View {
                 .offset(y: dockHidden ? 118 : 0)
                 .opacity(dockHidden ? 0 : 1)
                 .allowsHitTesting(!dockHidden)
+                .accessibilityHidden(dockHidden)
                 .animation(reduceMotion ? nil : RadarMotion.snappy, value: dockHidden)
         }
         .overlay(alignment: .top) {
@@ -290,9 +293,9 @@ struct RootTabView: View {
                             .font(.system(size: 10, weight: active ? .bold : .medium))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? theme.accent : theme.inkMuted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7.5)
+                    .foregroundStyle(active ? theme.accent : theme.inkSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
                     .background {
                         if active {
                             Capsule()
@@ -306,35 +309,23 @@ struct RootTabView: View {
                     .animation(reduceMotion ? nil : RadarMotion.snappy, value: active)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 6)
-        .background(
-            ZStack {
-                // 独立静态阴影底托，避免对含 .ultraThinMaterial 的 ZStack 施加 .shadow 触发 120Hz 逐帧离屏重绘
-                Capsule()
-                    .fill(theme.bg.opacity(theme.isDark ? 0.52 : 0.68))
-                    .shadow(color: Color.black.opacity(theme.isDark ? 0.45 : 0.16), radius: 18, x: 0, y: 8)
-                Capsule().fill(.ultraThinMaterial)
-                Capsule().fill(theme.glassTint.opacity(0.85))
-                Capsule().fill(
-                    LinearGradient(
-                        colors: [theme.glassSheenTop.opacity(0.85), Color.clear, theme.ambientPrimary.opacity(0.22)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                Capsule().strokeBorder(
-                    LinearGradient(
-                        colors: [theme.glassRimHighlight, theme.glassRimMid, theme.glassRimBottom],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.25
-                )
+        .background {
+            if reduceTransparency || contrast == .increased || theme.mode == .pureBlack || theme.mode == .alpine {
+                Capsule().fill(theme.card)
+                    .overlay(Capsule().strokeBorder(theme.ink.opacity(contrast == .increased ? 0.45 : 0.12), lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
+            } else {
+                Capsule().fill(.regularMaterial)
+                    .overlay(Capsule().fill(theme.glassTint))
+                    .overlay(Capsule().strokeBorder(theme.glassRimMid, lineWidth: 1))
             }
-        )
+        }
     }
 }
 
@@ -351,7 +342,7 @@ struct RadarToolbarControls: View {
     private var okCount: Int { store.channels.filter(\.ok).count }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             Button {
                 router.presentModal(.globalSearch)
             } label: {
@@ -360,8 +351,11 @@ struct RadarToolbarControls: View {
                     .foregroundStyle(theme.inkSecondary)
                     .frame(width: 32, height: 32)
                     .liquidGlassBubble()
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("全局搜索")
 
             Button {
                 router.presentModal(.alertCenter)
@@ -382,8 +376,11 @@ struct RadarToolbarControls: View {
                             .offset(x: 4, y: -3)
                     }
                 }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("预警中心，已触发 \(alertHits) 条")
 
             Button {
                 router.presentModal(.proSettings)
@@ -406,8 +403,11 @@ struct RadarToolbarControls: View {
                             .offset(x: 1, y: 1)
                     }
                 }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(updater.hasNewerAppVersion ? "设置，有版本更新" : (store.isSyncing ? "设置，数据同步中" : "设置"))
         }
     }
 }

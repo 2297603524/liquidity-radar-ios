@@ -10,6 +10,7 @@ struct UserDataBackupPayload: Codable {
     var alerts: [PriceAlert]
     var positions: [PortfolioPosition]
     var executions: [DCAExecutionRecord] = []
+    var monthlyDCALimit: Double?
     var dcaPlans: [DCAPlanItem]
     var searchHistory: [String]
     var themeRaw: String?
@@ -43,7 +44,7 @@ struct UserDataBackupPayload: Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, exportedAt, universalWatchlist, watchlistIds, alerts, positions, dcaPlans, executions, searchHistory, themeRaw, intlColors, glassOpacity
+        case schemaVersion, exportedAt, universalWatchlist, watchlistIds, alerts, positions, dcaPlans, executions, monthlyDCALimit, searchHistory, themeRaw, intlColors, glassOpacity
     }
 
     init(from decoder: Decoder) throws {
@@ -54,6 +55,7 @@ struct UserDataBackupPayload: Codable {
         self.watchlistIds = (try? c.decodeIfPresent([String].self, forKey: .watchlistIds)) ?? []
         self.alerts = (try? c.decodeIfPresent([PriceAlert].self, forKey: .alerts)) ?? []
         self.positions = (try? c.decodeIfPresent([PortfolioPosition].self, forKey: .positions)) ?? []
+        self.monthlyDCALimit = try? c.decodeIfPresent(Double.self, forKey: .monthlyDCALimit)
         self.executions = (try? c.decodeIfPresent([DCAExecutionRecord].self, forKey: .executions)) ?? []
         self.dcaPlans = (try? c.decodeIfPresent([DCAPlanItem].self, forKey: .dcaPlans)) ?? []
         self.searchHistory = (try? c.decodeIfPresent([String].self, forKey: .searchHistory)) ?? []
@@ -119,6 +121,7 @@ final class UserDataVault {
         positions: [PortfolioPosition]? = nil,
         dcaPlans: [DCAPlanItem]? = nil,
         executions: [DCAExecutionRecord]? = nil,
+        monthlyDCALimit: Double? = nil,
         searchHistory: [String]? = nil
     ) {
         lock.lock()
@@ -129,6 +132,7 @@ final class UserDataVault {
         if let po = positions { current.positions = po }
         if let dp = dcaPlans { current.dcaPlans = dp }
         if let executions { current.executions = executions }
+        if let monthlyDCALimit { current.monthlyDCALimit = monthlyDCALimit }
         if let sh = searchHistory { current.searchHistory = sh }
         current.exportedAt = Self.isoNow()
         current.themeRaw = UserDefaults.standard.string(forKey: "lr.v5.theme")
@@ -177,7 +181,9 @@ final class UserDataVault {
             intlColors: UserDefaults.standard.bool(forKey: "lr.v5.intlColors"),
             glassOpacity: UserDefaults.standard.object(forKey: "lr.v12.glassOpacity") as? Double ?? 0.70
         )
-        payload.executions = loadVault()?.executions ?? []
+        let archived = loadVault()
+        payload.executions = archived?.executions ?? []
+        payload.monthlyDCALimit = UserDefaults.standard.object(forKey: "lr.v13.dca.limit") as? Double ?? archived?.monthlyDCALimit
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(payload), let str = String(data: data, encoding: .utf8) else {
@@ -196,7 +202,7 @@ final class UserDataVault {
             guard payload.dcaPlans.allSatisfy({ !$0.code.isEmpty && (0.01...1e10).contains($0.baseMonthlyAmount) && (1...28).contains($0.paydayDay) && (0...1000000).contains($0.totalExecutedCount) && $0.totalExecutedAmount >= 0 }),
                   Set(payload.dcaPlans.map(\.id)).count == payload.dcaPlans.count,
                   Set(payload.dcaPlans.map { $0.code.uppercased() }).count == payload.dcaPlans.count,
-                  payload.executions.allSatisfy({ $0.amount > 0 && !$0.planId.isEmpty }),
+                  payload.executions.allSatisfy({ (0.01...1e10).contains($0.amount) && !$0.planId.isEmpty && PlanCalendar.period($0.date, frequency: "每月") != nil }),
                   Set(payload.executions.map(\.id)).count == payload.executions.count else {
                 throw NSError(domain: "UserDataVault", code: 4, userInfo: [NSLocalizedDescriptionKey: "计划重复或金额、日期无效"])
             }
@@ -207,12 +213,13 @@ final class UserDataVault {
                   fields["universalWatchlist"] == nil || (fields["universalWatchlist"] as? [Any])?.count == payload.universalWatchlist.count,
                   fields["positions"] == nil || (fields["positions"] as? [Any])?.count == payload.positions.count,
                   fields["alerts"] == nil || (fields["alerts"] as? [Any])?.count == payload.alerts.count,
+                  fields["monthlyDCALimit"] == nil || (0...1e10).contains(payload.monthlyDCALimit ?? -1),
                   fields["executions"] == nil || (fields["executions"] as? [Any])?.count == payload.executions.count,
                   fields["dcaPlans"] == nil || (fields["dcaPlans"] as? [Any])?.count == payload.dcaPlans.count,
                   fields["watchlistIds"] == nil || (fields["watchlistIds"] as? [String]) == payload.watchlistIds,
                   fields["searchHistory"] == nil || (fields["searchHistory"] as? [String]) == payload.searchHistory,
                   !payload.universalWatchlist.isEmpty || !payload.positions.isEmpty || !payload.alerts.isEmpty || !payload.dcaPlans.isEmpty ||
-                    !payload.searchHistory.isEmpty || !payload.watchlistIds.isEmpty || payload.themeRaw != nil ||
+                    !payload.searchHistory.isEmpty || !payload.watchlistIds.isEmpty || !payload.executions.isEmpty || payload.monthlyDCALimit != nil || payload.themeRaw != nil ||
                     payload.intlColors != nil || payload.glassOpacity != nil,
                   payload.positions.allSatisfy({ !$0.symbol.isEmpty && $0.shares > 0 && $0.costPrice >= 0 }),
                   payload.universalWatchlist.allSatisfy({ !$0.key.isEmpty }),

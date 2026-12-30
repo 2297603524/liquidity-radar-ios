@@ -627,19 +627,19 @@ enum DCAStrategyMode: Int, CaseIterable, Identifiable {
     var description: String {
         switch self {
         case .valuationTemp:
-            return "无未来函数计算历史 PE+PB 综合分位：冰点(<15%)全倍投、低估(15-30%)加速、合理(30-70%)标准投、高估(>75%)暂停。"
+            return "温度低于 15° 按设定倍数投入，15–30° 加速，30–70° 等额，70–80° 投入四成，80° 起暂停。"
         case .takeProfitRebalance:
-            return "解决“会买不会卖”！低估倍投收集筹码；估值突破止盈线时每月分批兑现 20% 转入零收益现金池，回落至 <35% 自动加仓回流！"
+            return "达到设定温度时分批转入现金池，每月卖出 20%、双周 12% 或每周 6%。温度低于 35° 时分批再投入。"
         case .grahamEarningsYield:
-            return "经典格雷厄姆法则：盈利收益率(1/PE) ≥10% 重仓倍投，8%-10% 稳步加仓，6.4%-8% 减量持有，<6.4% 停止加仓并分批止盈 15%。"
+            return "按盈利收益率（1/PE）分档，达 10% 按设定倍数投入，低于 6.4% 时暂停并分批卖出。缺少有效 PE 时改用温度。"
         case .maDeviationDual:
-            return "估值 + 趋势双核增强：低估区叠加跌破 12 月均线超 8% 时额外 +0.5× 抄底；高于 12 月均线超 25% 且高估时坚决停投。"
+            return "温度低于 30° 且价格低于年均线至少 8% 时增加 0.5 倍投入。温度达到 70° 且高于年均线至少 20% 时暂停。"
         case .valueAveraging:
-            return "经典目标市值路径策略（年化 8% 路径）：低于目标自动补足差额（封顶低估倍数），超涨则自动削峰转入货基现金池。"
+            return "按年化增长 8% 的假设计算目标市值，按上期持仓与目标的差额增减投入，超出时部分卖出。8% 仅为路径参数。"
         case .drawdownLadder:
-            return "无 PE 依赖，适配全部 ETF/个股/海外指数！相对近 2 年高点回撤 ≤-28% 触发全倍投，-18% 加速加仓，高位缩量防守。"
+            return "相对近两年高点回撤达到 8%、18%、28% 时逐档加大投入。接近高点且温度达到 75° 时减至三成。"
         case .targetProfitCycle:
-            return "散户最易落地的目标收益止盈法：低估倍投收集筹码，累计收益达到目标线（如 +25%）时一键落袋 80% 转入货基现金池，再启新一轮微笑曲线！"
+            return "满 6 期、持仓超过基准单笔的 3 倍且达到目标收益时卖出 80%，按成交价重设余下持仓的下一轮收益基准。"
         }
     }
 }
@@ -801,6 +801,7 @@ struct DCASimulatorView: View {
         let maxFloatingLossYuan: Double
         let maxUnderwaterPeriods: Int
         let peakPeriodAmount: Double
+        let peakYearAmount: Double
         let smartSharpe: Double?
     }
 
@@ -886,8 +887,8 @@ struct DCASimulatorView: View {
             guard activeCount >= 6, let lastPt = fullPoints.last else { return (nil, [], []) }
 
             let dates = fullPoints.map(\.dateStr)
-            let allPE = HistoricalSampling.values(pePts, on: dates)
-            let allPB = HistoricalSampling.values(pbPts, on: dates)
+            let allPE = ValuationDCAEngine.valuationHistory(pePts, on: dates)
+            let allPB = ValuationDCAEngine.valuationHistory(pbPts, on: dates)
 
             let mainRun = ValuationDCAEngine.computeDCARun(
                 fullPoints: fullPoints, allPEHistory: allPE, allPBHistory: allPB,
@@ -900,14 +901,7 @@ struct DCASimulatorView: View {
             var dcaRes: DCAResult? = nil
             if let r = mainRun {
                 let rangeText = "\(fullPoints[startIndex].dateStr) → \(lastPt.dateStr)"
-                let sigTag: String
-                if r.peSignalPeriods == activeCount {
-                    sigTag = "真实历史PE分位(\(r.peSignalPeriods)期)"
-                } else if r.peSignalPeriods > 0 {
-                    sigTag = "PE分位\(r.peSignalPeriods)期 + 价格近似\(r.priceFallbackPeriods)期"
-                } else {
-                    sigTag = "缺历史PE·用价格分位近似(\(r.priceFallbackPeriods)期)"
-                }
+                let sigTag = "温度信号：估值 \(r.valuationPeriods) 期，价格 \(r.priceFallbackPeriods) 期，中性预热 \(r.warmupPeriods) 期"
                 let extra = (incDiv ? " · 含股息\(String(format: "%.1f", divYield))%" : "") + (feeRate > 0 ? " · 万1费率" : "")
                 dcaRes = DCAResult(
                     periods: activeCount,
@@ -928,21 +922,22 @@ struct DCASimulatorView: View {
                     yearlyRows: r.yearlyRows,
                     priceCurve: r.priceCurve, normCostCurve: r.normCostCurve, smartCostCurve: r.smartCostCurve,
                     maxFloatingLossYuan: r.maxFloatingLossYuan, maxUnderwaterPeriods: r.maxUnderwaterPeriods,
-                    peakPeriodAmount: r.peakPeriodAmount, smartSharpe: r.smartSharpe
+                    peakPeriodAmount: r.peakPeriodAmount, peakYearAmount: r.peakYearAmount, smartSharpe: r.smartSharpe
                 )
             }
 
             // 全 7 大策略同台 PK 榜
             var pkRows: [ValuationDCAEngine.DCAStrategyPKRow] = []
             for m in DCAStrategyMode.allCases {
-                if let r = ValuationDCAEngine.computeDCARun(
+                let run = m == modeSnap ? mainRun : ValuationDCAEngine.computeDCARun(
                     fullPoints: fullPoints, allPEHistory: allPE, allPBHistory: allPB,
                     startIndex: startIndex, modeId: m.rawValue,
                     periodsPerYear: freqSnap.periodsPerYear, perPeriodAmount: amtSnap,
                     lowMultiplier: multSnap, takeProfitPct: tpSnap, targetProfitPct: tgtSnap,
                     includeDividend: incDiv, annualDivYieldPct: divYield, feeRate: feeRate,
                     isMonthlyFreq: freqSnap == .monthly, isBiweeklyFreq: freqSnap == .biweekly
-                ) {
+                )
+                if let r = run {
                     pkRows.append(ValuationDCAEngine.DCAStrategyPKRow(
                         modeId: m.rawValue, title: m.shortTitle,
                         totalRet: r.smartRet, xirr: r.smartXIRR, maxDD: r.smartMaxDD,
@@ -1006,6 +1001,8 @@ struct DCASimulatorView: View {
         let feeRate = useRealFee ? 0.0001 : 0.0
         isComputingPort = true
 
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        guard !Task.isCancelled else { return }
         let res = await Task.detached(priority: .userInitiated) { () -> ValuationDCAEngine.PortfolioDCAResult? in
             var loadedLegs: [(code: String, name: String, weight: Double, divYieldPct: Double, points: [(dateStr: String, date: Date, price: Double)])] = []
             for leg in preset.legs {
@@ -1275,11 +1272,14 @@ struct DCASimulatorView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("基准每\(frequency.unitLabel)定投金额").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.inkSecondary)
+                    Text("\(frequency.title)基准投入").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.inkSecondary)
                     Spacer()
                     Text("¥\(Fmt.num(perPeriodAmount, digits: 0)) / \(frequency.unitLabel)").font(.system(size: 13.5, weight: .bold, design: .monospaced)).foregroundStyle(theme.accent)
                 }
                 Slider(value: $perPeriodAmount, in: 500...20000, step: 500).tint(theme.accent)
+                let annual = perPeriodAmount * frequency.periodsPerYear
+                Text("等额投入折算  ¥\(Fmt.num(annual / 12, digits: 0))/月  ·  ¥\(Fmt.num(annual, digits: 0))/年，智能策略随信号调整。")
+                    .font(.caption).foregroundStyle(theme.inkSecondary)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -1338,7 +1338,7 @@ struct DCASimulatorView: View {
                             .background(Circle().fill(idx == 0 ? theme.accent : (idx == 1 ? theme.rawGreen : theme.cardSecondary)))
                         VStack(alignment: .leading, spacing: 1.5) {
                             Text(row.title).font(.system(size: 12.5, weight: active ? .heavy : .bold)).foregroundStyle(active ? theme.accent : theme.ink)
-                            Text("回撤 \(Fmt.num(row.maxDD, digits: 1))% · 期末 ¥\(Fmt.num(row.finalValue / 10000.0, digits: 1))万")
+                            Text("投入 ¥\(Fmt.num(row.invested / 10000.0, digits: 1))万 · 回撤 \(Fmt.num(row.maxDD, digits: 1))% · 期末 ¥\(Fmt.num(row.finalValue / 10000.0, digits: 1))万")
                                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer()
@@ -1399,9 +1399,7 @@ struct DCASimulatorView: View {
         return VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("信号滞后一期 · 现金按零收益 · 估值不足时参考价格分位。各策略投入不同，请同时比较实际投入、资金加权年化与最大回撤。")
-                .font(.caption).foregroundStyle(theme.inkSecondary).fixedSize(horizontal: false, vertical: true)
-            Text("三曲线收益率对比 (\(res.periods) 期 · \(frequency.title))").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("收益率对比 (\(res.periods) 期 · \(frequency.title))").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                     Text(res.dateRangeText).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     HStack(spacing: 5) {
                         Image(systemName: res.isRealPrice ? "checkmark.seal.fill" : "waveform.path")
@@ -1413,9 +1411,11 @@ struct DCASimulatorView: View {
                     }
                 }
                 Spacer()
-                DeltaPill(text: "超额 \(Fmt.signed(alpha, digits: 1, suffix: "%"))", direction: alpha >= 0 ? 1 : -1)
+                DeltaPill(text: "相差 \(Fmt.signed(alpha, digits: 1, suffix: "个百分点"))", direction: alpha >= 0 ? 1 : -1)
             }
 
+            Text("按上一期信号成交，现金收益为零。温度用 PE、PB 的历史分位，估值超过 45 天或不足 6 个观测时改用另一项。两者都缺时参考价格分位，价格不足 6 期按中性处理。")
+                .font(.caption).foregroundStyle(theme.inkSecondary).fixedSize(horizontal: false, vertical: true)
             FluidSegmentedBar(
                 options: [(0, "收益率三线对比"), (1, "微笑曲线(市价vs持仓成本)")],
                 selection: $chartMode
@@ -1444,7 +1444,7 @@ struct DCASimulatorView: View {
                 HStack(spacing: 10) {
                     HStack(spacing: 4) { Circle().fill(theme.rawGreen).frame(width: 7, height: 7); Text(strategyMode.shortTitle).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
                     HStack(spacing: 4) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("普通定投").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
-                    HStack(spacing: 4) { Circle().fill(theme.orange).frame(width: 7, height: 7); Text("期初梭哈 (\(Fmt.signed(res.lumpSumRet, digits: 0, suffix: "%")))").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
+                    HStack(spacing: 4) { Circle().fill(theme.orange).frame(width: 7, height: 7); Text("期初买入 (\(Fmt.signed(res.lumpSumRet, digits: 0, suffix: "%")))").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
                     Spacer()
                 }
             } else {
@@ -1472,24 +1472,23 @@ struct DCASimulatorView: View {
                     HStack(spacing: 4) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("普通持仓均价").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.inkSecondary) }
                     Spacer()
                 }
-                Text("微笑曲线直观验证：低估区加倍收集把绿色成本线压在市场价下方，行情温和反弹即可率先回本盈利。")
+                Text("以起投时市价为 100。卖出按比例结转持仓成本，已实现损益不冲减剩余份额成本。")
                     .font(.system(size: 10)).foregroundStyle(theme.inkMuted)
             }
         }.radarCard(highlight: true)
     }
 
     private func bearStressCard(_ res: DCAResult) -> some View {
-        let cashReserveNeeded = res.peakPeriodAmount * 12.0
         return VStack(alignment: .leading, spacing: 9) {
-            Label("熊市压力测试与备用金规划", systemImage: "shield.lefthalf.filled")
+            Label("历史浮亏与资金压力", systemImage: "shield.lefthalf.filled")
                 .font(.system(size: 13.5, weight: .bold)).foregroundStyle(theme.ink)
             HStack(spacing: 7) {
                 zoneMini("最深历史浮亏", "¥\(Fmt.num(res.maxFloatingLossYuan / 10000.0, digits: 2))万", theme.downGreen)
                 zoneMini("最长连续浮亏", "\(res.maxUnderwaterPeriods) 期", theme.orange)
                 zoneMini("智能夏普", res.smartSharpe.map { Fmt.num($0, digits: 2) } ?? "—", theme.accent)
-                zoneMini("低估备弹建议", "¥\(Fmt.num(cashReserveNeeded / 10000.0, digits: 1))万", theme.blue)
+                zoneMini("单期最高投入", "¥\(Fmt.num(res.peakPeriodAmount, digits: 0))", theme.blue)
             }
-            Text("实盘纪律提醒：定投成败不在牛市而在熬过最长 \(res.maxUnderwaterPeriods) 期水下磨底；请至少预留 12 期峰值扣款（约 ¥\(Fmt.num(cashReserveNeeded / 10000.0, digits: 1))万）作为货基安全垫，绝不在浮亏最深处断供。")
+            Text("样本中连续 365 天内最高累计新增投入 ¥\(Fmt.num(res.peakYearAmount, digits: 0))，不含止盈现金再投入。样本不足一年时以实际区间计算。")
                 .font(.system(size: 10.5)).foregroundStyle(theme.inkMuted).lineSpacing(2.2)
         }.radarCard(padding: 13)
     }
@@ -1530,14 +1529,17 @@ struct DCASimulatorView: View {
 
             HStack(spacing: 12) {
                 Toggle("年度动态再平衡", isOn: $portRebalanceAnnual).font(.system(size: 11.5, weight: .semibold)).tint(theme.rawGreen)
-                Toggle("按当前股息率估算再投", isOn: $includeDividend).font(.system(size: 11.5, weight: .semibold)).tint(theme.blue)
+                Toggle("用预设股息率再投", isOn: $includeDividend).font(.system(size: 11.5, weight: .semibold)).tint(theme.blue)
             }
         }.radarCard(padding: 13)
 
-        if isComputingPort && portResult == nil {
+        Toggle("单边交易费率 0.01%", isOn: $useRealFee).font(.subheadline).tint(theme.accent)
+        Text("以各市场最近的连续共同月份为准，每满 12 期检查一次，任一权重偏离至少 3 个百分点才再平衡。跨市场按各自币种的涨跌幅模拟，未计汇率、税费与跟踪误差。")
+            .font(.caption).foregroundStyle(theme.inkSecondary)
+        if isComputingPort {
             RadarLoadingSkeletonView(rows: 3, message: "正在联合回测多指数四象限定投组合…")
         } else if let pr = portResult {
-            let ddSaved = abs(pr.benchMaxDD) - abs(pr.maxDD)
+            let ddSaved = pr.ddReductionPct
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -1546,7 +1548,7 @@ struct DCASimulatorView: View {
                             .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                     Spacer()
-                    DeltaPill(text: ddSaved >= 0 ? "回撤少\(Fmt.num(ddSaved, digits: 1))%" : "高弹性", direction: ddSaved >= 0 ? 1 : 0)
+                    DeltaPill(text: ddSaved >= 0 ? "回撤少\(Fmt.num(ddSaved, digits: 1))个百分点" : "回撤多\(Fmt.num(-ddSaved, digits: 1))个百分点", direction: ddSaved >= 0 ? 1 : 0)
                 }
 
                 Chart {
@@ -1592,6 +1594,9 @@ struct DCASimulatorView: View {
                     }.padding(.vertical, 3)
                 }
             }.radarCard(padding: 13)
+        } else {
+            Label("组合需要所有标的至少 12 个连续的共同交易月。当前样本不足，请切换组合或更新数据库。", systemImage: "calendar.badge.exclamationmark")
+                .font(.footnote).foregroundStyle(theme.inkSecondary).radarCard()
         }
     }
 
@@ -1617,7 +1622,7 @@ struct DCASimulatorView: View {
                 StatTile(title: "智能最大回撤", value: Fmt.num(res.smartMaxDD, digits: 1), suffix: "%", showChevron: true)
             }.buttonStyle(ScalePressStyle())
             Button(action: openYearly) {
-                StatTile(title: "期初梭哈最大回撤", value: Fmt.num(res.lumpSumMaxDD, digits: 1), suffix: "%", showChevron: true)
+                StatTile(title: "期初买入最大回撤", value: Fmt.num(res.lumpSumMaxDD, digits: 1), suffix: "%", showChevron: true)
             }.buttonStyle(ScalePressStyle())
             Button(action: openYearly) {
                 StatTile(title: "智能期末总资产", value: "¥\(Fmt.num(res.smartValue / 10000.0, digits: 1))", suffix: "万", showChevron: true)

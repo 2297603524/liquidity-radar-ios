@@ -232,7 +232,7 @@ struct RadarThemeTokens: Equatable {
         case .pureBlack: return Color(red: 142/255, green: 142/255, blue: 147/255) // iOS systemGray
         case .midnight:  return Color(red: 112/255, green: 138/255, blue: 174/255)
         case .emerald:   return Color(red: 112/255, green: 146/255, blue: 132/255)
-        case .ivory:     return Color(red: 128/255, green: 115/255, blue: 102/255)
+        case .ivory:     return Color(red: 108/255, green: 95/255, blue: 82/255)
         case .alpine:    return Color(red: 96/255, green: 96/255, blue: 102/255)
         }
     }
@@ -240,7 +240,7 @@ struct RadarThemeTokens: Equatable {
     var accent: Color {
         switch mode {
         case .obsidian:  return Color(red: 234/255, green: 186/255, blue: 76/255)
-        case .pureBlack: return Color(red: 10/255, green: 132/255, blue: 255/255) // Apple systemBlue dark
+        case .pureBlack: return Color(red: 100/255, green: 180/255, blue: 255/255)
         case .midnight:  return Color(red: 56/255, green: 189/255, blue: 248/255)
         case .emerald:   return Color(red: 46/255, green: 229/255, blue: 157/255)
         case .ivory:     return Color(red: 184/255, green: 50/255, blue: 39/255)
@@ -249,7 +249,7 @@ struct RadarThemeTokens: Equatable {
     }
 
     var onAccent: Color {
-        (mode == .pureBlack || !isDark) ? Color.white : Color(red: 8/255, green: 12/255, blue: 20/255)
+        !isDark ? Color.white : Color(red: 8/255, green: 12/255, blue: 20/255)
     }
 
     var rawRed: Color {
@@ -535,6 +535,8 @@ struct LiquidGlassInsetModifier: ViewModifier {
 
 /// 液体玻璃胶囊/气泡背景修饰器（默认零离屏模糊，锁满 120Hz；仅悬浮浮岛可显式开启 useBlur）
 struct LiquidGlassBubbleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.radarTheme) private var theme
     var highlighted: Bool = false
     var cornerRadius: CGFloat = 999
@@ -542,34 +544,30 @@ struct LiquidGlassBubbleModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(
-                ZStack {
-                    if useBlur {
-                        shape.fill(.ultraThinMaterial)
-                    }
-                    shape.fill(highlighted ? theme.accent.opacity(theme.isDark ? 0.20 : 0.14) : theme.glassTint)
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                highlighted ? theme.accent.opacity(0.65) : theme.glassRimHighlight,
-                                theme.glassRimMid,
-                                theme.glassRimBottom.opacity(0.75)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-                }
-            )
+        content.background {
+            if reduceTransparency || contrast == .increased || theme.mode == .pureBlack || theme.mode == .alpine {
+                shape.fill(theme.card)
+                    .overlay(shape.fill(theme.accent.opacity(highlighted ? 0.12 : 0)))
+                    .overlay(shape.strokeBorder(highlighted ? theme.accent : theme.ink.opacity(contrast == .increased ? 0.44 : 0.12), lineWidth: contrast == .increased ? 1 : 0.5))
+            } else {
+                if useBlur { shape.fill(.ultraThinMaterial) }
+                shape.fill(highlighted ? theme.accent.opacity(theme.isDark ? 0.20 : 0.14) : theme.glassTint)
+                    .overlay(shape.strokeBorder(highlighted ? theme.accent.opacity(0.65) : theme.glassRimMid, lineWidth: 0.9))
+            }
+        }
     }
 }
 
 struct LiquidGlassSheetBackdrop: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.radarTheme) private var theme
     func body(content: Content) -> some View {
         if #available(iOS 16.4, *) {
-            content.presentationBackground(.ultraThinMaterial)
+            if reduceTransparency || theme.mode == .pureBlack || theme.mode == .alpine {
+                content.presentationBackground(theme.bg)
+            } else {
+                content.presentationBackground(.ultraThinMaterial)
+            }
         } else {
             content
         }
@@ -577,11 +575,12 @@ struct LiquidGlassSheetBackdrop: ViewModifier {
 }
 
 struct ScalePressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1.0)
             .opacity(configuration.isPressed ? 0.88 : 1.0)
-            .animation(.easeOut(duration: 0.09), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.09), value: configuration.isPressed)
     }
 }
 
@@ -658,6 +657,7 @@ extension View {
 
 /// Apple iOS 26 极简精致分段胶囊条（柔和玻璃滑块，0 重模糊掉帧，浅色/暗色均通透高级）
 struct FluidSegmentedBar<T: Hashable>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.radarTheme) private var theme
     let options: [(value: T, label: String)]
     @Binding var selection: T
@@ -670,18 +670,19 @@ struct FluidSegmentedBar<T: Hashable>: View {
                 Button {
                     if selection != opt.value {
                         RadarHaptics.selection()
-                        withAnimation(RadarMotion.micro) {
+                        withAnimation(reduceMotion ? nil : RadarMotion.micro) {
                             selection = opt.value
                         }
                     }
                 } label: {
                     Text(opt.label)
-                        .font(.system(size: 12.5, weight: active ? .bold : .medium))
+                        .font(.footnote.weight(active ? .semibold : .regular))
                         .foregroundStyle(active ? (theme.isDark ? theme.onAccent : theme.accent) : theme.inkSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7.5)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
                         .background {
                             if active {
                                 Capsule()
@@ -697,6 +698,7 @@ struct FluidSegmentedBar<T: Hashable>: View {
                         }
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .padding(3.5)

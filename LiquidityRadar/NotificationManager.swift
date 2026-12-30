@@ -14,6 +14,19 @@ final class AlertNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
     static let openActionId = "OPEN_ASSET"
     private var configured = false
 
+    // 冷启动时系统可能先回调，随后才创建 WindowGroup。保留目标，等活跃场景消费一次。
+    struct Destination {
+        let target: String
+        let assetId: String
+        let market: String
+    }
+    @MainActor private static var pending: Destination?
+
+    @MainActor static func takeDestination() -> Destination? {
+        defer { pending = nil }
+        return pending
+    }
+
     private override init() {
         super.init()
     }
@@ -26,7 +39,7 @@ final class AlertNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
 
         let openAction = UNNotificationAction(
             identifier: Self.openActionId,
-            title: "查看行情",
+            title: "查看详情",
             options: [.foreground]
         )
         let category = UNNotificationCategory(
@@ -38,16 +51,20 @@ final class AlertNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
         center.setNotificationCategories([category])
     }
 
-    /// 关键修复：App 在前台打开时也必须弹横幅、响声音、列通知中心、更新角标
+    /// 前台也遵守静默时段，静默消息仅进入通知中心并更新角标。
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .list, .sound, .badge])
+        if notification.request.content.interruptionLevel == .passive {
+            completionHandler([.list, .badge])
+        } else {
+            completionHandler([.banner, .list, .sound, .badge])
+        }
     }
 
-    /// 点击系统通知或「查看行情」按钮直达对应标的
+    /// 处理默认点击与查看详情，忽略系统关闭动作。
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
@@ -58,16 +75,16 @@ final class AlertNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
         let symbol = (info["symbol"] as? String) ?? ""
         let market = (info["market"] as? String) ?? ""
         let target = symbol.isEmpty ? assetId : symbol
-        if !target.isEmpty {
-            Task { @MainActor in
-                NotificationCenter.default.post(
-                    name: .gcOpenAlertAsset,
-                    object: nil,
-                    userInfo: ["targetId": target, "assetId": assetId, "market": market]
-                )
-            }
+        guard !target.isEmpty,
+              response.actionIdentifier == UNNotificationDefaultActionIdentifier || response.actionIdentifier == Self.openActionId else {
+            completionHandler()
+            return
         }
-        completionHandler()
+        Task { @MainActor in
+            Self.pending = Destination(target: target, assetId: assetId, market: market)
+            NotificationCenter.default.post(name: .gcOpenAlertAsset, object: nil)
+            completionHandler()
+        }
     }
 }
 
@@ -141,6 +158,7 @@ enum AlertBackgroundScheduler {
     }
 
     static func scheduleNextRefresh(hasEnabledAlerts: Bool) {
+        UserDefaults.standard.removeObject(forKey: "gc.refresh.error")
         guard hasEnabledAlerts else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
             return
@@ -150,7 +168,7 @@ enum AlertBackgroundScheduler {
         do {
             try BGTaskScheduler.shared.submit(req)
         } catch {
-            // 模拟器或后台刷新被系统关闭时静默忽略
+            UserDefaults.standard.set("后台调度失败 · " + error.localizedDescription, forKey: "gc.refresh.error")
         }
     }
 
@@ -183,10 +201,13 @@ enum AlertScheduleManager {
     private static let weekdays = [2, 3, 4, 5, 6] // 周一至周五
 
     static func isInQuietHours(_ prefs: AlertPushPreferences, now: Date = Date()) -> Bool {
-        guard prefs.quietHoursEnabled else { return false }
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let h = cal.component(.hour, from: now)
+        return quiet(at: cal.component(.hour, from: now), prefs: prefs)
+    }
+
+    private static func quiet(at h: Int, prefs: AlertPushPreferences) -> Bool {
+        guard prefs.quietHoursEnabled else { return false }
         if prefs.quietStartHour == prefs.quietEndHour { return false }
         if prefs.quietStartHour < prefs.quietEndHour {
             return h >= prefs.quietStartHour && h < prefs.quietEndHour
@@ -194,16 +215,20 @@ enum AlertScheduleManager {
         return h >= prefs.quietStartHour || h < prefs.quietEndHour
     }
 
-    static func syncDailyCalendarNotifications(prefs: AlertPushPreferences) {
+    @MainActor private static var revision = 0
+
+    @MainActor static func syncDailyCalendarNotifications(prefs: AlertPushPreferences) async {
+        revision += 1
+        let current = revision
+        var requests: [UNNotificationRequest] = []
         let center = UNUserNotificationCenter.current()
-        var removeIds: [String] = []
-        for wd in weekdays {
-            removeIds.append("\(morningPrefix)\(wd)")
-            removeIds.append("\(dcaPrefix)\(wd)")
-            removeIds.append("\(closePrefix)\(wd)")
-        }
+        // 相同标识符会替换已有请求，只撤销关闭的提醒，避免更新时短暂清空整个队列。
+        let disabled = [(morningPrefix, prefs.morningBriefEnabled),
+                        (dcaPrefix, prefs.dcaWindowEnabled),
+                        (closePrefix, prefs.closeRecapEnabled)].filter { !$0.1 }
+        let removeIds = disabled.flatMap { pair in weekdays.map { pair.0 + String($0) } }
         UserDefaults.standard.removeObject(forKey: "gc.schedule.error")
-        center.removePendingNotificationRequests(withIdentifiers: removeIds)
+        if !removeIds.isEmpty { center.removePendingNotificationRequests(withIdentifiers: removeIds) }
 
         let shTz = TimeZone(identifier: "Asia/Shanghai") ?? .current
         func schedule(prefix: String, hour: Int, minute: Int, title: String, body: String, route: String) {
@@ -216,16 +241,14 @@ enum AlertScheduleManager {
                 let content = UNMutableNotificationContent()
                 content.title = title
                 content.body = body
-                content.sound = .default
+                let silent = quiet(at: hour, prefs: prefs)
+                content.interruptionLevel = silent ? .passive : .active
+                content.sound = silent ? nil : .default
                 content.categoryIdentifier = AlertNotificationDelegate.alertCategoryId
                 content.userInfo = ["assetId": route, "symbol": route, "market": "MACRO"]
                 let trig = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
                 let req = UNNotificationRequest(identifier: "\(prefix)\(wd)", content: content, trigger: trig)
-                center.add(req) { error in
-                    if let error {
-                        UserDefaults.standard.set(error.localizedDescription, forKey: "gc.schedule.error")
-                    }
-                }
+                requests.append(req)
             }
         }
 
@@ -233,8 +256,8 @@ enum AlertScheduleManager {
             schedule(
                 prefix: morningPrefix, hour: 9, minute: 20,
                 title: "观潮开盘晨报 · 09:20",
-                body: "A股即将开盘，点击查看隔夜美股/黄金/实际利率与最新预警状态。",
-                route: "hs300"
+                body: "点击查看市场晨报，节假日请以交易所交易日历为准。",
+                route: "gc_brief"
             )
         }
         if prefs.dcaWindowEnabled {
@@ -243,16 +266,26 @@ enum AlertScheduleManager {
                 prefix: dcaPrefix, hour: 14, minute: 40,
                 title: "观潮尾盘定投窗口 · 14:40",
                 body: bodyText,
-                route: "hs300"
+                route: "gc_dca"
             )
         }
         if prefs.closeRecapEnabled {
             schedule(
                 prefix: closePrefix, hour: 15, minute: 10,
                 title: "观潮收盘复盘 · 15:10",
-                body: "今日 A 股已收盘，点击复核全市场宽度、行业轮动与预警触发记录。",
-                route: "sh000001"
+                body: "点击查看 A 股行业轮动与相对强弱，休市日请核对数据日期。",
+                route: "gc_close"
             )
+        }
+        // 完成系统登记后再读回任务数量。切换偏好期间旧批次不再提交后续请求。
+        for request in requests {
+            guard current == revision, !Task.isCancelled else { return }
+            do {
+                try await center.add(request)
+            } catch {
+                guard current == revision else { return }
+                UserDefaults.standard.set(error.localizedDescription, forKey: "gc.schedule.error")
+            }
         }
     }
 }
@@ -282,7 +315,14 @@ enum AlertWebhookDispatcher {
             payload = ["msgtype": "text", "text": ["content": "【\(title)】\n\(body)"]]
         } else if host.contains("qyapi.weixin.qq.com") {
             payload = ["msgtype": "text", "text": ["content": "【\(title)】\n\(body)"]]
-        } else if host.contains("day.app") || trimmed.lowercased().contains("/bark") {
+        } else if host == "api.day.app" {
+            let parts = url.path.split(separator: "/")
+            guard let key = parts.first, key != "push", let endpoint = URL(string: "https://api.day.app/push") else {
+                return (false, "请填写 Bark 提供的含设备密钥的完整地址")
+            }
+            req.url = endpoint
+            payload = ["device_key": String(key), "title": title, "body": body, "group": "观潮预警", "sound": "alarm"]
+        } else if trimmed.lowercased().contains("/bark") {
             payload = ["title": title, "body": body, "group": "观潮预警", "sound": "alarm"]
         } else {
             payload = ["title": title, "body": body, "source": "GuanChao"]
@@ -297,7 +337,11 @@ enum AlertWebhookDispatcher {
             let (data, resp) = try await session.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if (200...299).contains(code) {
-                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let decoded = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                if host == "api.day.app", (decoded?["code"] as? Int) != 200 {
+                    return (false, "Bark 未确认接收，请检查设备密钥")
+                }
+                if let obj = decoded {
                     let value = (obj["errcode"] ?? obj["code"] ?? obj["StatusCode"]) as? NSNumber
                     if let value, value.intValue != 0 && value.intValue != 200 {
                         return (false, "服务拒收 · 错误码 \(value.intValue)")

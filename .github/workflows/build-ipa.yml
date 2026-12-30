@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'appstore.json'
+      - 'db_manifest.json'
       - 'docs/**'
       - '.github/workflows/health-monitor.yml'
       - 'scripts/ci_health_check.py'
@@ -30,25 +31,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  retire-queued-parent:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Retire only a queued push build of the immediate parent
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PRIOR: ${{ github.event.before }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -eu
-          [[ "$PRIOR" =~ ^[0-9a-f]{40}$ ]] || exit 0
-          for id in $(gh api "repos/$GH_REPO/actions/workflows/build-ipa.yml/runs?branch=main&event=push&head_sha=$PRIOR&status=queued" --jq '.workflow_runs[].id'); do
-            status=$(gh api "repos/$GH_REPO/actions/runs/$id" --jq '.status')
-            if [ "$status" = queued ]; then gh run cancel "$id"; fi
-          done
-
   build-ipa:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
@@ -91,6 +73,9 @@ jobs:
             echo 'import Foundation'
             sed -n '/^struct PortfolioPosition:/,/^}/p' Views/PortfolioLedgerView.swift
             sed -n '/^enum PinyinHelper {/,/^}/p' PinyinSearchEngine.swift
+            echo 'enum DCACheck {'
+            sed -n '/^    static func solveXIRR(/,/^    }/p; /^    struct ValuationObservation {/,/^    }/p; /^    static func valuationHistory(/,/^    }/p' ValuationDCAEngine.swift
+            echo '}'
           } > "$RUNNER_TEMP/Extracted.swift"
           cat > "$RUNNER_TEMP/main.swift" <<'SWIFT'
           import Foundation
@@ -167,7 +152,7 @@ jobs:
       - name: Generate Xcode project
         run: |
           xcodegen --version
-          APP_VER="13.1.${{ github.run_number }}"
+          APP_VER="13.2.${{ github.run_number }}"
           BUILD_NUM="$(date +%Y%m%d)${{ github.run_number }}"
           sed -i '' "s/CFBundleShortVersionString: \".*\"/CFBundleShortVersionString: \"${APP_VER}\"/" project.yml
           sed -i '' "s/CFBundleVersion: \".*\"/CFBundleVersion: \"${BUILD_NUM}\"/" project.yml
@@ -195,13 +180,13 @@ jobs:
           test -d "$APP_PATH"
           file "$APP_PATH/LiquidityRadar"
           lipo "$APP_PATH/LiquidityRadar" -verify_arch arm64
-          test "$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Info.plist")" = "13.1.${{ github.run_number }}"
+          test "$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Info.plist")" = "13.2.${{ github.run_number }}"
           test "$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Info.plist")" = "com.liquidityradar.app"
           cmp "$APP_PATH/titan_universe.db" LiquidityRadar/Resources/titan_universe.db
           cmp "$APP_PATH/baseline.json" LiquidityRadar/Resources/baseline.json
           ls -lh "$APP_PATH/baseline.json"
           ls -lh "$APP_PATH/titan_universe.db"
-          IPA_NAME="GuanChao-v13.1.${{ github.run_number }}.ipa"
+          IPA_NAME="GuanChao-v13.2.${{ github.run_number }}.ipa"
           rm -rf Payload "$IPA_NAME" LiquidityRadar-v8.0.0.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
@@ -209,18 +194,23 @@ jobs:
           unzip -tq "$IPA_NAME"
           ls -lh "$IPA_NAME"
 
+      - name: Verify the matching offline database update
+        run: python3 scripts/release_database.py "13.2.${{ github.run_number }}"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v13.1.${{ github.run_number }}
-          name: "观潮 v13.1.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
-          body: "观潮 v13.1.${{ github.run_number }} · 新增资金流与风险筛选，修订因子回测、定投再平衡及打卡账本。通知中心增加系统诊断与锁屏测试，优化搜索与原生深浅色主题。后台刷新由 iOS 调度，退出后持续盯盘须另配电脑端与 Bark。未签名，覆盖安装前请导出备份。"
+          tag_name: v13.2.${{ github.run_number }}
+          name: "观潮 v13.2.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
+          body: "观潮 v13.2.${{ github.run_number }} · 新增 23 个季度的公告日财报、现金流分析和现金质量模拟。定投可按月设限并记录实际支出，改进组合回测、搜索匹配、通知跳转和原生主题。后台刷新由 iOS 调度，退出后持续盯盘须另配电脑端与 Bark。未签名，覆盖安装前请导出备份。"
+          fail_on_unmatched_files: true
           files: |
-            GuanChao-v13.1.${{ github.run_number }}.ipa
+            titan_universe.db.gz
+            GuanChao-v13.2.${{ github.run_number }}.ipa
 
       - name: Auto-update 全能签 / AltStore Software Source (appstore.json)
         run: |
-          export APP_VER="13.1.${{ github.run_number }}"
+          export APP_VER="13.2.${{ github.run_number }}"
           export IPA_NAME="GuanChao-v${APP_VER}.ipa"
           export IPA_SIZE=$(stat -f%z "$IPA_NAME")
           export ISO_DATE=$(TZ=Asia/Shanghai date +"%Y-%m-%dT%H:%M:%S+08:00")
@@ -237,10 +227,10 @@ jobs:
           sz = int(os.environ["IPA_SIZE"])
           desc = (
               f"观潮 v{ver} · 量化与定投更新\n"
-              "1. 43 张表，新增沪深北日线、资金流、风险分位与指数样本详情。\n"
-              "2. 修订因子模拟、定投再平衡与成本计算，打卡需确认实际成交，可备份明细。\n"
-              "3. 预警增加系统诊断、已受理记录、5 秒锁屏测试。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n"
-              "4. 增加组合快搜与无障碍显示优化。安装前请先导出备份。"
+              "1. 44 张表，新增 123,627 条财报。F10 支持按报告期看滚动营收与盈利，量化增至 15 个因子、7 组策略。\n"
+              "2. 定投新增月度限额、剩余预算和成交明细，调整估值分位、缺月处理与历史模拟。\n"
+              "3. 修复预警点击跳转，改进旧行情过滤与通知诊断。后台由 iOS 调度，退出后盯盘另需电脑与 Bark。\n"
+              "4. 修复近似代码错价，优化搜索、首页和深浅色主题。安装前请先导出备份。"
           )
           source = {
               "name": "观潮 · 官方专属软件源",
@@ -297,7 +287,7 @@ jobs:
           git checkout -- project.yml LiquidityRadar/Info.plist || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add appstore.json
+          git add appstore.json db_manifest.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: update appstore.json to v${APP_VER} [skip ci]"
             git pull --rebase --autostash origin main

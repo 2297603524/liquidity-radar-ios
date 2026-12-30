@@ -77,7 +77,11 @@ struct OmniSearchEntry: Identifiable, Hashable {
     var badgeMetric: String = ""
     var badgeTone: Int = 0        // 1=红/强, 2=绿/低估, -1=警示, 0=中性
 
+    // 央行、日历卡片只有关联资产，并没有自己的行情代码。
+    var isRelatedRecord: Bool { kind == .catalog && (id.hasPrefix("cbk:") || id.hasPrefix("cal:")) }
+
     var watchItem: UniversalWatchItem? {
+        guard !isRelatedRecord else { return nil }
         switch kind {
         case .catalog:
             return UniversalWatchItem(kind: .catalog, key: symbol, title: name, subtitle: subtitle, market: "MACRO", currency: currency)
@@ -183,19 +187,39 @@ enum PinyinHelper {
 
     static func normalized(_ raw: String) -> String {
         let folded = raw.folding(options: [.widthInsensitive, .diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).lowercased()
-        return folded.split(whereSeparator: { $0.isWhitespace || "，,、；;".contains($0) }).map { word in
-            let t = String(word).trimmingCharacters(in: CharacterSet(charactersIn: "$＄"))
-            let parts = t.split(separator: ".")
-            if parts.count == 2, parts[0].count == 6, parts[0].allSatisfy(\.isNumber),
-               ["sh","sz","bj","ss"].contains(String(parts[1])) {
-                return (parts[1] == "ss" ? "sh" : String(parts[1])) + String(parts[0])
+        return folded.split(whereSeparator: { $0.isWhitespace || "，,、；;".contains($0) })
+            .map(normalizedWord).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private static func normalizedWord(_ word: Substring) -> String {
+        var t = String(word).trimmingCharacters(in: CharacterSet(charactersIn: "$＄"))
+        let exchange = t.split(separator: ":", maxSplits: 1)
+        if exchange.count == 2 {
+            switch exchange[0] {
+            case "nasdaq", "nyse", "amex", "us": t = String(exchange[1])
+            case "sh", "sse": t = "sh" + String(exchange[1])
+            case "sz", "szse": t = "sz" + String(exchange[1])
+            case "bj", "bse": t = "bj" + String(exchange[1])
+            case "hk", "hkex": t = "hk" + String(exchange[1])
+            default: break
             }
-            if t.hasPrefix("sh.") || t.hasPrefix("sz.") || t.hasPrefix("bj.") { return t.replacingOccurrences(of: ".", with: "") }
-            if t.hasSuffix(".hk"), let digits = parts.first, digits.count <= 5, digits.allSatisfy(\.isNumber) {
-                return "hk" + String(repeating: "0", count: 5-digits.count) + digits
+        }
+        if t.hasPrefix("hk") {
+            let digits = t.dropFirst(2).drop(while: { $0 == "." })
+            if (1...5).contains(digits.count), digits.allSatisfy(\.isNumber) {
+                return "hk" + String(repeating: "0", count: 5 - digits.count) + String(digits)
             }
-            return t.hasSuffix(".us") ? String(t.dropLast(3)) : t
-        }.filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        let parts = t.split(separator: ".")
+        if parts.count == 2, parts[0].count == 6, parts[0].allSatisfy(\.isNumber),
+           ["sh","sz","bj","ss"].contains(String(parts[1])) {
+            return (parts[1] == "ss" ? "sh" : String(parts[1])) + String(parts[0])
+        }
+        if t.hasPrefix("sh.") || t.hasPrefix("sz.") || t.hasPrefix("bj.") { return t.replacingOccurrences(of: ".", with: "") }
+        if t.hasSuffix(".hk"), let digits = parts.first, digits.count <= 5, digits.allSatisfy(\.isNumber) {
+            return "hk" + String(repeating: "0", count: 5 - digits.count) + String(digits)
+        }
+        return t.hasSuffix(".us") ? String(t.dropLast(3)) : t
     }
 
     /// 快捷匹配：用于各页面本地过滤框（支持中文、代码、多音字首字母、全拼与空格分词）
@@ -233,7 +257,35 @@ final class PinyinSearchEngine {
         isBuilt = false
         staticEntries = []
     }
-    private var staticEntries: [OmniSearchEntry] = []
+    // 在后台构建时统一归一化；每次键入只读字符串和首字母切片。
+    private struct IndexedEntry {
+        let entry: OmniSearchEntry
+        let code: String
+        let symbol: String
+        let name: String
+        let subtitle: String
+        let initials: [Substring]
+        let aliases: String
+        let badge: String
+
+        init(_ entry: OmniSearchEntry) {
+            self.entry = entry
+            code = entry.code.lowercased()
+            symbol = entry.symbol.lowercased()
+            name = entry.name.lowercased()
+            subtitle = entry.subtitle.lowercased()
+            initials = entry.initials.split(separator: " ")
+            aliases = " " + entry.aliases.lowercased() + " "
+            badge = entry.badgeMetric.lowercased()
+        }
+
+        func contains(_ token: String) -> Bool {
+            name.contains(token) || code.contains(token) || symbol.contains(token)
+                || entry.initials.contains(token) || entry.fullPinyin.contains(token)
+                || aliases.contains(token) || subtitle.contains(token) || badge.contains(token)
+        }
+    }
+    private var staticEntries: [IndexedEntry] = []
     private var isBuilt: Bool = false
 
     private init() {}
@@ -246,7 +298,7 @@ final class PinyinSearchEngine {
         "natgas": "ng trq tianranqi gas",
         "copper": "cu hg tong comex copper",
         "sh000001": "szzs shangzheng dapan 000001",
-        "hs300": "hs300 hushen300 000300 300",
+        "hs300": "hs300 hushen300 000300 sh000300 300",
         "sh000510": "zza500 a500 000510",
         "sh000016": "sz50 shangzheng50 000016",
         "sz399001": "szcz shencheng 399001",
@@ -280,7 +332,7 @@ final class PinyinSearchEngine {
         "sz399975", "sz399986", "sh000819", "hkHSI", "hkHSTECH", "nasdaq", "usINX", "usDJI"
     ]
 
-    /// 确保全库拼音索引已构建（后台调用，约 60–90ms 一次性完成，后续搜索 < 3ms）
+    /// 同时到达的后台搜索共用一份索引。
     func ensureIndexBuilt() {
         buildLock.lock(); defer { buildLock.unlock() }
         lock.lock()
@@ -342,7 +394,7 @@ final class PinyinSearchEngine {
                 weightMetric: Double(u.trendScore) + 300,
                 initials: ini,
                 fullPinyin: full,
-                aliases: "\(u.symbol.lowercased()) \(u.sector.lowercased())",
+                aliases: "\(u.symbol.lowercased()) \(u.sector.lowercased())" + (u.market == "US" ? " us\(u.symbol.lowercased())" : ""),
                 extraTargetSymbol: "",
                 extraTargetName: ""
             ))
@@ -350,12 +402,12 @@ final class PinyinSearchEngine {
 
         // 3. 5,504 只全市场 A 股（融合量化因子与深度 Alpha 标签）
         let deepMap: [String: (ind: String, f: Int, rank: Int, tags: String, cb: String)] = Dictionary(
-            UniverseDB.shared.queryQuantDeepRadar(preset: "全部", query: "", minFScore: 0, maxIndustryPePct: 100, minSmartMoney: 0, onlySafe: false, sortBy: "alpha", limit: 6000)
+            UniverseDB.shared.queryQuantDeepRadar(preset: "全部", query: "", minFScore: 0, maxIndustryPePct: 100, minSmartMoney: 0, onlySafe: false, sortBy: "alpha", limit: 20000)
                 .map { ($0.code, ($0.industry, $0.piotroskiF, $0.alphaRank, $0.catalystTags, $0.cbondName)) },
             uniquingKeysWith: { first, _ in first }
         )
         let riskMap = UniverseDB.shared.riskObservations()
-        for st in UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: .mktcapDesc, limit: 6000) {
+        for st in UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: .mktcapDesc, limit: 20000) {
             let (ini, full) = PinyinHelper.initialsAndFull(st.name)
             let dm = deepMap[st.code]
             var signals: [String] = []
@@ -395,7 +447,7 @@ final class PinyinSearchEngine {
         }
 
         // 4. 2,041 只场内 ETF / LOF
-        for fn in UniverseDB.shared.queryCNFunds(query: "", limit: 2200) {
+        for fn in UniverseDB.shared.queryCNFunds(query: "", limit: 10000) {
             let (ini, full) = PinyinHelper.initialsAndFull(fn.name)
             built.append(OmniSearchEntry(
                 id: "etf:\(fn.symbol)",
@@ -565,8 +617,9 @@ final class PinyinSearchEngine {
             ))
         }
 
+        let index = built.map(IndexedEntry.init)
         lock.lock()
-        staticEntries = built
+        staticEntries = index
         isBuilt = true
         lock.unlock()
     }
@@ -575,13 +628,14 @@ final class PinyinSearchEngine {
         guard !query.isEmpty else { return [] }
         try? await Task.sleep(nanoseconds: 90_000_000)
         guard !Task.isCancelled else { return [] }
-        return await Task.detached(priority: .userInitiated) {
-            self.search(query: query, evaItems: evaItems, tradableOnly: historical, limit: 80).filter { item in
-                guard historical else { return item.watchItem != nil }
-                if item.kind == .catalog { return FullHistoryKlineLoader.tencentSymbol(forCatalogId: item.symbol) != nil }
-                return item.kind != .cbond
-            }
-        }.value
+        let worker = Task.detached(priority: .userInitiated) {
+            self.searchWithCounts(query: query, evaItems: evaItems, tradableOnly: historical, limit: 80, selectionOnly: true).entries
+        }
+        return await withTaskCancellationHandler(operation: {
+            await worker.value
+        }, onCancel: {
+            worker.cancel()
+        })
     }
 
     /// 顶级金融软件级多维度相关性搜索（支持量化语义意图如"低估/冰点/双低/F8/领涨/反转" + 分类命中计数）
@@ -590,7 +644,8 @@ final class PinyinSearchEngine {
         category: OmniSearchCategory = .all,
         evaItems: [EvaItem] = [],
         tradableOnly: Bool = false,
-        limit: Int = 60
+        limit: Int = 60,
+        selectionOnly: Bool = false
     ) -> (entries: [OmniSearchEntry], counts: [OmniSearchCategory: Int]) {
         let q = PinyinHelper.normalized(query)
         guard !q.isEmpty && limit > 0 else { return ([], [:]) }
@@ -599,13 +654,15 @@ final class PinyinSearchEngine {
         lock.lock()
         let pool = staticEntries
         lock.unlock()
-        var valuations: [OmniSearchEntry] = []
+        var valuations: [IndexedEntry] = []
+        valuations.reserveCapacity(evaItems.count)
 
         if !tradableOnly {
             for ev in evaItems {
                 let (ini, full) = PinyinHelper.initialsAndFull(ev.name)
                 let rep = ValuationDCAEngine.analyze(item: ev, snapshot: nil)
-                valuations.append(OmniSearchEntry(
+                if Task.isCancelled { return ([], [:]) }
+                let entry = OmniSearchEntry(
                     id: "eva:\(ev.code)",
                     kind: .valuation,
                     category: .valuation,
@@ -625,19 +682,20 @@ final class PinyinSearchEngine {
                     extraTargetName: "",
                     badgeMetric: "\(Fmt.num(rep.temperature, digits: 0))° \(rep.stage.title)",
                     badgeTone: rep.temperature < 30 ? 2 : (rep.temperature > 75 ? -1 : 0)
-                ))
+                )
+                valuations.append(IndexedEntry(entry))
             }
         }
 
         // 自然语义量化意图扩展词
         let semanticBoost: [String] = {
-            if q.contains("冰点") || q.contains("低估") { return ["低估", "冰点"] }
-            if q.contains("双低") { return ["双低"] }
-            if q.contains("高股息") || q.contains("红利") { return ["高息", "分红", "红利"] }
-            if q.contains("北向") { return ["北向"] }
-            if q.contains("回购") { return ["回购"] }
-            if q.contains("领涨") { return ["领涨主升"] }
-            if q.contains("反转") { return ["筑底反转"] }
+            if q == "冰点" || q == "低估" { return ["低估", "冰点"] }
+            if q == "双低" { return ["双低"] }
+            if q == "高股息" || q == "红利" { return ["高息", "分红", "红利"] }
+            if q == "北向" { return ["北向"] }
+            if q == "回购" { return ["回购"] }
+            if q == "领涨" { return ["领涨主升"] }
+            if q == "反转" { return ["筑底反转"] }
             if q == "f9" || q == "f8" { return ["f-\(q.suffix(1))", q] }
             return []
         }()
@@ -646,41 +704,50 @@ final class PinyinSearchEngine {
         allScored.reserveCapacity(160)
         let tokens = q.split(separator: " ").map(String.init)
         let isMulti = tokens.count > 1
+        let codeOnly = q.utf8.allSatisfy { (48...57).contains($0) }
 
         let fuzzy = (2...6).contains(q.count) && q.utf8.allSatisfy { (97...122).contains($0) }
-        for entry in [pool, valuations].joined() {
+        let aliasWord = " \(q) "
+        let hkSymbol = codeOnly && (4...5).contains(q.count) ? "hk" + String(repeating: "0", count: 5 - q.count) + q : ""
+        for record in [pool, valuations].joined() {
+            let entry = record.entry
             if Task.isCancelled { return ([], [:]) }
-            if tradableOnly {
-                if entry.kind == .chapter || entry.kind == .crisis || entry.kind == .industry || entry.kind == .valuation {
-                    continue
-                }
+            if tradableOnly || selectionOnly {
+                if entry.kind == .chapter || entry.kind == .crisis || entry.isRelatedRecord { continue }
+                if tradableOnly && (entry.kind == .industry || entry.kind == .valuation) { continue }
+                if selectionOnly && entry.kind == .cbond { continue }
             }
 
-            let codeLow = entry.code.lowercased()
-            let symLow = entry.symbol.lowercased()
-            let nameLow = entry.name.lowercased()
-            let subLow = entry.subtitle.lowercased()
-            let iniTokens = entry.initials.split(separator: " ")
+            let codeLow = record.code
+            let symLow = record.symbol
+            let nameLow = record.name
+            let subLow = record.subtitle
+            let iniTokens = record.initials
 
             var baseScore = 0.0
             if isMulti {
-                let hay = "\(nameLow) \(codeLow) \(symLow) \(entry.initials) \(entry.fullPinyin) \(entry.aliases) \(subLow) \(entry.badgeMetric.lowercased())"
-                if tokens.allSatisfy({ hay.contains($0) || ($0 == "高股息" && hay.contains("红利")) }) {
+                if tokens.allSatisfy({ record.contains($0) || ($0 == "高股息" && record.contains("红利")) }) {
                     baseScore = 880.0
                 }
-            } else if codeLow == q || symLow == q {
+            } else if !entry.isRelatedRecord && (codeLow == q || symLow == q || (!hkSymbol.isEmpty && symLow == hkSymbol) || (q == "sh000300" && symLow == "hs300")) {
                 baseScore = 1200
             } else if nameLow == q {
                 baseScore = 1150
+            } else if entry.fullPinyin == q {
+                baseScore = 1100
+            } else if entry.category == .index && codeOnly && q.count == 6 && symLow.hasSuffix(q) {
+                baseScore = 1090
+            } else if entry.category == .index && record.aliases.contains(aliasWord) {
+                baseScore = 1080
             } else if iniTokens.contains(where: { $0 == q }) {
                 baseScore = 1050
             } else if iniTokens.contains(where: { $0.hasPrefix(q) }) {
                 baseScore = 920
             } else if nameLow.hasPrefix(q) {
                 baseScore = 880
-            } else if codeLow.hasPrefix(q) || symLow.hasPrefix(q) {
+            } else if !entry.isRelatedRecord && (codeLow.hasPrefix(q) || symLow.hasPrefix(q)) {
                 baseScore = 840
-            } else if entry.aliases.split(separator: " ").contains(where: { $0 == q }) {
+            } else if record.aliases.contains(aliasWord) {
                 baseScore = 820
             } else if entry.fullPinyin.hasPrefix(q) {
                 baseScore = 760
@@ -690,13 +757,12 @@ final class PinyinSearchEngine {
                 baseScore = 660
             } else if codeLow.contains(q) || symLow.contains(q) {
                 baseScore = 620
-            } else if entry.fullPinyin.contains(q) || entry.aliases.contains(q) {
+            } else if entry.fullPinyin.contains(q) || record.aliases.contains(q) {
                 baseScore = 560
-            } else if subLow.contains(q) {
+            } else if !codeOnly && subLow.contains(q) {
                 baseScore = 420
             } else if !semanticBoost.isEmpty {
-                let hay = "\(entry.aliases) \(entry.badgeMetric.lowercased()) \(subLow)"
-                if semanticBoost.contains(where: { hay.contains($0) }) {
+                if semanticBoost.contains(where: { record.aliases.contains($0) || record.badge.contains($0) || subLow.contains($0) }) {
                     baseScore = 600
                 }
             } else if fuzzy && iniTokens.contains(where: { PinyinHelper.isSubsequence(q, in: String($0)) }) {
@@ -704,8 +770,11 @@ final class PinyinSearchEngine {
             }
 
             if baseScore > 0 {
+                if selectionOnly && tradableOnly && entry.kind == .catalog &&
+                    FullHistoryKlineLoader.tencentSymbol(forCatalogId: entry.symbol) == nil { continue }
                 let primary = entry.kind == .stock || entry.kind == .etf
-                let total = baseScore + (primary ? 10.0 : 0.0) + min(999.0, max(0, entry.weightMetric)) * 0.01
+                let weight = entry.weightMetric.isFinite ? min(999.0, max(0, entry.weightMetric)) : 0
+                let total = baseScore + (primary ? 10.0 : 0.0) + weight * 0.01
                 allScored.append((total, entry))
             }
         }
@@ -717,18 +786,18 @@ final class PinyinSearchEngine {
         for (_, item) in allScored {
             let instrument = item.kind == .etf || item.kind == .stock || item.kind == .flagship
             let group = instrument ? "security" : item.kind.rawValue
-            let dedup = (item.id.hasPrefix("cbk:") || item.id.hasPrefix("cal:")) ? item.id : "\(group)|\(item.symbol.lowercased())"
+            let dedup = item.isRelatedRecord ? item.id : "\(group)|\(item.symbol.lowercased())"
             let categoryKey = item.category.rawValue + "|" + dedup
             if seenKey.insert(categoryKey).inserted {
                 counts[item.category, default: 0] += 1
-                if category == item.category { allUnique.append(item) }
+                if category == item.category && allUnique.count < limit { allUnique.append(item) }
             }
             if seenKey.insert(dedup).inserted {
                 counts[.all, default: 0] += 1
-                if category == .all { allUnique.append(item) }
+                if category == .all && allUnique.count < limit { allUnique.append(item) }
             }
         }
-        return (Array(allUnique.prefix(limit)), counts)
+        return (allUnique, counts)
     }
 
     func search(

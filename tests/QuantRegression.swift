@@ -4,6 +4,23 @@ func verifyQuant(_ sample: [OHLCVBar]) {
     precondition(PinyinHelper.normalized(" ６００５１９．ＳＨ，银行  ") == "sh600519 银行")
     precondition(PinyinHelper.normalized("700.HK") == "hk00700")
     precondition(PinyinHelper.normalized("ＡＡＰＬ.US") == "aapl")
+    precondition(DCACheck.solveXIRR(cashFlows: [(0,-100), (0,100)]) == nil)
+    for (end, expected) in [(110.0,10.0), (5.0,-95.0), (500.0,400.0)] {
+        guard let rate = DCACheck.solveXIRR(cashFlows: [(10,-100), (375.25,end)]) else { fatalError("Missing XIRR") }
+        precondition(abs(rate - expected) < 1e-5)
+    }
+    let tied = (1...6).map { TimePoint(dateStr: "2026-01-0\($0)", value: 8) }
+    let ranks = DCACheck.valuationHistory(tied + [TimePoint(dateStr: "2026-01-06", value: 8), TimePoint(dateStr: "2026-03-01", value: 16)],
+        on: ["2026-01-05", "2026-01-06", "2026-02-20", "2026-02-21", "2026-03-01"])
+    precondition(ranks[0]?.rank == nil && ranks[1]?.rank == 50 && ranks[2]?.rank == 50 && ranks[3] == nil)
+    precondition(abs((ranks[4]?.rank ?? -1) - 650.0/7.0) < 1e-7)
+    let delayed = DCACheck.valuationHistory([TimePoint(dateStr: "2026-01", value: 20)], on: ["2026-01-31", "2026-02-01"])
+    precondition(delayed[0] == nil && delayed[1]?.value == 20)
+    let validLimit = UserDataVault.shared.parseImportJSON("{\"monthlyDCALimit\":2500.50}")
+    guard case .success(let restored) = validLimit, restored.monthlyDCALimit == 2500.5 else { fatalError("DCA limit lost") }
+    for raw in ["{\"monthlyDCALimit\":-1}", "{\"monthlyDCALimit\":\"bad\"}"] {
+        if case .success = UserDataVault.shared.parseImportJSON(raw) { fatalError("Malformed DCA limit accepted") }
+    }
     var plan = DCAPlanItem(code: "SH000300", name: "沪深300", baseMonthlyAmount: 1200, lastExecutedDate: "2026-12-14")
     precondition(PlanCalendar.completed(plan, today: "2026-12-31"))
     precondition(!PlanCalendar.completed(plan, today: "2027-01-01"))

@@ -1154,7 +1154,7 @@ struct MyDCAExecutionPlanCard: View {
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text("我的定投作战计划 (\(planStore.plans.count)只)")
                             .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                        Text(planStore.plans.isEmpty ? "点上方「采纳组合」或单指数页添加持久化定投清单" : "各计划本期尚未打卡合计 ¥\(Fmt.num(calc.totalSuggested, digits: 0))")
+                        Text(planStore.plans.isEmpty ? "点上方「采纳组合」或单指数页添加持久化定投清单" : "各计划本期尚未打卡合计 ¥\(Fmt.num(calc.totalSuggested, digits: 2))")
                             .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(planStore.plans.isEmpty ? theme.inkMuted : theme.rawGreen)
                     }
                     Spacer()
@@ -1162,14 +1162,26 @@ struct MyDCAExecutionPlanCard: View {
                 }
             }.buttonStyle(.plain)
 
-            if expanded && !planStore.plans.isEmpty {
+            if expanded && (!planStore.plans.isEmpty || !planStore.records.isEmpty) {
+                DCAMonthlyBudgetSummary(planStore: planStore)
+                ForEach(planStore.plans.filter { !$0.enabled }) { paused in
+                    HStack {
+                        Text(paused.name).font(.subheadline)
+                        Text("已暂停").font(.caption).foregroundStyle(theme.inkMuted)
+                        Spacer()
+                        Button("恢复") { planStore.togglePlan(id: paused.id) }
+                        Button("移除", role: .destructive) { pendingRemoval = paused }
+                    }.buttonStyle(.borderless).font(.subheadline)
+                }
+            }
+            if expanded && !calc.items.isEmpty {
                 HStack(spacing: 8) {
                     Text("估值日 \(eva.date) · 仅记账，不自动交易")
                         .font(.caption).foregroundStyle(theme.inkSecondary)
                     Spacer()
                     Button {
                         RadarHaptics.light()
-                        store.generateDCAPlanAlerts(plans: planStore.plans)
+                        store.generateDCAPlanAlerts(plans: planStore.plans.filter(\.enabled))
                     } label: {
                         Label("设温度预警", systemImage: "bell.badge.plus")
                             .font(.system(size: 10.5, weight: .bold)).foregroundStyle(theme.rawRed)
@@ -1201,27 +1213,28 @@ struct MyDCAExecutionPlanCard: View {
                             Spacer(minLength: 4)
 
                             VStack(alignment: .trailing, spacing: 3) {
-                                Text(row.suggested <= 0 ? (row.stageTitle == "待估值" ? "数据待更新" : "暂停新增") : "¥\(Fmt.num(row.suggested, digits: 0))")
+                                Text(todayDone ? "本期已投" : executionLabel(amount: row.suggested, stage: row.stageTitle))
                                     .font(.system(size: 13, weight: .heavy, design: .monospaced)).foregroundStyle(col)
                                 HStack(spacing: 5) {
-                                    if row.suggested > 0 {
+                                    if !todayDone && row.stageTitle != "待估值" {
                                         Button {
                                             RadarHaptics.medium()
                                             draft = ExecutionDraft(plan: row.plan, amount: row.suggested, temp: row.temp, multiplier: row.mult)
                                         } label: {
-                                            Text(todayDone ? "本期已投" : "打卡")
+                                            Text(row.suggested > 0 ? "打卡" : "补记成交")
                                                 .font(.system(size: 10, weight: .bold))
                                                 .foregroundStyle(todayDone ? theme.inkMuted : theme.onAccent)
-                                                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                                                .padding(.horizontal, 10).padding(.vertical, 7)
                                                 .background(Capsule().fill(todayDone ? theme.cardSecondary : theme.rawGreen))
                                         }.buttonStyle(.plain).disabled(todayDone)
                                     }
-                                    Button {
-                                        RadarHaptics.light()
-                                        pendingRemoval = row.plan
+                                    Menu {
+                                        PlanParameterMenus(plan: row.plan, planStore: planStore)
+                                        Button("暂停计划") { planStore.togglePlan(id: row.plan.id) }
+                                        Button("移除计划", role: .destructive) { pendingRemoval = row.plan }
                                     } label: {
-                                        Image(systemName: "trash").font(.system(size: 10.5)).foregroundStyle(theme.rawRed.opacity(0.8))
-                                    }.buttonStyle(.plain)
+                                        Image(systemName: "ellipsis.circle").font(.title3).frame(width: 34, height: 36)
+                                    }.accessibilityLabel("管理\(row.plan.name)定投计划")
                                 }
                             }
                         }
@@ -1245,6 +1258,90 @@ struct MyDCAExecutionPlanCard: View {
                 if saved { store.showToast(sync ? "已记录成交并同步持仓" : "已记入定投账本") }
                 return saved
             }
+        }
+    }
+
+    private func executionLabel(amount: Double, stage: String) -> String {
+        if stage == "待估值" { return "数据待更新" }
+        if stage == "预算调整" {
+            return amount > 0 ? "限额后 ¥\(Fmt.num(amount, digits: 2))" : "预算不足"
+        }
+        return amount > 0 ? "¥\(Fmt.num(amount, digits: 2))" : "暂停新增"
+    }
+}
+
+private struct PlanParameterMenus: View {
+    let plan: DCAPlanItem
+    @ObservedObject var planStore: DCAPlanStore
+
+    var body: some View {
+        Menu("周期 · \(plan.frequencyRaw)") {
+            ForEach(DCAFrequency.allCases) { frequency in
+                Button(frequency.rawValue) { update(frequency: frequency.rawValue) }
+            }
+        }
+        Menu("偏好 · \(plan.riskProfileRaw)") {
+            ForEach(DCARiskProfile.allCases) { risk in
+                Button(risk.rawValue) { update(risk: risk.rawValue) }
+            }
+        }
+    }
+
+    private func update(frequency: String? = nil, risk: String? = nil) {
+        planStore.addOrUpdatePlan(code: plan.code, name: plan.name, etfSymbol: plan.etfSymbol,
+            baseMonthlyAmount: plan.baseMonthlyAmount, frequencyRaw: frequency ?? plan.frequencyRaw,
+            riskProfileRaw: risk ?? plan.riskProfileRaw, paydayDay: plan.paydayDay)
+    }
+}
+
+private struct DCAMonthlyBudgetSummary: View {
+    @ObservedObject var planStore: DCAPlanStore
+    @Environment(\.radarTheme) private var theme
+    @State private var draft = ""
+    @State private var editing = false
+
+    var body: some View {
+        let spent = planStore.spentThisMonth
+        let limit = planStore.monthlyLimit
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("本月已投 ¥\(Fmt.num(spent, digits: 2))").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button(limit > 0 ? "调整月限额" : "设月限额") {
+                    draft = limit > 0 ? String(format: "%.2f", limit) : ""
+                    editing = true
+                }.font(.subheadline)
+            }
+            if limit > 0 {
+                ProgressView(value: min(1, max(0, spent / limit))).tint(spent > limit ? theme.orange : theme.accent)
+                Text("月限额 ¥\(Fmt.num(limit, digits: 2)) · \(spent > limit ? "已超" : "剩余") ¥\(Fmt.num(abs(limit - spent), digits: 2))")
+                    .monospacedDigit()
+                Text("按北京时间自然月汇总实际投入。未打卡计划超出余额时按比例缩减，本月后续各周不预留。").foregroundStyle(theme.inkSecondary)
+            }
+            if !planStore.records.isEmpty {
+                DisclosureGroup("最近打卡") {
+                    ForEach(Array(planStore.records.prefix(10))) { item in
+                        HStack {
+                            Text(item.date).monospacedDigit().foregroundStyle(theme.inkSecondary)
+                            Text(item.name)
+                            Spacer()
+                            Text("¥\(Fmt.num(item.amount, digits: 2))").monospacedDigit()
+                        }.padding(.vertical, 3)
+                    }
+                }
+            }
+        }
+        .font(.caption)
+        .padding(10)
+        .liquidGlassInset(cornerRadius: 10)
+        .alert("每月投入限额", isPresented: $editing) {
+            TextField("输入金额（元）", text: $draft).keyboardType(.decimalPad)
+            Button("保存") { if let value = Double(draft) { planStore.setMonthlyLimit(value) } }
+                .disabled(!(0.01...1e10).contains(Double(draft) ?? 0))
+            if limit > 0 { Button("取消限额", role: .destructive) { planStore.setMonthlyLimit(0) } }
+            Button("返回", role: .cancel) {}
+        } message: {
+            Text("仅影响本机定投金额建议。仍可按真实成交额记账。")
         }
     }
 }
@@ -1272,7 +1369,7 @@ private struct ExecutionForm: View {
         NavigationStack {
             Form {
                 Section("确认已成交的金额") {
-                    LabeledContent("本期参考", value: "¥\(Fmt.num(draft.amount, digits: 0))")
+                    LabeledContent("本期参考", value: "¥\(Fmt.num(draft.amount, digits: 2))")
                     if !draft.plan.etfSymbol.isEmpty {
                         Toggle("同步 \(draft.plan.etfSymbol) 持仓", isOn: $sync)
                     }
@@ -1283,7 +1380,9 @@ private struct ExecutionForm: View {
                         TextField("实际投入金额（元）", text: $cash).keyboardType(.decimalPad)
                     }
                     LabeledContent("入账合计", value: "¥\(Fmt.num(amount, digits: 2))")
-                    if amount > draft.amount { Text("本次超出参考金额，请核对。").foregroundStyle(.orange) }
+                    if let remaining = DCAPlanStore.shared.remainingThisMonth, amount > remaining + 0.00001 {
+                        Text("超出本月剩余额度 ¥\(Fmt.num(remaining, digits: 2))。如已成交，请按实际金额记账。").foregroundStyle(.orange)
+                    } else if amount > draft.amount { Text("本次超出参考金额，请核对。").foregroundStyle(.orange) }
                 }
                 Section("每期仅记录一次，不会向券商下单") {
                     Button("确认打卡") {

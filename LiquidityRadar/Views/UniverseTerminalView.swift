@@ -853,6 +853,7 @@ struct UniverseStockDetailView: View {
                         }.radarCard()
                     }
                 } else if cnTab == 1 {
+                    FilingHistoryPanel(symbol: symbol)
                     CNFinancialF10Section(offlineProfile: offlineProfile, financials: f10Bundle.financials, isLoading: isLoadingF10)
                 } else if cnTab == 2 {
                     CNShareholdersF10Section(offlineProfile: offlineProfile, freeHolders: f10Bundle.freeHolders, freeHolderDate: f10Bundle.freeHolderDate, holderTrend: f10Bundle.holderTrend, isLoading: isLoadingF10)

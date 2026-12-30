@@ -2,7 +2,7 @@ name: Weekly Auto-Refresh Offline SQLite Universe DB
 
 on:
   schedule:
-    # 每周六 北京时间 09:00 自动增量刷新 279MB+ 全市场离线数据库并发布热更新包
+    # 每周六 北京时间 09:00 自动增量刷新离线数据库并发布热更新包
     - cron: '0 1 * * 6'
   workflow_dispatch:
 
@@ -16,7 +16,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Incrementally refresh 345MB SQLite DB
+      - name: Incrementally refresh SQLite DB
         run: python3 scripts/ci_weekly_db_refresh.py
 
       - name: Publish rolling db-latest Release Asset
@@ -24,7 +24,8 @@ jobs:
         with:
           tag_name: db-latest
           name: "观潮 · 全市场离线 SQLite 数据库热更新包"
-          body: "每周自动增量刷新的 345MB 全市场离线 SQLite 真库（34 表 / 7,859 标的 528 万+ K 线 / 5,504 A股多期财报与机构表），供 App 内一键免重签热更新。"
+          make_latest: "false"
+          body: "每周刷新行情与部分交易记录。财报、因子和风险研究按各自样本日期展示。"
           files: titan_universe.db.gz
 
       - name: Update db_manifest.json (skip IPA rebuild)

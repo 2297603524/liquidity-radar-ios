@@ -601,7 +601,7 @@ struct GlobalSearchSheet: View {
 
             if let wi = entry.watchItem {
                 HStack(spacing: 6) {
-                    if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || entry.kind == .catalog || entry.kind == .valuation {
+                    if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || (entry.kind == .catalog && !entry.isRelatedRecord) || entry.kind == .valuation {
                         Button {
                             RadarHaptics.light()
                             router.activeSheet = .createAlert(assetId: entry.symbol)
@@ -632,7 +632,7 @@ struct GlobalSearchSheet: View {
                     Label(store.isUniversalWatched(kind: wi.kind, key: wi.key) ? "移出自选" : "加入自选", systemImage: "star")
                 }
             }
-            if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || entry.kind == .catalog || entry.kind == .valuation {
+            if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || (entry.kind == .catalog && !entry.isRelatedRecord) || entry.kind == .valuation {
                 Button {
                     RadarHaptics.light()
                     router.activeSheet = .createAlert(assetId: entry.kind == .valuation ? entry.code : entry.symbol)
@@ -640,7 +640,7 @@ struct GlobalSearchSheet: View {
                     Label("新建智能预警", systemImage: "bell.badge")
                 }
             }
-            if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || entry.kind == .catalog {
+            if entry.kind == .stock || entry.kind == .etf || entry.kind == .flagship || (entry.kind == .catalog && !entry.isRelatedRecord) {
                 Button {
                     RadarHaptics.light()
                     router.dismissOverlaysAndPush(.strategyBacktest(symbol: entry.symbol, name: entry.name))
@@ -762,7 +762,8 @@ struct AlertCenterSheet: View {
     @State private var webhookFeedback: String = ""
 
     private var filteredAlerts: [PriceAlert] {
-        store.alerts.filter { alert in
+        guard filterTab == 1 || filterTab == 2 else { return store.alerts }
+        return store.alerts.filter { alert in
             let snap = store.alertCurrentSnapshot(for: alert)
             let hit = snap.isFresh && alert.isTriggered(
                 currentValue: snap.value,
@@ -818,7 +819,7 @@ struct AlertCenterSheet: View {
                     }
 
                     // 4 态分段筛选（含真实触发历史记录！）
-                    let hitsCnt = store.triggeredAlerts.count
+                    let hitsCnt = store.triggeredAlertCount
                     let activeCnt = store.alerts.filter(\.enabled).count
                     FluidSegmentedBar(
                         options: [
@@ -836,7 +837,7 @@ struct AlertCenterSheet: View {
                         RadarEmptyStateView(
                             icon: filterTab == 1 ? "checkmark.shield" : "bell.slash",
                             title: filterTab == 1 ? "当前暂无触发的预警" : "尚未设置预警规则",
-                            message: "支持为全市场 5,504 只 A 股、2,041 只 ETF、527 只全球资产、57 指数估值温度及量化评分设置手机通知预警。",
+                            message: "支持沪深北、港美股行情，以及有数据的估值、评分、RSI 与市场宽度。数据过期时暂停提醒。",
                             primaryTitle: "新建智能预警",
                             primaryAction: { activeSheet = .create },
                             secondaryTitle: store.alerts.isEmpty ? "恢复推荐宏观预警" : nil,
@@ -918,7 +919,7 @@ struct AlertCenterSheet: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("全市场实时盯盘预警引擎").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+                    Text("预警与手机通知").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
                     Text("监控 \(activeCnt) 条 · 已触发 \(hits) 条 · 上次核验 \(store.lastAlertCheckAt.map { FastDateFmt.hms($0) } ?? "待检测")")
                         .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                 }
@@ -1031,7 +1032,7 @@ struct AlertCenterSheet: View {
                         }
                     )).font(.system(size: 12.5, weight: .medium)).tint(theme.accent)
 
-                    Toggle("工作日 14:40 尾盘定投窗口提醒", isOn: Binding(
+                    Toggle("周一至周五 14:40 尾盘定投（含节假日）", isOn: Binding(
                         get: { store.alertPrefs.dcaWindowEnabled },
                         set: { val in
                             var n = store.alertPrefs; n.dcaWindowEnabled = val
@@ -1040,7 +1041,7 @@ struct AlertCenterSheet: View {
                         }
                     )).font(.system(size: 12.5, weight: .medium)).tint(theme.accent)
 
-                    Toggle("工作日 15:10 收盘复盘提醒", isOn: Binding(
+                    Toggle("周一至周五 15:10 收盘复盘（含节假日）", isOn: Binding(
                         get: { store.alertPrefs.closeRecapEnabled },
                         set: { val in
                             var n = store.alertPrefs; n.closeRecapEnabled = val
@@ -1061,9 +1062,15 @@ struct AlertCenterSheet: View {
                 Divider().overlay(theme.hairline)
 
                 VStack(alignment: .leading, spacing: 7) {
-                    ShareLink(item: store.exportMonitorRules()) {
-                        Label("导出独立盯盘规则", systemImage: "square.and.arrow.up")
-                    }.font(.subheadline)
+                    let exported = store.exportMonitorRules()
+                    if exported.isEmpty {
+                        Text("添加并启用沪深北价格或涨跌幅预警后，可导出盯盘规则。")
+                            .font(.subheadline).foregroundStyle(theme.inkSecondary)
+                    } else {
+                        ShareLink(item: exported) {
+                            Label("导出独立盯盘规则", systemImage: "square.and.arrow.up")
+                        }.font(.subheadline)
+                    }
                     Text("仅含已启用的沪深北价格和涨跌幅条件。需在常开电脑配置观潮监控程序与 Bark，修改规则后重新导出。不包含持仓、备注或密钥。")
                         .font(.caption).foregroundStyle(theme.inkSecondary)
                     Text("App 内触发后转发到 Bark、飞书、钉钉或企微")
@@ -1162,7 +1169,9 @@ struct AlertCenterSheet: View {
                     Button {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            if rec.market == "EVA" {
+                            if rec.market == "REGIME" || rec.symbol == "all_a_breadth" {
+                                router.push(.aShareDeepHub(initialTab: 0))
+                            } else if rec.market == "EVA" {
                                 router.push(.valuationDetail(code: rec.assetId))
                             } else {
                                 router.openSmartAsset(id: rec.symbol.isEmpty ? rec.assetId : rec.symbol)
@@ -1210,6 +1219,8 @@ struct AlertCenterSheet: View {
         let hit = snap.isFresh && rawHit
         let statusCol: Color = hit ? theme.rawRed : (snap.isFresh ? (alert.enabled ? theme.rawGreen : theme.inkMuted) : theme.orange)
         let condUnit = alert.condition.displayUnit(defaultUnit: alert.unit)
+        let shownThreshold = alert.condition == .pctDown ? -abs(alert.threshold) : alert.threshold
+        let thresholdDigits = alert.condition.isQuantCondition ? 0 : (alert.market == "ETF" ? 3 : 2)
 
         let (gapText, progressRatio): (String, Double) = {
             if !snap.isFresh {
@@ -1264,7 +1275,7 @@ struct AlertCenterSheet: View {
             if alert.condition.isQuantCondition { return "评分 \(Fmt.num(snap.quantScore, digits: 0))分" }
             if alert.condition.isRsiCondition { return "RSI(14) \(Fmt.num(snap.rsi14, digits: 1))" }
             if alert.condition.isRegimeCondition { return "全A宽度 \(Fmt.num(snap.marketBreadth, digits: 1))%" }
-            return "现值 \(Fmt.num(cur, digits: 2))\(alert.unit)"
+            return "现值 \(Fmt.num(cur, digits: alert.market == "ETF" ? 3 : 2))\(alert.unit)"
         }()
 
         return VStack(alignment: .leading, spacing: 9) {
@@ -1294,7 +1305,7 @@ struct AlertCenterSheet: View {
                                 .background(Capsule().fill(theme.rawRed))
                         }
                     }
-                    Text("条件：\(alert.condition.symbol) \(Fmt.num(alert.threshold, digits: (alert.condition.isQuantCondition || alert.condition.isRsiCondition) ? 0 : 2))\(condUnit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
+                    Text("条件：\(alert.condition.symbol) \(Fmt.num(shownThreshold, digits: thresholdDigits))\(condUnit)" + (alert.note.isEmpty ? "" : " · \(alert.note)"))
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(hit ? theme.rawRed : theme.accent)
                         .lineLimit(1)
@@ -1420,7 +1431,7 @@ struct CreateAlertSheet: View {
         _selectedUnit = State(initialValue: editingAlert?.unit ?? "")
         _selectedMarket = State(initialValue: editingAlert?.market ?? "MACRO")
         _condition = State(initialValue: editingAlert?.condition ?? .above)
-        _thresholdStr = State(initialValue: editingAlert.map { String(format: "%.2f", $0.threshold) } ?? "")
+        _thresholdStr = State(initialValue: editingAlert.map { String($0.threshold) } ?? "")
         _note = State(initialValue: editingAlert?.note ?? "")
         _enabled = State(initialValue: editingAlert?.enabled ?? true)
         _cooldownMinutes = State(initialValue: editingAlert?.cooldownMinutes ?? 240)
@@ -1433,6 +1444,8 @@ struct CreateAlertSheet: View {
         currentRsi14 = nil
         currentQuantScore = nil
         currentValue = nil
+        currentBreadth = nil
+        if !isEditing && (condition == .above || condition == .below) { thresholdStr = "" }
         if entry.kind == .valuation {
             selectedId = entry.code
             selectedSymbol = entry.code
@@ -1445,7 +1458,7 @@ struct CreateAlertSheet: View {
             selectedSymbol = entry.symbol
             selectedTitle = entry.name
             selectedMarket = entry.market
-            selectedUnit = entry.kind == .catalog ? entry.currency : entry.currency
+            selectedUnit = entry.currency
             if condition.isValuationCondition || condition.isRegimeCondition {
                 condition = .above
             }
@@ -1461,6 +1474,7 @@ struct CreateAlertSheet: View {
             let b = await Task.detached(priority: .userInitiated) {
                 UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first?.pctAboveMa20
             }.value
+            guard !Task.isCancelled, selectedSymbol == symbol else { return }
             selectedId = "all_a_breadth"
             selectedSymbol = "all_a_breadth"
             selectedTitle = "全A站上MA20宽度"
@@ -1476,7 +1490,7 @@ struct CreateAlertSheet: View {
         }
 
         // 1. 优先识别 57 只指数估值温度标的（ValuationDetailView / DCASimulatorView / Omni-Search 直达）
-        if (market == "EVA" || store.asset(for: symbol) == nil),
+        if (market == "EVA" || (!isEditing && market == "MACRO" && store.asset(for: symbol) == nil)),
            let evaItem = store.data?.eva.items.first(where: { $0.code.caseInsensitiveCompare(symbol) == .orderedSame }) {
             selectedId = evaItem.code
             selectedSymbol = evaItem.code
@@ -1485,7 +1499,7 @@ struct CreateAlertSheet: View {
             selectedUnit = "°"
             let rep = ValuationDCAEngine.analyze(item: evaItem, snapshot: store.data)
             currentValue = rep.temperature
-            currentQuantScore = Double(rep.totalScore)
+            currentQuantScore = nil
             if !isEditing {
                 condition = .valTempBelow
                 thresholdStr = rep.temperature > 30.0
@@ -1509,22 +1523,20 @@ struct CreateAlertSheet: View {
         }
         // 异步补全股票/ETF/全球标的名称、市场、币种、量化评分与 RSI(14)，绝不阻塞主线程
         let symCopy = symbol
+        let thresholdAtStart = thresholdStr
         let dbInfo = await Task.detached(priority: .userInitiated) { () -> (title: String, market: String, unit: String, price: Double?, quantScore: Double?, rsi14: Double?, breadth: Double?) in
-            let cleanCode = symCopy.lowercased()
-                .replacingOccurrences(of: "sh", with: "")
-                .replacingOccurrences(of: "sz", with: "")
-                .replacingOccurrences(of: "bj", with: "")
+            let cleanCode = String(symCopy.suffix(6))
             var qScore: Double? = nil
-            if let qd = UniverseDB.shared.fetchQuantDeep(code: cleanCode) {
+            if let qd = UniverseDB.shared.fetchQuantDeep(code: cleanCode), qd.symbol.caseInsensitiveCompare(symCopy) == .orderedSame || qd.code == symCopy {
                 qScore = qd.alphaScore
-            } else if let qf = UniverseDB.shared.fetchQuantFactor(code: cleanCode) {
+            } else if let qf = UniverseDB.shared.fetchQuantFactor(code: cleanCode), qf.symbol.caseInsensitiveCompare(symCopy) == .orderedSame || qf.code == symCopy {
                 qScore = Double(qf.compositeScore)
             }
             let rsiVal = UniverseDB.shared.fetchKlineBars(symbol: symCopy, limit: 60).rsiSeries(period: 14).last?.value
             let brVal = UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first?.pctAboveMa20
             if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: symCopy).first(where: { $0.symbol.caseInsensitiveCompare(symCopy) == .orderedSame }) {
                 let unit = (u.market == "US" || u.market == "CRYPTO") ? "$" : (u.market == "HK" ? "HK$" : "¥")
-                return (u.name, u.market, unit, u.price > 0 ? u.price : nil, qScore ?? Double(u.trendScore), rsiVal, brVal)
+                return (u.name, u.market, unit, u.price > 0 ? u.price : nil, qScore ?? (u.barsCount > 0 ? Double(u.trendScore) : nil), rsiVal, brVal)
             }
             if let st = UniverseDB.shared.queryCNStocks(query: symCopy, preset: .hotAmount, sort: .amountDesc, limit: 3).first(where: { $0.symbol.caseInsensitiveCompare(symCopy) == .orderedSame || $0.code == symCopy }) {
                 return (st.name, "CN", "¥", st.price > 0 ? st.price : nil, qScore, rsiVal, brVal)
@@ -1554,7 +1566,7 @@ struct CreateAlertSheet: View {
         } else if let dp = dbInfo.price, dp > 0 {
             currentValue = dp
         }
-        if !isEditing, let v = currentValue, !condition.isPctCondition && !condition.isValuationCondition && !condition.isQuantCondition && !condition.isRsiCondition && !condition.isRegimeCondition {
+        if !isEditing, thresholdStr == thresholdAtStart, let v = currentValue, !condition.isPctCondition && !condition.isValuationCondition && !condition.isQuantCondition && !condition.isRsiCondition && !condition.isRegimeCondition {
             thresholdStr = String(format: selectedMarket == "ETF" ? "%.3f" : "%.2f", v)
         }
     }
@@ -1567,7 +1579,7 @@ struct CreateAlertSheet: View {
         }
         guard let cur = currentValue, cur.isFinite else { return }
         let nextVal = pct == 0 ? cur : cur * (1.0 + pct)
-        thresholdStr = String(format: "%.2f", nextVal)
+        thresholdStr = String(format: selectedMarket == "ETF" ? "%.3f" : "%.2f", nextVal)
     }
 
     private var currentMetricLabelText: String {
@@ -1575,7 +1587,7 @@ struct CreateAlertSheet: View {
         if condition.isQuantCondition { return "当前量化分" }
         if condition.isRsiCondition { return "当前 RSI(14)" }
         if condition.isRegimeCondition { return "当前全A宽度" }
-        return "实时现值"
+        return "参考现值"
     }
 
     private var currentMetricValueText: String {
@@ -1591,7 +1603,40 @@ struct CreateAlertSheet: View {
         if condition.isRegimeCondition {
             return currentBreadth.map { "\(Fmt.num($0, digits: 1))%" } ?? "—"
         }
-        return Fmt.num(currentValue, digits: 2) + selectedUnit
+        return Fmt.num(currentValue, digits: selectedMarket == "ETF" ? 3 : 2) + selectedUnit
+    }
+
+    private var availableConditions: [AlertCondition] {
+        AlertCondition.allCases.filter { choice in
+            if choice.isRegimeCondition { return true }
+            if selectedMarket == "REGIME" { return false }
+            if selectedMarket == "EVA" { return choice.isValuationCondition }
+            return !choice.isValuationCondition
+        }
+    }
+
+    private var thresholdValue: Double? {
+        let normalized = thresholdStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(normalized), value.isFinite else { return nil }
+        return value
+    }
+
+    private var ruleWarning: String? {
+        guard !selectedId.isEmpty else { return "请先选择监控标的。" }
+        guard let value = thresholdValue else { return "请输入有效的触发阈值。" }
+        if condition.isValuationCondition != (selectedMarket == "EVA") { return "估值条件仅适用于估值指数，请切换标的或条件。" }
+        if condition.isRegimeCondition != (selectedMarket == "REGIME") { return "全 A 宽度使用独立规则，切换条件前请先选择其他标的。" }
+        if condition.isRsiCondition && currentRsi14 == nil { return "暂无该标的的 RSI 数据，请选择有日线记录的标的。" }
+        if condition.isQuantCondition && currentQuantScore == nil { return "暂无该标的的量化评分，请切换条件。" }
+        if condition.isValuationCondition || condition.isRegimeCondition || condition.isRsiCondition || condition.isQuantCondition {
+            if !(0...100).contains(value) { return "温度、评分、RSI 和宽度阈值须在 0 至 100 之间。" }
+        } else {
+            if selectedMarket == "CRYPTO" || selectedMarket == "FUT" { return "该市场未接入实时预警，请选择有数据的评分或 RSI 条件。" }
+            if condition.isPctCondition && value <= 0 { return "涨跌幅请填写大于零的幅度，方向由触发条件决定。" }
+            if selectedMarket != "MACRO" && value <= 0 { return "价格须大于零。" }
+        }
+        return nil
     }
 
     private var thresholdFieldTitle: String {
@@ -1676,9 +1721,13 @@ struct CreateAlertSheet: View {
                     // 2. 触发条件与阈值
                     VStack(alignment: .leading, spacing: 11) {
                         Text("触发条件与阈值").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.ink)
+                        if selectedMarket == "REGIME" {
+                            Text("全 A 宽度使用日线数据。需要其他条件时，请在上方选择标的。")
+                                .font(.caption).foregroundStyle(theme.inkSecondary)
+                        }
 
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                            ForEach(AlertCondition.allCases) { c in
+                            ForEach(availableConditions) { c in
                                 let active = condition == c
                                 Button {
                                     RadarHaptics.selection()
@@ -1702,8 +1751,9 @@ struct CreateAlertSheet: View {
                                         selectedMarket = "REGIME"
                                         selectedUnit = "%"
                                         thresholdStr = "20.0"
+                                        Task { await resolveLivePrice(symbol: "all_a_breadth", market: "REGIME") }
                                     } else if let cur = currentValue {
-                                        thresholdStr = String(format: "%.2f", cur)
+                                        thresholdStr = String(format: selectedMarket == "ETF" ? "%.3f" : "%.2f", cur)
                                     }
                                 } label: {
                                     Text(c.label)
@@ -1803,16 +1853,11 @@ struct CreateAlertSheet: View {
                     }
                     .radarCard(padding: 13)
 
+                    if let warning = ruleWarning {
+                        Text(warning).font(.caption).foregroundStyle(theme.orange)
+                    }
                     Button {
-                        guard let val = Double(thresholdStr.trimmingCharacters(in: .whitespacesAndNewlines)), val.isFinite else { return }
-                        guard !selectedId.isEmpty, condition.isValuationCondition == (selectedMarket == "EVA"),
-                              condition.isRegimeCondition == (selectedMarket == "REGIME"),
-                              (!condition.isRsiCondition || currentRsi14 != nil),
-                              (!condition.isQuantCondition || currentQuantScore != nil),
-                              (!(condition.isValuationCondition || condition.isRegimeCondition || condition.isRsiCondition || condition.isQuantCondition) || (0...100).contains(val)) else {
-                            store.showToast("请检查标的是否支持该条件，温度和评分等阈值应在 0 到 100 之间")
-                            return
-                        }
+                        guard ruleWarning == nil, let val = thresholdValue else { return }
                         let titleFinal = selectedTitle.isEmpty ? (store.asset(for: selectedId)?.title ?? selectedId) : selectedTitle
                         if let existing = editingAlert {
                             let updated = PriceAlert(
@@ -1842,7 +1887,8 @@ struct CreateAlertSheet: View {
                             .background(RoundedRectangle(cornerRadius: 13).fill(theme.accent))
                     }
                     .buttonStyle(ScalePressStyle())
-                    .disabled(Double(thresholdStr.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
+                    .disabled(ruleWarning != nil)
+                    .opacity(ruleWarning == nil ? 1 : 0.55)
                 }
                 .padding(16)
             }
@@ -2476,9 +2522,11 @@ struct ProSettingsSheet: View {
                             if !payload.positions.isEmpty {
                                 PortfolioLedgerStore.shared.replaceAll(payload.positions)
                             }
-                            if !payload.dcaPlans.isEmpty {
-                                DCAPlanStore.shared.replaceAllPlans(payload.dcaPlans, executions: payload.executions)
+                            if !payload.dcaPlans.isEmpty || !payload.executions.isEmpty {
+                                let plans = DCAPlanStore.shared
+                                plans.replaceAllPlans(payload.dcaPlans.isEmpty ? plans.plans : payload.dcaPlans, executions: payload.executions)
                             }
+                            if let limit = payload.monthlyDCALimit { DCAPlanStore.shared.setMonthlyLimit(limit) }
                             if let go = payload.glassOpacity { glassOpacity = go }
                             if let th = payload.themeRaw { themeRaw = th }
                             if let ic = payload.intlColors { intlColors = ic }
