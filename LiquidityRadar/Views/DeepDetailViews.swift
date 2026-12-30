@@ -138,7 +138,7 @@ struct CrisisDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(crisis?.title ?? "历史危机复盘")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: crisisId) {
+        .marketTask(id: crisisId) {
             if allCrises.isEmpty {
                 let fetched = await Task.detached(priority: .userInitiated) {
                     UniverseDB.shared.fetchCrises()
@@ -288,7 +288,7 @@ struct PlaybookDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle("机构投研精读")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: chapterId) {
+        .marketTask(id: chapterId) {
             if dbChapters.isEmpty {
                 let fetched = await Task.detached(priority: .userInitiated) {
                     UniverseDB.shared.fetchResearchChapters()

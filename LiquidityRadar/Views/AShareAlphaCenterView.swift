@@ -5,6 +5,7 @@ import Charts
 
 struct AShareAlphaCenterView: View {
     @EnvironmentObject private var store: MarketStore
+    @State private var poolRevision = -1
     @EnvironmentObject private var router: AppRouter
     @Environment(\.radarTheme) private var theme
 
@@ -98,7 +99,7 @@ struct AShareAlphaCenterView: View {
         .onAppear {
             if !didInit { didInit = true; tab = initialTab }
         }
-        .task(id: reloadKey) {
+        .marketTask(id: reloadKey) {
             if !query.isEmpty { try? await Task.sleep(nanoseconds: 140_000_000) }
             guard !Task.isCancelled else { return }
             let curTab = tab, q = query, st = strategyTag, qs = quantSort, rq = rrgQuadrant, rs = rrgSort, cg = cfGrade
@@ -109,7 +110,7 @@ struct AShareAlphaCenterView: View {
                 guard !Task.isCancelled else { return }
                 quantRows = res
             } else if curTab == 1 {
-                if factorICRows.isEmpty || strategySummaries.isEmpty {
+                do {
                     let (ics, strats) = await Task.detached(priority: .userInitiated) {
                         (UniverseDB.shared.fetchFactorICList(), UniverseDB.shared.fetchStrategyCurves())
                     }.value
@@ -140,11 +141,11 @@ struct AShareAlphaCenterView: View {
                 cashflowRows = res
             }
         }
-        .task(id: customWeightKey) {
+        .marketTask(id: customWeightKey) {
             guard showCustomLab && tab == 0 else { return }
             try? await Task.sleep(nanoseconds: 100_000_000)
             guard !Task.isCancelled else { return }
-            if allDeepPool.isEmpty {
+            if allDeepPool.isEmpty || poolRevision != store.dataRevision {
                 let pool = await Task.detached(priority: .userInitiated) {
                     UniverseDB.shared.queryQuantDeepRadar(preset: "全部", query: "", minFScore: 0, maxIndustryPePct: 100, minSmartMoney: 0, onlySafe: false, sortBy: "alpha", limit: 6000)
                 }.value
@@ -152,8 +153,8 @@ struct AShareAlphaCenterView: View {
                 let obs = await Task.detached(priority: .userInitiated) { UniverseDB.shared.riskObservations() }.value
                 guard !Task.isCancelled else { return }
                 observations = obs
+                poolRevision = store.dataRevision
                 allDeepPool = pool
-                return
             }
             let pool = allDeepPool
             let wV = wValue, wQ = wQuality, wM = wMomentum, wS = wSmart, wSafe = wSafety

@@ -49,14 +49,14 @@ struct OverviewView: View {
         .toolbar {
             RadarToolbarControls()
         }
-        .task(id: hotDBVersion) {
+        .marketTask(id: hotDBVersion) {
             let reg = await Task.detached(priority: .utility) {
                 UniverseDB.shared.fetchMarketRegimeHistory(limit: 1).first
             }.value
             guard !Task.isCancelled else { return }
             latestRegime = reg
         }
-        .task(id: [hotDBVersion] + store.universalWatchlist.prefix(12).map(\.id)) {
+        .marketTask(id: [hotDBVersion] + store.universalWatchlist.prefix(12).map(\.id)) {
             let nonCatalog = store.universalWatchlist.prefix(12).filter { $0.kind == .stock || $0.kind == .etf || $0.kind == .global }
             guard !nonCatalog.isEmpty else {
                 watchOfflinePrices = [:]
@@ -287,11 +287,13 @@ struct OverviewView: View {
             Button { router.presentSheet(.drillDown(.breadthAndSouthbound)) } label: {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("A 股实时盘面").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("A 股盘面").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
                         Spacer()
                         Text("涨 \(br.up) · 跌 \(br.down)").font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkSecondary)
                         Image(systemName: "chevron.right").font(.system(size: 9.5)).foregroundStyle(theme.inkMuted)
                     }
+                    Text(br.updated.count == 10 ? "成交参考日 \(br.updated)" : (br.updated.count > 10 ? "快照标记 \(br.updated) · 交易日待核" : "来源日期未提供"))
+                        .font(.caption).foregroundStyle(theme.inkSecondary)
                     AnimatedBreadthBar(upRatio: br.upRatio)
                     HStack(spacing: 0) {
                         pulseStat("两市成交", "\(Fmt.num(br.turnoverYi, digits: 0))亿", theme.ink)
@@ -302,6 +304,28 @@ struct OverviewView: View {
             }.buttonStyle(.plain)
 
             Divider().overlay(theme.hairline)
+
+            if !store.archive.windows.isEmpty || !store.coverageMessage.isEmpty {
+                Button { router.push(.stockScreener(initialMode: 0, initialPreset: "成交活跃")) } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if !store.archive.day.isEmpty {
+                            Text("\(store.archive.day) 日线 · \(store.archive.breakoutCount) 只收盘突破前 20 日高点 / \(store.archive.covered) 只可比")
+                                .font(.footnote.weight(.medium)).foregroundStyle(theme.ink)
+                        }
+                        if store.archive.quoteCount > 0 {
+                            Text("\(store.archive.sourceDay) 报价样本 \(store.archive.quoteCount) 只 · 涨 \(store.archive.advances) 跌 \(store.archive.declines)")
+                                .font(.caption).foregroundStyle(theme.inkSecondary)
+                        }
+                        if !store.coverageMessage.isEmpty {
+                            Text(store.coverageMessage).font(.caption).foregroundStyle(theme.inkSecondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Divider().overlay(theme.hairline)
+            }
 
             // 下半部：隔离订阅 MarketNewsStore 的 7×24 实时电报（仅刷新这 2 行，绝不重绘整页）
             OverviewNewsStrip()

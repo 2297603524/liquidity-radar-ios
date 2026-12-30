@@ -237,7 +237,7 @@ struct MacroView: View {
             }
         }
 
-        Text("命中 \(list.count) / \(eva.items.count) 只 · 日期 \(eva.date) · 点入查看 6 档定投纪律与实盘 ETF")
+        Text("命中 \(list.count) / \(eva.items.count) 只 · 批次最新日期 \(eva.date) · 点入查看 6 档定投纪律与实盘 ETF")
             .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted)
 
         if list.isEmpty {

@@ -123,7 +123,7 @@ struct NationalTeamView: View {
             .padding(.top, 10)
             .padding(.bottom, hidesDock ? 36 : 98)
         }
-        .task(id: etfComputeKey) {
+        .marketTask(id: etfComputeKey) {
             let baseFunds = store.data?.capital.etf.funds ?? []
             var quotesMap: [String: LiveQuotePatch] = [:]
             for etf in NationalTeamEngine.coreBroadETFs {
@@ -173,7 +173,7 @@ struct NationalTeamView: View {
                 Task { await loadHoldingsData(force: false) }
             }
         }
-        .task {
+        .marketTask(id: 0) {
             await loadETFData(force: false)
             if tab == 2 && holdings.isEmpty {
                 await loadHoldingsData(force: false)

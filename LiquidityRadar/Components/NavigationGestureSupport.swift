@@ -106,7 +106,7 @@ struct ModalSwipeBackDismissModifier: ViewModifier {
                                 let dy = value.translation.height
                                 let vx = value.predictedEndTranslation.width
                                 if (dx > 70 || vx > 140) && abs(dx) > abs(dy) * 1.15 {
-                                    RadarHaptics.light()
+                                    RadarHaptics.drag()
                                     if let cb = onDismiss { cb() } else { dismiss() }
                                 }
                                 withAnimation(RadarMotion.snappy) {
@@ -134,7 +134,7 @@ struct ModalSwipeBackDismissModifier: ViewModifier {
                                     let dx = value.translation.width
                                     let vy = value.predictedEndTranslation.height
                                     if (dy > 85 || vy > 170) && abs(dy) > abs(dx) * 1.2 {
-                                        RadarHaptics.light()
+                                        RadarHaptics.drag()
                                         if let cb = onDismiss { cb() } else { dismiss() }
                                     }
                                     withAnimation(RadarMotion.snappy) {

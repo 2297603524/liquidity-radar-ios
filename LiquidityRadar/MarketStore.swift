@@ -219,7 +219,7 @@ final class MarketStore: ObservableObject {
         initialLoadTask = Task { [weak self] in
             await self?.loadInitialAsync()
         }
-        Task { await self.hydrateAlertDBCache() }
+        Task { await self.reloadArchive() }
         refreshNotificationAuthorizationStatus()
     }
 
@@ -846,7 +846,7 @@ final class MarketStore: ObservableObject {
             let age = now.timeIntervalSince(live.updatedAt)
             let delayed = alert.market == "US" || alert.market == "HK" || sym.hasPrefix("hk") || sym.hasPrefix("us") || sym == "nasdaq"
             let isFresh = age >= -120 && age <= (delayed ? 1200 : 300)
-            return (live.price, live.pct, nil, qScore, rsiVal, latestMarketBreadthMA20, isFresh, isFresh ? (age > 300 ? "延迟行情" : "实时") : "缓存过期", FastDateFmt.hm(live.updatedAt))
+            return (live.price, live.pct, nil, qScore, rsiVal, latestMarketBreadthMA20, isFresh, isFresh ? (age > 300 ? "延迟行情" : "实时") : "缓存过期", FastDateFmt.ymdHmsShanghai(live.updatedAt))
         }
         let s = series(for: alert.assetId)
         if let last = s.last {
@@ -1146,8 +1146,14 @@ final class MarketStore: ObservableObject {
 
     // MARK: - Live Multi-Market Batch Quote Overlay (CN / ETF / HK / US via Tencent <100ms)
 
+    func currentQuote(for symbol: String) -> LiveQuotePatch? {
+        guard let q = liveQuoteMap[symbol] else { return nil }
+        if let window = archive.windows[symbol], FastDateFmt.ymdShanghai(q.updatedAt) < window.day { return nil }
+        return q
+    }
+
     func liveQuote(for symbol: String) -> LiveQuotePatch? {
-        liveQuoteMap[symbol]
+        currentQuote(for: symbol)
     }
 
     func refreshLiveUniverseQuotes(force: Bool = false) async {
@@ -1158,6 +1164,10 @@ final class MarketStore: ObservableObject {
     }
 
     func refreshLiveBatchQuotes(symbols: [(String, String)], force: Bool = false, evaluateAlerts: Bool = true) async {
+        _ = await requestBatchQuotes(symbols: symbols, force: force, evaluateAlerts: evaluateAlerts)
+    }
+
+    private func requestBatchQuotes(symbols: [(String, String)], force: Bool, evaluateAlerts: Bool) async -> [String: LiveQuotePatch] {
         let now = Date()
         var txToOrig: [String: Set<String>] = [:]
         for (sym, mkt) in symbols {
@@ -1181,7 +1191,7 @@ final class MarketStore: ObservableObject {
                 txToOrig[t, default: []].insert(sym)
             }
         }
-        guard !txToOrig.isEmpty else { return }
+        guard !txToOrig.isEmpty else { return [:] }
         let allKeys = Array(txToOrig.keys)
         let batchSize = 50
         var batches: [[String]] = []
@@ -1197,7 +1207,19 @@ final class MarketStore: ObservableObject {
             result[entry.key.lowercased(), default: []].formUnion(entry.value)
         }
         let merged: [String: LiveQuotePatch] = await withTaskGroup(of: [String: LiveQuotePatch].self) { group in
+            var out: [String: LiveQuotePatch] = [:]
+            let deadline = Date().addingTimeInterval(30)
+            var pending = 0
+            var emptyBatches = 0
             for chunk in batches {
+                if Task.isCancelled || Date() >= deadline { break }
+                if pending == 6, let partial = await group.next() {
+                    pending -= 1
+                    if partial.isEmpty { emptyBatches += 1 }
+                    out.merge(partial) { _, new in new }
+                    if emptyBatches >= 6 && out.isEmpty { break }
+                }
+                pending += 1
                 group.addTask {
                     guard let url = URL(string: "https://qt.gtimg.cn/q=" + chunk.joined(separator: ",")) else { return [:] }
                     var req = URLRequest(url: url)
@@ -1240,7 +1262,6 @@ final class MarketStore: ObservableObject {
                     }
                 }
             }
-            var out: [String: LiveQuotePatch] = [:]
             for await partial in group {
                 for (k, v) in partial { out[k] = v }
             }
@@ -1266,6 +1287,7 @@ final class MarketStore: ObservableObject {
                 await deliverTriggeredAlertNotifications()
             }
         }
+        return merged.filter { liveQuoteMap[$0.key]?.updatedAt == $0.value.updatedAt }
     }
 
     // MARK: - 7×24 金十数据风格高信噪比财经电报（金十 Flash 主源 + 华尔街见闻全球快讯融合 + 严苛去噪）
@@ -1488,39 +1510,129 @@ final class MarketStore: ObservableObject {
     }
 
     /// 27 路全维度并发刷新：全量聚合与衍生指标演算均在后台线程完成，最后仅在主线程一次性发布 data，杜绝刷新期主线程掉帧
+    private(set) var boards: [Int: AShareBoard] = [:]
+    private var runningRefresh: Task<Void, Never>?
+    private var runningSilent = false
+    weak var databaseUpdater: AppUpdateManager?
+    @Published private(set) var dataRevision = 0
+    @Published private(set) var archive = MarketArchive()
+    @Published private(set) var coverageMessage = ""
+    private var archiveGeneration = 0
+
+    func reloadArchive() async {
+        archiveGeneration += 1
+        let generation = archiveGeneration
+        let loaded = await AShareArchive.shared.load()
+        let savedBoards = await AShareArchive.shared.boardSnapshot()
+        guard generation == archiveGeneration else { return }
+        boards.merge(savedBoards) { old, saved in old.fetchedAt >= saved.fetchedAt ? old : saved }
+        if !loaded.windows.isEmpty {
+            var restored = liveQuoteMap
+            for (key, value) in loaded.quotes where (restored[key]?.updatedAt ?? .distantPast) < value.updatedAt {
+                restored[key] = value
+            }
+            liveQuoteMap = restored
+            archive = loaded
+        } else {
+            coverageMessage = "扩展库暂不可用，保留原有数据"
+        }
+        await hydrateAlertDBCache()
+        dataRevision &+= 1
+    }
+
     func refreshAll(silent: Bool = false) async {
+        if let task = runningRefresh {
+            let needsFull = runningSilent && !silent
+            await task.value
+            if needsFull { await refreshAll(silent: false) }
+            return
+        }
+        runningSilent = silent
+        let operation = Task { @MainActor in
+            await self.performRefresh(silent: silent)
+            self.runningRefresh = nil
+        }
+        runningRefresh = operation
+        await operation.value
+    }
+
+    private func refreshUniverse(manual: Bool) async {
+        guard manual else { await refreshLiveUniverseQuotes(); return }
+        let targets = await Task.detached(priority: .utility) {
+            let db = UniverseDB.shared
+            let stocks = db.queryCNStocks(query: "", preset: .hotAmount, sort: .amountDesc, limit: Int(Int32.max))
+            let funds = db.queryCNFunds(query: "", limit: Int(Int32.max))
+            let global = db.queryUniverseAssets(market: "ALL")
+            return (stocks.map(\.symbol), funds.map(\.symbol), global.map { ($0.symbol, $0.market) })
+        }.value
+        let shares = Set(targets.0)
+        var requests = targets.0.map { ($0, "CN") }
+        requests += targets.1.map { ($0, "ETF") }
+        requests += targets.2
+        requests += universalWatchlist.map { ($0.key, $0.market) }
+        requests += alerts.filter(\.enabled).map { ($0.symbol.isEmpty ? $0.assetId : $0.symbol, $0.market) }
+        let results = await requestBatchQuotes(symbols: requests, force: true, evaluateAlerts: false)
+        let windows = archive.windows
+        let accepted = await Task.detached(priority: .utility) {
+            results.filter { key, value in
+                shares.contains(key) && FastDateFmt.ymdShanghai(value.updatedAt) >= (windows[key]?.day ?? "")
+            }
+        }.value
+        let loaded = await AShareArchive.shared.load(saving: accepted)
+        if !loaded.windows.isEmpty { archive = loaded }
+        let count = accepted.count
+        coverageMessage = "本次 A 股回包 \(count)/\(shares.count) · 基金 \(targets.1.filter { results[$0] != nil }.count)/\(targets.1.count)"
+        if count < shares.count { coverageMessage += " · 缺失项保留缓存" }
+        if loaded.failed { coverageMessage += " · 本地存储失败" }
+    }
+
+    private func performRefresh(silent: Bool) async {
         await initialLoadTask?.value
-        guard !isSyncing else { return }
-        let tStart = Date()
-        if !silent { isSyncing = true }
-        defer { isSyncing = false }
-
-        // 并发触发快讯、核心盘口更新与 27 路后台快照合并
+        if !silent { isSyncing = true; coverageMessage = "正在检查离线库并请求全市场行情…" }
+        defer {
+            isSyncing = false
+            dataRevision &+= 1
+        }
+        async let boardTask = refreshBoardsIfNeeded(!silent)
         async let newsTask: Void = refreshNewsWire(force: true)
-        async let uniQuoteTask: Void = refreshLiveUniverseQuotes(force: false)
-        let baseSnapshot = self.data
-        let (statuses, finalSnapshot) = await runChannelRefreshPipeline(base: baseSnapshot, forceCloudSync: !silent)
-
-        _ = await newsTask
-        _ = await uniQuoteTask
-
+        async let databaseTask: Void = refreshDatabaseIfRequested(!silent)
+        async let quoteTask: Void = refreshUniverse(manual: !silent)
+        let (statuses, finalSnapshot) = await runChannelRefreshPipeline(base: data, forceCloudSync: !silent)
+        _ = await (newsTask, quoteTask, databaseTask)
+        if let incoming = await boardTask {
+            boards = await AShareArchive.shared.boardSnapshot(incoming)
+            coverageMessage += " · 榜单 \(incoming.values.filter(\.received).count)/15"
+        }
         channels = statuses
         let okCount = statuses.filter(\.ok).count
-        let elapsed = Date().timeIntervalSince(tStart)
         if okCount > 0, let updated = finalSnapshot {
-            let nowShort = FastDateFmt.hm()
             data = updated
-            lastSyncText = "已同步 \(nowShort)"
+            lastSyncText = "检查 \(FastDateFmt.hm()) · 通道 \(okCount)/\(statuses.count)"
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncEpochKey)
-            recomputeTriggeredAlertCount()
             persistCache()
-            await deliverTriggeredAlertNotifications()
-            if !silent {
-                showToast("全量同步 \(okCount)/\(statuses.count) 通道 · \(String(format: "%.1f", elapsed))s")
-            }
-        } else if !silent {
-            showToast("网络波动，当前展示本地高清快照")
+        } else {
+            lastSyncText = "通道未更新 · 保留缓存"
         }
+        recomputeTriggeredAlertCount()
+        await deliverTriggeredAlertNotifications()
+        if !silent { showToast("通道 \(okCount)/\(statuses.count) · \(coverageMessage)") }
+    }
+
+    func requestBoard(_ index: Int) async -> AShareBoard {
+        let fresh = await AShareBoard.fetch(index)
+        let saved = await AShareArchive.shared.boardSnapshot([index: fresh])
+        let resolved = saved[index] ?? fresh
+        if resolved.received { boards[index] = resolved }
+        return resolved
+    }
+
+    private func refreshBoardsIfNeeded(_ enabled: Bool) async -> [Int: AShareBoard]? {
+        if enabled { return await AShareBoard.refresh() }
+        return nil
+    }
+
+    private func refreshDatabaseIfRequested(_ enabled: Bool) async {
+        if enabled { await databaseUpdater?.checkOfflineDBManifestAndSilentUpdate() }
     }
 
     private nonisolated func runChannelRefreshPipeline(base: V5Snapshot?, forceCloudSync: Bool = false) async -> ([ChannelStatus], V5Snapshot?) {
@@ -1571,23 +1683,23 @@ final class MarketStore: ObservableObject {
             return (statuses, workingCopy)
         }
 
-        copy.generatedAt = FastDateFmt.ymdHm()
+        // generatedAt 仅表示快照的源时间。拉取时间单独存储。
 
         // 端侧实时重算衍生指标（金银比、铜金比、中美利差、沪深300 ERP）
         copy.markets.goldSilverRatio.series = Self.ratioSeries(copy.markets.gold.series, copy.markets.silver.series)
         copy.markets.copperGoldRatio.series = Self.ratioSeries(copy.markets.copper.series, copy.markets.gold.series)
-        copy.cnMacro.usCnSpread = SeriesPack(
-            updated: copy.cnMacro.bondCn10.updated,
-            series: Self.spreadSeries(copy.cnMacro.bondCn10.series, copy.usMacro.us10.series)
-        )
+        copy.markets.goldSilverRatio.updated = copy.markets.goldSilverRatio.series.last?.dateStr ?? ""
+        copy.markets.copperGoldRatio.updated = copy.markets.copperGoldRatio.series.last?.dateStr ?? ""
+        let spread = Self.spreadSeries(copy.cnMacro.bondCn10.series, copy.usMacro.us10.series)
+        copy.cnMacro.usCnSpread = SeriesPack(updated: spread.last?.dateStr ?? "", series: spread)
 
-        if let hs300Eva = copy.eva.items.first(where: { $0.code == "SH000300" }), hs300Eva.pe > 0,
-           let cn10 = copy.cnMacro.bondCn10.series.last?.value {
-            let erpVal = (((100.0 / hs300Eva.pe) - cn10) * 100).rounded() / 100
-            let today = copy.eva.date.isEmpty ? String(copy.generatedAt.prefix(10)) : copy.eva.date
-            var erpPack = copy.cnMacro.hs300Erp ?? SeriesPack(updated: today, series: [])
-            erpPack.series = merge(erpPack.series, [TimePoint(dateStr: today, value: erpVal)], maxKeep: 1500)
-            erpPack.updated = today
+        if let hs300 = copy.eva.items.first(where: { $0.code == "SH000300" }), hs300.pe > 0,
+           let observation = hs300.peAsOf,
+           let cn10 = copy.cnMacro.bondCn10.series.last(where: { $0.dateStr == observation })?.value {
+            let erpVal = (((100.0 / hs300.pe) - cn10) * 100).rounded() / 100
+            var erpPack = copy.cnMacro.hs300Erp ?? SeriesPack(updated: observation, series: [])
+            erpPack.series = merge(erpPack.series, [TimePoint(dateStr: observation, value: erpVal)], maxKeep: 1500)
+            erpPack.updated = erpPack.series.last?.dateStr ?? ""
             copy.cnMacro.hs300Erp = erpPack
         }
 
@@ -1831,11 +1943,12 @@ final class MarketStore: ObservableObject {
                 let roe = ((it["roe"] as? Double) ?? 0) * 100
                 let div = ((it["yeild"] as? Double) ?? 0) * 100
                 let zone = (it["eva_type"] as? String) ?? (pePct < 30 ? "low" : (pePct > 70 ? "high" : "mid"))
-                if let dt = it["ts"] as? Double {
-                    let d = FastDateFmt.ymd(Date(timeIntervalSince1970: dt / 1000.0))
-                    if d > maxDate { maxDate = d }
-                }
-                items.append(EvaItem(code: code, name: name, pe: pe, pePct: pePct, pb: pb, pbPct: pbPct, roe: roe, div: div, zone: zone))
+                guard let dt = it["ts"] as? Double, dt.isFinite, dt > 0 else { continue }
+                let observed = Date(timeIntervalSince1970: dt > 10_000_000_000 ? dt / 1000 : dt)
+                guard observed.timeIntervalSinceNow <= 120 else { continue }
+                let day = FastDateFmt.ymdShanghai(observed)
+                maxDate = max(maxDate, day)
+                items.append(EvaItem(code: code, name: name, pe: pe, pePct: pePct, pb: pb, pbPct: pbPct, roe: roe, div: div, peAsOf: day, zone: zone))
             }
 
             // 并行从中证指数官网刷新 7 只核心宽基/行业指数最新官方 PE（上证/中证A500/中证A50/科创100/北证50/中证2000/有色）
@@ -1860,24 +1973,29 @@ final class MarketStore: ObservableObject {
                 }
                 return out
             }
-            for u in csiUpdates where u.date > maxDate { maxDate = u.date }
+            let asOf = FastDateFmt.ymdShanghai()
+            for u in csiUpdates where u.date > maxDate && u.date <= asOf { maxDate = u.date }
+            guard !maxDate.isEmpty else { throw URLError(.cannotParseResponse) }
 
             let noteTxt = csiUpdates.isEmpty ? "蛋卷直连+内置扩展" : "蛋卷+中证官网(\(csiUpdates.count)只)"
-            return (ChannelStatus(id: "03_eva", name: "核心指数实时估值", ok: true, updated: maxDate.isEmpty ? "今日" : maxDate, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: noteTxt), { s in
+            return (ChannelStatus(id: "03_eva", name: "核心指数实时估值", ok: true, updated: maxDate, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: noteTxt), { s in
                 // 1) 按 code 合并蛋卷更新，绝不覆盖冲掉北证50/中证A500/中证A50/科创100/中证2000/国证2000/上证指数等扩展宽基
                 var idxMap: [String: Int] = [:]
                 s.eva.items.removeAll { excluded.contains($0.code) }
                 for (i, it) in s.eva.items.enumerated() { idxMap[it.code] = i }
                 for it in items {
                     if let idx = idxMap[it.code] {
-                        s.eva.items[idx] = it
+                        let previous = s.eva.items[idx].peAsOf ?? s.eva.peHist[it.code]?.last?.dateStr ?? ""
+                        if (it.peAsOf ?? "") >= previous { s.eva.items[idx] = it }
                     } else {
                         idxMap[it.code] = s.eva.items.count
                         s.eva.items.append(it)
                     }
                 }
                 // 2) 应用中证官网实时 PE 并更新历史分位与曲线尾点
-                for u in csiUpdates {
+                for u in csiUpdates where u.date <= asOf {
+                    if let idx = idxMap[u.evaCode], (s.eva.items[idx].peAsOf ?? "") > u.date { continue }
+                    guard (s.eva.peHist[u.evaCode]?.last?.dateStr ?? "") <= u.date else { continue }
                     var hist = s.eva.peHist[u.evaCode] ?? []
                     if let last = hist.last {
                         if last.dateStr < u.date {
@@ -1894,12 +2012,13 @@ final class MarketStore: ObservableObject {
                     let pct = vals.isEmpty ? 50.0 : ((Double(vals.filter { $0 <= u.pe }.count) / Double(vals.count)) * 1000.0).rounded() / 10.0
                     let zone = pct < 30 ? "low" : (pct > 70 ? "high" : "mid")
                     if let idx = idxMap[u.evaCode] {
+                        s.eva.items[idx].peAsOf = u.date
                         s.eva.items[idx].pe = u.pe
                         s.eva.items[idx].pePct = pct
                         s.eva.items[idx].zone = zone
                     }
                 }
-                if !maxDate.isEmpty { s.eva.date = maxDate }
+                if maxDate > s.eva.date { s.eva.date = maxDate }
             })
         } catch {
             return (ChannelStatus(id: "03_eva", name: "核心指数实时估值", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: error.localizedDescription), nil)
@@ -1939,10 +2058,10 @@ final class MarketStore: ObservableObject {
             guard let last = pts.last else { throw URLError(.cannotParseResponse) }
             return (ChannelStatus(id: sort, name: name, ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "新浪全球期货+OHLCV"), { [self] s in
                 switch key {
-                case "gold":   s.markets.gold.series = self.merge(s.markets.gold.series, pts, maxKeep: 1500); s.markets.gold.updated = last.dateStr
-                case "silver": s.markets.silver.series = self.merge(s.markets.silver.series, pts, maxKeep: 1000); s.markets.silver.updated = last.dateStr
-                case "oil":    s.markets.oil.series = self.merge(s.markets.oil.series, pts, maxKeep: 1000); s.markets.oil.updated = last.dateStr
-                case "copper": s.markets.copper.series = self.merge(s.markets.copper.series, pts, maxKeep: 1500); s.markets.copper.updated = last.dateStr
+                case "gold":   s.markets.gold.series = self.merge(s.markets.gold.series, pts, maxKeep: 1500); s.markets.gold.updated = s.markets.gold.series.last?.dateStr ?? ""
+                case "silver": s.markets.silver.series = self.merge(s.markets.silver.series, pts, maxKeep: 1000); s.markets.silver.updated = s.markets.silver.series.last?.dateStr ?? ""
+                case "oil":    s.markets.oil.series = self.merge(s.markets.oil.series, pts, maxKeep: 1000); s.markets.oil.updated = s.markets.oil.series.last?.dateStr ?? ""
+                case "copper": s.markets.copper.series = self.merge(s.markets.copper.series, pts, maxKeep: 1500); s.markets.copper.updated = s.markets.copper.series.last?.dateStr ?? ""
                 default:
                     if s.markets.extraSeries == nil { s.markets.extraSeries = [:] }
                     let oldPts = s.markets.extraSeries?[key]?.series ?? []
@@ -1984,11 +2103,11 @@ final class MarketStore: ObservableObject {
             guard let last = pts.last else { throw URLError(.cannotParseResponse) }
             return (ChannelStatus(id: sort, name: name, ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "新浪外汇直连"), { [self] s in
                 if key == "dxy" {
-                    s.markets.dxy.series = self.merge(s.markets.dxy.series, pts, maxKeep: 1000); s.markets.dxy.updated = last.dateStr
+                    s.markets.dxy.series = self.merge(s.markets.dxy.series, pts, maxKeep: 1000); s.markets.dxy.updated = s.markets.dxy.series.last?.dateStr ?? ""
                 } else if key == "jpy" {
-                    s.markets.jpy.series = self.merge(s.markets.jpy.series, pts, maxKeep: 1000); s.markets.jpy.updated = last.dateStr
+                    s.markets.jpy.series = self.merge(s.markets.jpy.series, pts, maxKeep: 1000); s.markets.jpy.updated = s.markets.jpy.series.last?.dateStr ?? ""
                 } else if key == "usdcnh" {
-                    s.markets.usdcnh.series = self.merge(s.markets.usdcnh.series, pts, maxKeep: 1200); s.markets.usdcnh.updated = last.dateStr
+                    s.markets.usdcnh.series = self.merge(s.markets.usdcnh.series, pts, maxKeep: 1200); s.markets.usdcnh.updated = s.markets.usdcnh.series.last?.dateStr ?? ""
                 } else {
                     if s.markets.extraSeries == nil { s.markets.extraSeries = [:] }
                     let oldPts = s.markets.extraSeries?[key]?.series ?? []
@@ -2051,10 +2170,10 @@ final class MarketStore: ObservableObject {
                 let upd = bars.last?.dateStr ?? ""
                 if aid == "hs300" {
                     s.markets.hs300.series = self.merge(s.markets.hs300.series, pts, maxKeep: 1200)
-                    s.markets.hs300.updated = upd
+                    s.markets.hs300.updated = s.markets.hs300.series.last?.dateStr ?? upd
                 } else if aid == "nasdaq" {
                     s.markets.nasdaq.series = self.merge(s.markets.nasdaq.series, pts, maxKeep: 1500)
-                    s.markets.nasdaq.updated = upd
+                    s.markets.nasdaq.updated = s.markets.nasdaq.series.last?.dateStr ?? upd
                 } else {
                     if s.markets.extraSeries == nil { s.markets.extraSeries = [:] }
                     let oldPts = s.markets.extraSeries?[aid]?.series ?? []
@@ -2124,7 +2243,7 @@ final class MarketStore: ObservableObject {
                 }
             }
             guard !updates.isEmpty else { throw URLError(.cannotParseResponse) }
-            return (ChannelStatus(id: "12_quotes", name: "全球 15 跨资产盘口", ok: true, updated: FastDateFmt.hm(), latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "腾讯+新浪零限流直连"), { s in
+            return (ChannelStatus(id: "12_quotes", name: "全球 15 跨资产盘口", ok: true, updated: "抓取 " + FastDateFmt.ymdHmsShanghai(), latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "腾讯+新浪零限流直连"), { s in
                 for i in s.markets.quotes.indices {
                     if let (px, pct) = updates[s.markets.quotes[i].code] {
                         s.markets.quotes[i].price = px; s.markets.quotes[i].pct = pct
@@ -2149,12 +2268,15 @@ final class MarketStore: ObservableObject {
                 ("v_sz399006=", "399006", "创业板指"), ("v_sh000688=", "000688", "科创50")
             ]
             var turnover = 0.0
+            var tradingDays = Set<String>()
             var idxRows: [BreadthIndexRow] = []
             for line in txt.split(separator: "\n") {
                 let s = String(line)
                 for m in meta where s.contains(m.key) {
                     let cols = s.split(separator: "~", omittingEmptySubsequences: false)
-                    if cols.count > 37, let px = Double(cols[3]), let pct = Double(cols[32]) {
+                    if cols.count > 37, let px = Double(cols[3]), let pct = Double(cols[32]),
+                       let stamp = QuoteClock.parse(String(cols[30])), stamp.timeIntervalSinceNow <= 120 {
+                        tradingDays.insert(FastDateFmt.ymdShanghai(stamp))
                         idxRows.append(BreadthIndexRow(code: m.code, name: m.name, price: px, pct: pct))
                         if (m.code == "000001" || m.code == "399001"), let amtWan = Double(cols[37]) {
                             turnover += amtWan / 10000.0
@@ -2202,7 +2324,7 @@ final class MarketStore: ObservableObject {
                         var zeroIn = rows.filter { abs(Self.numVal($0["changepercent"]) ?? 0) < 1e-6 }.count
                         upCnt = (mid - 1) * perPage + posIn
                         // 若该页末尾仍为平盘，向后扩展最多 2 页补齐跨页平盘家数
-                        if abs(lastP) < 1e-6 {
+                        if abs(lastP) < 1e-6 && mid < totalPages {
                             for extraPage in (mid + 1)...min(totalPages, mid + 2) {
                                 guard let nextRows = await fetchPage(extraPage) else { break }
                                 let z = nextRows.filter { abs(Self.numVal($0["changepercent"]) ?? 0) < 1e-6 }.count
@@ -2233,9 +2355,9 @@ final class MarketStore: ObservableObject {
                 }
             }
 
-            guard turnover > 100 || !idxRows.isEmpty else { throw URLError(.cannotParseResponse) }
-            let nowStr = FastDateFmt.hm()
+            guard tradingDays.count == 1, let nowStr = tradingDays.first, turnover > 100, exactUp != nil else { throw URLError(.cannotParseResponse) }
             return (ChannelStatus(id: "13_breadth", name: "A 股实时涨跌宽度", ok: true, updated: nowStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "腾讯成交 + 新浪5504股二分"), { s in
+                guard String(s.capital.breadth.updated.prefix(10)).count != 10 || nowStr >= String(s.capital.breadth.updated.prefix(10)) else { return }
                 if turnover > 100 { s.capital.breadth.turnoverYi = (turnover * 10).rounded() / 10 }
                 if !idxRows.isEmpty { s.capital.breadth.indices = idxRows }
                 if let u = exactUp, let d = exactDown, let f = exactFlat, let r = exactRatio {
@@ -2296,7 +2418,7 @@ final class MarketStore: ObservableObject {
             }
             let inds = parseBk(dInd), cons = parseBk(dCon), sIn = parseStk(dSin), sOut = parseStk(dSout)
             guard !inds.isEmpty else { throw URLError(.cannotParseResponse) }
-            let nowStr = FastDateFmt.hm()
+            let nowStr = "抓取 " + FastDateFmt.ymdHmsShanghai()
             return (ChannelStatus(id: "14_titanflow", name: "50行业/30概念/个股主力", ok: true, updated: nowStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "新浪全市场资金直连"), { s in
                 s.capital.sectorFlow.inflow = inds.prefix(10).map { SectorFlowRow(code: $0.code, name: $0.name, pct: $0.pct, netYi: $0.netYi, netPct: $0.netPct) }
                 s.capital.sectorFlow.outflow = inds.reversed().prefix(10).map { SectorFlowRow(code: $0.code, name: $0.name, pct: $0.pct, netYi: $0.netYi, netPct: $0.netPct) }
@@ -2338,10 +2460,10 @@ final class MarketStore: ObservableObject {
             let latest = cn10.map(\.dateStr).max() ?? ""
             guard !latest.isEmpty else { throw URLError(.cannotParseResponse) }
             return (ChannelStatus(id: "15_bonds", name: "中美国债收益率曲线", ok: true, updated: latest, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "东财国债收益率直连"), { [self] s in
-                s.cnMacro.bondCn2.series = self.merge(s.cnMacro.bondCn2.series, cn2, maxKeep: 1200); s.cnMacro.bondCn2.updated = latest
-                s.cnMacro.bondCn10.series = self.merge(s.cnMacro.bondCn10.series, cn10, maxKeep: 1200); s.cnMacro.bondCn10.updated = latest
-                s.cnMacro.bondCn30.series = self.merge(s.cnMacro.bondCn30.series, cn30, maxKeep: 1200); s.cnMacro.bondCn30.updated = latest
-                s.cnMacro.bondSpread.series = self.merge(s.cnMacro.bondSpread.series, sp, maxKeep: 1200); s.cnMacro.bondSpread.updated = latest
+                s.cnMacro.bondCn2.series = self.merge(s.cnMacro.bondCn2.series, cn2, maxKeep: 1200); s.cnMacro.bondCn2.updated = s.cnMacro.bondCn2.series.last?.dateStr ?? ""
+                s.cnMacro.bondCn10.series = self.merge(s.cnMacro.bondCn10.series, cn10, maxKeep: 1200); s.cnMacro.bondCn10.updated = s.cnMacro.bondCn10.series.last?.dateStr ?? ""
+                s.cnMacro.bondCn30.series = self.merge(s.cnMacro.bondCn30.series, cn30, maxKeep: 1200); s.cnMacro.bondCn30.updated = s.cnMacro.bondCn30.series.last?.dateStr ?? ""
+                s.cnMacro.bondSpread.series = self.merge(s.cnMacro.bondSpread.series, sp, maxKeep: 1200); s.cnMacro.bondSpread.updated = s.cnMacro.bondSpread.series.last?.dateStr ?? ""
                 if !us10.isEmpty { s.usMacro.us10.series = self.merge(s.usMacro.us10.series, us10, maxKeep: 1500); s.usMacro.us10.updated = us10.map(\.dateStr).max() ?? latest }
                 if !us2.isEmpty { s.usMacro.us2.series = self.merge(s.usMacro.us2.series, us2, maxKeep: 1500); s.usMacro.us2.updated = us2.map(\.dateStr).max() ?? latest }
             })
@@ -2466,7 +2588,7 @@ final class MarketStore: ObservableObject {
             if let last = pts.last {
                 return (ChannelStatus(id: "17_btc", name: "比特币 BTC (7×24)", ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "Bitstamp 全球直连"), { [self] s in
                     s.markets.btc.series = self.merge(s.markets.btc.series, pts, maxKeep: 1800)
-                    s.markets.btc.updated = last.dateStr
+                    s.markets.btc.updated = s.markets.btc.series.last?.dateStr ?? ""
                 })
             }
         }
@@ -2519,7 +2641,7 @@ final class MarketStore: ObservableObject {
             guard let last = pts.max(by: { $0.dateStr < $1.dateStr }) else { throw URLError(.cannotParseResponse) }
             return (ChannelStatus(id: "19_tips", name: "美国 10Y TIPS 实际利率", ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "US Treasury 官网直连"), { [self] s in
                 s.usMacro.realYield.series = self.merge(s.usMacro.realYield.series, pts, maxKeep: 1500)
-                s.usMacro.realYield.updated = last.dateStr
+                s.usMacro.realYield.updated = s.usMacro.realYield.series.last?.dateStr ?? ""
             })
         } catch {
             return (ChannelStatus(id: "19_tips", name: "美国 10Y TIPS 实际利率", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "海外源降级快照"), nil)
@@ -2541,7 +2663,7 @@ final class MarketStore: ObservableObject {
             guard let last = pts.max(by: { $0.dateStr < $1.dateStr }) else { throw URLError(.cannotParseResponse) }
             return (ChannelStatus(id: "20_debt", name: "美国联邦总国债", ok: true, updated: last.dateStr, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "US FiscalData 直连"), { [self] s in
                 s.usMacro.debt.series = self.merge(s.usMacro.debt.series, pts, maxKeep: 1000)
-                s.usMacro.debt.updated = last.dateStr
+                s.usMacro.debt.updated = s.usMacro.debt.series.last?.dateStr ?? ""
             })
         } catch {
             return (ChannelStatus(id: "20_debt", name: "美国联邦总国债", ok: false, updated: "缓存", latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "海外源降级快照"), nil)
@@ -2653,9 +2775,17 @@ final class MarketStore: ObservableObject {
                 UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
                 let upd = String(cloud.generatedAt.prefix(10))
                 return (ChannelStatus(id: "22_cloud_baseline", name: "云端每日宏观与估值快照", ok: true, updated: upd, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), note: "指数估值/联储/GLI云端热同步"), { s in
+                    if cloud.generatedAt > s.generatedAt { s.generatedAt = cloud.generatedAt }
                     if cloud.eva.date >= s.eva.date && !cloud.eva.items.isEmpty {
                         var merged = cloud.eva
                         Self.sanitizeAndMergeEva(&merged, fallback: s.eva)
+                        for idx in merged.items.indices {
+                            let code = merged.items[idx].code
+                            if let local = s.eva.items.first(where: { $0.code == code }),
+                               let day = local.peAsOf, day >= (merged.items[idx].peAsOf ?? merged.date) {
+                                merged.items[idx] = local
+                            }
+                        }
                         s.eva = merged
                     }
                     if cloud.fed.updated >= s.fed.updated && !cloud.fed.series.isEmpty {

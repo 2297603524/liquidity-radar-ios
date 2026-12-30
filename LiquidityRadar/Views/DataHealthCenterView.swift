@@ -35,7 +35,7 @@ struct DataHealthCenterView: View {
                                 .font(.system(size: 11.5)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer()
-                        FreshnessPill(text: store.lastSyncText, isLive: okCnt > 0 || store.channels.isEmpty)
+                        FreshnessPill(text: store.lastSyncText, isLive: okCnt > 0)
                     }
 
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
@@ -144,7 +144,7 @@ struct DataHealthCenterView: View {
                         Divider().overlay(theme.hairline)
                         auditRow("ETF 份额与板块资金", d.capital.etf.updated, "交易所披露") { router.switchTabAndPush(.capital) }
                         Divider().overlay(theme.hairline)
-                        auditRow("A股实时宽度与主力流", d.capital.breadth.updated, "腾讯+新浪") { router.push(.sectorList(isConcept: false)) }
+                        auditRow("A 股宽度与成交", d.capital.breadth.updated, "腾讯+新浪") { router.push(.sectorList(isConcept: false)) }
                         Divider().overlay(theme.hairline)
                         auditRow("\(d.eva.items.count)只指数估值（含PE历史\(d.eva.peHist.count)只）", d.eva.date, "蛋卷+中证官网") { router.switchTabAndPush(.macro) }
                         Divider().overlay(theme.hairline)
@@ -152,7 +152,7 @@ struct DataHealthCenterView: View {
                         Divider().overlay(theme.hairline)
                         auditRow("BTC / 全球跨资产盘口", d.markets.btc.updated, "Bitstamp/腾讯") { router.push(.assetDetail(id: "btc")) }
                         Divider().overlay(theme.hairline)
-                        auditRow("SQLite 5,504股 & 527旗舰", dbStats.generatedAt, "\(store.liveQuoteMap.count)只已叠实时价") { router.push(.globalFlagships(initialMarket: "ALL")) }
+                        auditRow("SQLite 建库时间", dbStats.generatedAt, "日线至 \(store.archive.day) · 报价存档 \(store.archive.historyDays) 天") { router.push(.globalFlagships(initialMarket: "ALL")) }
                     }.radarCard()
                 }
 
@@ -199,7 +199,7 @@ struct DataHealthCenterView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle("数据质量与通道诊断")
         .navigationBarTitleDisplayMode(.large)
-        .task {
+        .marketTask(id: 0) {
             let pack = await Task.detached(priority: .userInitiated) {
                 (UniverseDB.shared.fetchStats(), UniverseDB.shared.fetchDataQualityAudit())
             }.value

@@ -359,6 +359,7 @@ struct AppRouteDestinationView: View {
 
     var body: some View {
         destinationContent
+            .refreshable { await store.refreshAll() }
             .enableUniversalBackGestures()
     }
 

@@ -290,9 +290,8 @@ struct WatchlistTabView: View {
         }
         .refreshable {
             await store.refreshAll(silent: false)
-            await refreshWatchQuotes()
         }
-        .task(id: MetaRequest(items: Set(store.universalWatchlist), database: updater.hotDBSuccessMessage)) {
+        .marketTask(id: MetaRequest(items: Set(store.universalWatchlist), database: updater.hotDBSuccessMessage)) {
             await reloadQuantMeta()
             guard !Task.isCancelled else { return }
             await refreshWatchQuotes()
@@ -731,7 +730,7 @@ struct UniversalAddWatchSheet: View {
             .padding(.top, 8)
             .background(AmbientCanvasBackground())
             .navigationTitle("添加任意指标至自选")
-            .task(id: updater.hotDBSuccessMessage) {
+            .marketTask(id: updater.hotDBSuccessMessage) {
                 let defaults = await Task.detached(priority: .utility) {
                     let stocks = UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: .amountDesc, limit: 60)
                     let funds = UniverseDB.shared.queryCNFunds(query: "", limit: 60)
@@ -746,7 +745,7 @@ struct UniversalAddWatchSheet: View {
                 inds = defaults.3
                 stats = defaults.4
             }
-            .task(id: [qTrim, updater.hotDBSuccessMessage ?? "", String(store.data?.eva.items.count ?? 0)]) {
+            .marketTask(id: [qTrim, updater.hotDBSuccessMessage ?? "", String(store.data?.eva.items.count ?? 0)]) {
                 let requested = qTrim
                 resolvedQuery = nil
                 hits = []

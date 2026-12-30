@@ -74,7 +74,11 @@ struct LiquidityRadarApp: App {
             .environmentObject(router)
             .environmentObject(updater)
             .environmentObject(dockState)
+            .onChange(of: updater.databaseRevision) { _ in
+                Task { await store.reloadArchive() }
+            }
             .onAppear {
+                store.databaseUpdater = updater
                 if scenePhase == .active {
                     openPendingAlert()
                     store.startAlertWatchdog()
@@ -83,6 +87,7 @@ struct LiquidityRadarApp: App {
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
+                    PortfolioLedgerStore.shared.refreshDay()
                     openPendingAlert()
                     store.refreshNotificationAuthorizationStatus()
                     store.startAlertWatchdog()
@@ -152,6 +157,7 @@ private struct LiquidityRadarSceneHost: View {
             preferredDarkRaw: $preferredDarkRaw,
             compactDensity: $compactDensity
         )
+            .background(WindowDragFeedback().frame(width: 0, height: 0))
         .environment(\.radarTheme, themeTokens)
         .preferredColorScheme(followSystem ? nil : themeTokens.colorScheme)
         .tint(themeTokens.accent)

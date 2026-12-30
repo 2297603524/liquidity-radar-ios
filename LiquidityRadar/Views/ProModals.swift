@@ -347,7 +347,7 @@ struct GlobalSearchSheet: View {
                     PinyinSearchEngine.shared.ensureIndexBuilt()
                 }
             }
-            .task(id: "\(query)|\(selectedCategory.rawValue)") {
+            .marketTask(id: "\(query)|\(selectedCategory.rawValue)") {
                 let rawQ = qTrim
                 let cat = selectedCategory
                 guard !rawQ.isEmpty else {
@@ -1925,7 +1925,7 @@ struct CreateAlertSheet: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { Button("取消") { dismiss() } }
             }
-            .task(id: searchQuery) {
+            .marketTask(id: searchQuery) {
                 let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !q.isEmpty else { searchHits = []; return }
                 try? await Task.sleep(nanoseconds: 110_000_000)
@@ -2225,6 +2225,8 @@ struct ProSettingsSheet: View {
                 }
                 .listRowBackground(theme.glassListRow)
 
+                FeedbackPreferences()
+
                 // 4. 永久用户数据保护与备份
                 Section {
                     HStack {
@@ -2244,11 +2246,12 @@ struct ProSettingsSheet: View {
                             watchlistIds: store.watchlistIds,
                             alerts: store.alerts,
                             positions: PortfolioLedgerStore.shared.positions,
+                            ledgerAccount: PortfolioLedgerStore.shared.account,
                             dcaPlans: DCAPlanStore.shared.plans
                         )
                         UIPasteboard.general.string = json
                         RadarHaptics.medium()
-                        store.showToast("已复制完整备份 JSON（自选+持仓+预警+定投+设置）")
+                        store.showToast("已复制备份，包含账户资金、持仓和流水，请妥善保管")
                     } label: {
                         Label("一键复制全部数据备份 JSON", systemImage: "doc.on.doc.fill")
                             .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.accent)
@@ -2517,7 +2520,7 @@ struct ProSettingsSheet: View {
     private var importBackupSheet: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("请先导出当前数据。恢复时，备份中的非空列表会替换对应的自选、持仓、预警或搜索记录；空列表保留本机内容。")
+                Text("请先导出当前数据。新版备份会整体替换持仓、交易、现金和预约分红，包括空账户。旧版仅恢复非空持仓，原现金不变。其他列表仅恢复非空项。")
                     .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary)
 
                 TextEditor(text: $importText)
@@ -2541,10 +2544,14 @@ struct ProSettingsSheet: View {
                     Button("立即恢复数据") {
                         switch UserDataVault.shared.parseImportJSON(importText) {
                         case .success(let payload):
-                            store.applyBackupPayload(payload)
-                            if !payload.positions.isEmpty {
-                                PortfolioLedgerStore.shared.replaceAll(payload.positions)
+                        if payload.ledgerAccount != nil || !payload.positions.isEmpty {
+                            let book = PortfolioLedgerStore.shared
+                            guard book.replaceAll(payload.positions, account: payload.ledgerAccount) else {
+                                importError = book.failure
+                                return
                             }
+                        }
+                        store.applyBackupPayload(payload)
                             if !payload.dcaPlans.isEmpty || !payload.executions.isEmpty {
                                 let plans = DCAPlanStore.shared
                                 plans.replaceAllPlans(payload.dcaPlans.isEmpty ? plans.plans : payload.dcaPlans, executions: payload.executions)

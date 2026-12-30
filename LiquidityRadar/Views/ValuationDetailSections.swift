@@ -1374,6 +1374,8 @@ private struct ExecutionForm: View {
                         Toggle("同步 \(draft.plan.etfSymbol) 持仓", isOn: $sync)
                     }
                     if sync {
+                        LabeledContent("持仓账本可用现金", value: "¥\(Fmt.num(PortfolioLedgerStore.shared.balance.yuan, digits: 2))")
+                        Text("同步时会从账本扣款，现金不足请先充值。").font(.caption)
                         TextField("实际成交均价（元）", text: $unit).keyboardType(.decimalPad)
                         TextField("实际成交份额", text: $quantity).keyboardType(.numberPad)
                     } else {
@@ -1388,7 +1390,7 @@ private struct ExecutionForm: View {
                     Button("确认打卡") {
                         if save(amount, px, count, sync) { dismiss() } else { error = true }
                     }.disabled(!(0.01...1e10).contains(amount) || (sync && (px <= 0 || count <= 0 || count.rounded() != count)))
-                    if error { Text("计划已变化或本期已记录，请返回核对。").foregroundStyle(.red) }
+                    if error { Text(sync ? "未记账，请核对可用现金、成交数据和本期打卡状态。" : "计划已变化或本期已记录，请返回核对。").foregroundStyle(.red) }
                 }
             }
             .navigationTitle(draft.plan.name)

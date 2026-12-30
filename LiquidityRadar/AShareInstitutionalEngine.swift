@@ -3,7 +3,7 @@ import SQLite3
 
 // MARK: - 观潮 v9.5 A 股机构深水区 8 大专项模型 + 离线 SQLite 查询 + 实时直连自动更新引擎
 
-struct AShareCBondItem: Identifiable, Hashable {
+struct AShareCBondItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -45,7 +45,7 @@ struct DBQualityAudit {
     let remediatedAt: String
 }
 
-struct AShareOrgSurveyItem: Identifiable, Hashable {
+struct AShareOrgSurveyItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -56,7 +56,7 @@ struct AShareOrgSurveyItem: Identifiable, Hashable {
     let place: String
 }
 
-struct AShareBuybackItem: Identifiable, Hashable {
+struct AShareBuybackItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -69,7 +69,7 @@ struct AShareBuybackItem: Identifiable, Hashable {
     let objective: String
 }
 
-struct AShareInsiderChgItem: Identifiable, Hashable {
+struct AShareInsiderChgItem: Identifiable, Hashable, Codable {
     let id: String
     let code: String
     let symbol: String
@@ -83,7 +83,7 @@ struct AShareInsiderChgItem: Identifiable, Hashable {
     let reason: String
 }
 
-struct ASharePledgeRiskItem: Identifiable, Hashable {
+struct ASharePledgeRiskItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -95,7 +95,7 @@ struct ASharePledgeRiskItem: Identifiable, Hashable {
     let industry: String
 }
 
-struct AShareGoodwillRiskItem: Identifiable, Hashable {
+struct AShareGoodwillRiskItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -105,7 +105,7 @@ struct AShareGoodwillRiskItem: Identifiable, Hashable {
     let equityRatioPct: Double
 }
 
-struct AShareNorthboundItem: Identifiable, Hashable {
+struct AShareNorthboundItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -117,7 +117,7 @@ struct AShareNorthboundItem: Identifiable, Hashable {
     let freeRatioPct: Double
 }
 
-struct AShareConsensusItem: Identifiable, Hashable {
+struct AShareConsensusItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String

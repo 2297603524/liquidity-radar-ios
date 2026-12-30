@@ -132,7 +132,7 @@ struct GlobalFinancialDataHubView: View {
         .onAppear {
             if !didInit { didInit = true; tab = initialTab }
         }
-        .task {
+        .marketTask(id: 0) {
             let offline = await Task.detached(priority: .userInitiated) {
                 (UniverseDB.shared.fetchCentralBanks(),
                  UniverseDB.shared.queryUniverseAssets(market: "FUT", query: "", sortBy: "trend"),

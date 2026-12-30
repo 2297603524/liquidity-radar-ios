@@ -56,7 +56,8 @@ private extension UniverseDB {
         SELECT report_date,notice_date,available_date,revenue_yi,profit_yi,
                revenue_yoy,profit_yoy,eps,core_eps,ocf_ps,bvps,roe
         FROM a_share_filing_history
-        WHERE code = ?
+        WHERE code = ? AND report_date <= date('now','+8 hours')
+          AND available_date BETWEEN report_date AND date('now','+8 hours')
         ORDER BY report_date DESC LIMIT 32
         """
         var stmt: OpaquePointer?
@@ -150,14 +151,14 @@ struct FilingHistoryPanel: View {
             }
         }
         .radarCard(padding: 14)
-        .task(id: symbol) {
+        .marketTask(id: symbol) {
             let key = symbol
             loaded = false
             history = []
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.reports(for: key) }.value
             guard !Task.isCancelled else { return }
             history = rows
-            selected = rows.first?.id ?? ""
+            if !rows.contains(where: { $0.id == selected }) { selected = rows.first?.id ?? "" }
             loaded = true
         }
     }

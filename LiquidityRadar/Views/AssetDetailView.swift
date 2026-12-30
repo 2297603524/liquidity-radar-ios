@@ -316,7 +316,7 @@ struct AssetDetailView: View {
                 }
             }
         }
-        .task(id: dest.id) {
+        .marketTask(id: dest.id) {
             let mapped = FullHistoryKlineLoader.tencentSymbol(forCatalogId: dest.id)?.sym
             let code = FullHistoryKlineLoader.offlineSymbol(for: dest.id)
             let seed = baseOhlcvBars
@@ -329,9 +329,14 @@ struct AssetDetailView: View {
                 fullBundle = offline
             }
             await recomputeAnalysisAsync(bundle: fullBundle)
-            guard mapped != nil, !Task.isCancelled else { return }
+            guard let mapped, !Task.isCancelled else { return }
             isLoadingFull = true
-            let loaded = await FullHistoryKlineLoader.shared.loadFullHistory(forCatalogId: dest.id, existingBars: ohlcvBars)
+            let history = await FullHistoryKlineLoader.shared.loadFullHistory(forCatalogId: dest.id, existingBars: ohlcvBars)
+            guard !Task.isCancelled else { return }
+            let tail: [OHLCVBar] = mapped.hasPrefix("us") ? [] : await UniverseDB.fetchLiveKlineTail(symbol: mapped, market: "CN")
+            let loaded = await Task.detached(priority: .utility) {
+                tail.isEmpty ? history : FullHistoryKlineLoader.combined(tail, with: history)
+            }.value
             guard !Task.isCancelled else { return }
             await recomputeAnalysisAsync(bundle: loaded)
             guard !Task.isCancelled else { return }
@@ -739,7 +744,7 @@ struct ValuationDetailView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("实时多维估值锚快照").font(.system(size: 14, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("该指数采用最新全市场实时 PE/PB 分位、ROE、股息率与无风险利率利差综合定温；带折线图标的 \(store.data?.eva.peHist.count ?? 22) 只旗舰宽基/行业指数额外附带 10 年历史 PE/PB 通道与精确分位回归测算。")
+                        Text("PE 观测 \(item.peAsOf ?? "日期未提供") · PE 曲线至 \(peSeries.last?.dateStr ?? "—") · PB 曲线至 \(pbSeries.last?.dateStr ?? "—")")
                             .font(.system(size: 12.5)).foregroundStyle(theme.inkSecondary).lineSpacing(3.2)
                     }.frame(maxWidth: .infinity, alignment: .leading).radarCard()
                 }
@@ -778,7 +783,7 @@ struct ValuationDetailView: View {
                 ))
             }
         }
-        .task(id: item.code) {
+        .marketTask(id: item.code) {
             let target = item
             let snap = store.data
             let peS = peSeries

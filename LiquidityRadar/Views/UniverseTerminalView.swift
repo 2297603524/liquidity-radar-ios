@@ -30,8 +30,11 @@ struct StockScreenerView: View {
     @State private var profileCache: [String: CNStockRichProfile] = [:]
     @State private var fundRows: [CNFundItem] = []
 
+    @State private var windowFilter = 0
+    @State private var matches = 0
+
     private var screenerReloadKey: String {
-        "\(mode)|\(query)|\(preset.rawValue)|\(sort.rawValue)|\(fundType)|\(Int(maxPE))|\(Int(maxPB*10))|\(Int(minCapYi))|\(Int(minTurnover*10))"
+        "\(windowFilter)|\(mode)|\(query)|\(preset.rawValue)|\(sort.rawValue)|\(fundType)|\(Int(maxPE))|\(Int(maxPB*10))|\(Int(minCapYi))|\(Int(minTurnover*10))"
     }
 
     private var activeFilterCount: Int {
@@ -57,7 +60,7 @@ struct StockScreenerView: View {
     }
 
     private func resetFilters() {
-        preset = .hotAmount; sort = .amountDesc; maxPE = 200; maxPB = 20; minCapYi = 0; minTurnover = 0; fundType = "ALL"; query = ""
+        windowFilter = 0; preset = .hotAmount; sort = .amountDesc; maxPE = 200; maxPB = 20; minCapYi = 0; minTurnover = 0; fundType = "ALL"; query = ""
     }
 
     var body: some View {
@@ -109,8 +112,13 @@ struct StockScreenerView: View {
                         }
                     }
 
+                    FluidSegmentedBar(options: [(0, "全部"), (1, "破前高"), (2, "净流入"), (3, "盈利价升")], selection: $windowFilter)
+                    if !store.archive.day.isEmpty {
+                        Text("日线 \(store.archive.day) · 破前高按前 20 日最高价，净流入按当日，盈利价升按净利同比和 20 日涨跌均为正")
+                            .font(.caption).foregroundStyle(theme.inkMuted)
+                    }
                     HStack {
-                        FreshnessPill(text: "命中 \(stockRows.count) 只 · 实时盘口叠加", isLive: true)
+                        Text("命中 \(matches) 只 · 显示 \(stockRows.count)").font(.caption).foregroundStyle(theme.inkSecondary)
                         Spacer()
                         Menu {
                             ForEach(ScreenerSort.allCases) { s in Button(s.rawValue) { sort = s } }
@@ -134,7 +142,7 @@ struct StockScreenerView: View {
                     } else {
                         LazyVStack(spacing: 8) {
                             ForEach(stockRows) { st in
-                                let live = store.liveQuote(for: st.symbol)
+                                let live = store.currentQuote(for: st.symbol)
                                 let px = live?.price ?? st.price
                                 let pct = live?.pct ?? st.pct
                                 Button {
@@ -144,7 +152,7 @@ struct StockScreenerView: View {
                                         market: "CN", currency: "¥", price: px, pct: pct
                                     ))
                                 } label: {
-                                    stockRowCard(st, price: px, pct: pct, isLive: live != nil)
+                                    stockRowCard(st, price: px, pct: pct, isLive: (live?.updatedAt.timeIntervalSinceNow ?? -999) >= -300)
                                 }.buttonStyle(ScalePressStyle())
                             }
                         }
@@ -204,8 +212,7 @@ struct StockScreenerView: View {
             .padding(.bottom, hidesDock ? 36 : 98)
         }
         .refreshable {
-            let syms = (mode == 0 ? stockRows.prefix(40).map { ($0.symbol, "CN") } : fundRows.prefix(40).map { ($0.symbol, "ETF") })
-            await store.refreshLiveBatchQuotes(symbols: syms)
+            await store.refreshAll()
         }
         .background(AmbientCanvasBackground())
         .navigationTitle("全市场 5,504 选股器")
@@ -218,37 +225,63 @@ struct StockScreenerView: View {
                 if let p = ScreenerPreset(rawValue: initialPresetRaw) { preset = p }
             }
         }
-        .task {
+        .marketTask(id: 0) {
             let st = await Task.detached(priority: .utility) { UniverseDB.shared.fetchStats() }.value
             stats = st
         }
-        .task(id: screenerReloadKey) {
+        .marketTask(id: screenerReloadKey) {
             let m = mode, q = query, pr = preset, sr = sort, ft = fundType
             let mpe = maxPE, mpb = maxPB, mcap = minCapYi, mto = minTurnover
             if m == 0 {
-                let (rows, profs) = await Task.detached(priority: .userInitiated) { () -> ([CNStockItem], [String: CNStockRichProfile]) in
-                    var base = UniverseDB.shared.queryCNStocks(query: q, preset: pr, sort: sr, limit: 180)
-                    let qTrim = q.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if base.isEmpty && !qTrim.isEmpty {
-                        // 拼音缩写兜底检索（如 zjky -> 紫金矿业、招金矿业）
-                        let all = UniverseDB.shared.queryCNStocks(query: "", preset: .hotAmount, sort: sr, limit: 6000)
-                        base = Array(all.filter { PinyinHelper.matches(query: qTrim, name: $0.name, code: $0.code) }.prefix(120))
+                let windows = store.archive.windows, quotes = store.liveQuoteMap
+                let latest = store.archive.day, scope = windowFilter
+                let (rows, profs, count) = await Task.detached(priority: .userInitiated) { () -> ([CNStockItem], [String: CNStockRichProfile], Int) in
+                    let dynamic = pr == .momentum || pr == .oversold
+                    let key = q.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let all = UniverseDB.shared.queryCNStocks(query: "", preset: dynamic ? .hotAmount : pr, sort: sr, limit: Int(Int32.max))
+                    func move(_ item: CNStockItem) -> Double {
+                        guard let quote = quotes[item.symbol],
+                              FastDateFmt.ymdShanghai(quote.updatedAt) >= (windows[item.symbol]?.day ?? "") else { return item.pct }
+                        return quote.pct
                     }
-                    let filtered = base.filter { st in
-                        (mpe >= 199.5 || (st.pe > 0 && st.pe <= mpe)) &&
-                        (mpb >= 19.5 || (st.pb > 0 && st.pb <= mpb)) &&
-                        (mcap <= 0.1 || st.mktcapYi >= mcap) &&
-                        (mto <= 0.05 || st.turnover >= mto)
+                    var moves: [String: Double] = [:]
+                    var filtered = all.filter { st in
+                        if !key.isEmpty && !st.name.lowercased().contains(key) && !st.symbol.contains(key)
+                            && !PinyinHelper.matches(query: key, name: st.name, code: st.code) { return false }
+                        if scope != 0 {
+                            guard let w = windows[st.symbol], w.day == latest else { return false }
+                            if scope == 1 && !w.breakout { return false }
+                            if scope == 2 && !(w.flowDay == w.day && (w.net ?? 0) > 0) { return false }
+                            if scope == 3 && !((w.growth ?? 0) > 0 && (w.return20 ?? 0) > 0) { return false }
+                        }
+                        if dynamic || sr == .pctDesc || sr == .pctAsc {
+                            let pct = move(st)
+                            if pr == .momentum && pct < 3 { return false }
+                            if pr == .oversold && pct > -3.5 { return false }
+                            moves[st.symbol] = pct
+                        }
+                        return (mpe >= 199.5 || (st.pe > 0 && st.pe <= mpe)) &&
+                            (mpb >= 19.5 || (st.pb > 0 && st.pb <= mpb)) &&
+                            (mcap <= 0.1 || st.mktcapYi >= mcap) &&
+                            (mto <= 0.05 || st.turnover >= mto)
                     }
-                    var pMap: [String: CNStockRichProfile] = [:]
-                    pMap.reserveCapacity(filtered.count)
-                    for st in filtered {
-                        if let p = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: st.code) {
-                            pMap[st.code] = p
+                    if sr == .pctDesc || sr == .pctAsc {
+                        filtered.sort {
+                            let a = moves[$0.symbol] ?? $0.pct, b = moves[$1.symbol] ?? $1.pct
+                            if a == b { return $0.symbol < $1.symbol }
+                            return sr == .pctDesc ? a > b : a < b
                         }
                     }
-                    return (filtered, pMap)
+                    let page = Array(filtered.prefix(180))
+                    var profiles: [String: CNStockRichProfile] = [:]
+                    for st in page {
+                        if Task.isCancelled { break }
+                        profiles[st.code] = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: st.symbol)
+                    }
+                    return (page, profiles, filtered.count)
                 }.value
+                guard !Task.isCancelled else { return }
+                matches = count
                 stockRows = rows
                 profileCache = profs
                 let syms = rows.prefix(35).map { ($0.symbol, "CN") }
@@ -265,6 +298,7 @@ struct StockScreenerView: View {
                     }
                     return res
                 }.value
+                guard !Task.isCancelled else { return }
                 fundRows = fRows
             }
         }
@@ -340,6 +374,11 @@ struct StockScreenerView: View {
     private func stockRowCard(_ st: CNStockItem, price: Double, pct: Double, isLive: Bool) -> some View {
         let prof = profileCache[st.code]
         return VStack(alignment: .leading, spacing: 6) {
+            if let quote = store.currentQuote(for: st.symbol) {
+                Text("报价 \(FastDateFmt.ymdHmsShanghai(quote.updatedAt)) 北京时间").font(.caption2).foregroundStyle(theme.inkMuted)
+            } else {
+                Text("离线参考价 · 报价时间未提供").font(.caption2).foregroundStyle(theme.inkMuted)
+            }
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
@@ -451,7 +490,7 @@ struct GlobalFlagshipsView: View {
                 ) { market = "ALL"; signalFilter = "全部"; minSharpe = -2.0; query = "" }
 
                 HStack {
-                    FreshnessPill(text: "命中 \(rows.count) 只 · 10–16年K线 + 实时叠加", isLive: true)
+                    Text("命中 \(rows.count) 只 · 行情与历史数据").font(.caption)
                     Spacer()
                     Menu {
                         Button("按趋势评分↓") { sortBy = "trend" }
@@ -496,7 +535,7 @@ struct GlobalFlagshipsView: View {
                                     market: item.market, currency: cur, price: px, pct: pct
                                 ))
                             } label: {
-                                flagshipCard(item, currency: cur, price: px, pct: pct, isLive: live != nil)
+                                flagshipCard(item, currency: cur, price: px, pct: pct, isLive: (live?.updatedAt.timeIntervalSinceNow ?? -999) >= -300)
                             }.buttonStyle(ScalePressStyle())
                         }
                     }
@@ -507,7 +546,7 @@ struct GlobalFlagshipsView: View {
             .padding(.bottom, hidesDock ? 36 : 98)
         }
         .refreshable {
-            await store.refreshLiveBatchQuotes(symbols: rows.prefix(50).map { ($0.symbol, $0.market) })
+            await store.refreshAll()
         }
         .background(AmbientCanvasBackground())
         .navigationTitle("全球 527 旗舰池")
@@ -516,7 +555,7 @@ struct GlobalFlagshipsView: View {
         .onAppear {
             if !didInit { didInit = true; market = initialMarket }
         }
-        .task(id: flagshipReloadKey) {
+        .marketTask(id: flagshipReloadKey) {
             let m = market, q = query, sb = sortBy, sf = signalFilter, ms = minSharpe
             let res = await Task.detached(priority: .userInitiated) {
                 var base = UniverseDB.shared.queryUniverseAssets(market: m, query: q, sortBy: sb)
@@ -675,11 +714,75 @@ struct UniverseStockDetailView: View {
         return isPrefix && market != "ETF" && market != "FUT"
     }
 
-    private var livePrice: Double {
-        f10Bundle.orderBook?.price ?? store.liveQuote(for: symbol)?.price ?? bars.last?.close ?? (price > 0 ? price : (offlineSnapState?.price ?? 0))
+    @State private var detailRevision = 0
+    @State private var loadedSymbol = ""
+    @State private var recentQuotes: [LiveQuotePatch] = []
+
+    private var selectedQuote: LiveQuotePatch? {
+        let mapped = store.liveQuote(for: symbol)
+        let book = f10Bundle.orderBook
+        var chosen = mapped
+        if let book, book.updatedAt >= (mapped?.updatedAt ?? .distantPast) {
+            chosen = LiveQuotePatch(price: book.price, pct: book.pct, prevClose: book.prevClose, updatedAt: book.updatedAt)
+        }
+        if isCNStock, let quote = chosen, let last = bars.last,
+           FastDateFmt.ymdShanghai(quote.updatedAt) < last.dateStr { return nil }
+        return chosen
     }
+
+    private var livePrice: Double {
+        selectedQuote?.price ?? bars.last?.close ?? offlineSnapState?.price ?? price
+    }
+
+    private var barChange: Double? {
+        guard bars.count > 1, let last = bars.last, bars[bars.count - 2].close > 0 else { return nil }
+        return (last.close / bars[bars.count - 2].close - 1) * 100
+    }
+
     private var livePct: Double {
-        f10Bundle.orderBook?.pct ?? store.liveQuote(for: symbol)?.pct ?? (price > 0 ? pct : (offlineSnapState?.pct ?? pct))
+        selectedQuote?.pct ?? barChange ?? offlineSnapState?.pct ?? pct
+    }
+
+    private var priceSource: String {
+        if let q = selectedQuote {
+            let stamp = FastDateFmt.ymdHmsShanghai(q.updatedAt)
+            return "报价 \(stamp) 北京时间" + (q.updatedAt.timeIntervalSinceNow < -300 ? " · 历史/缓存" : "")
+        }
+        if let day = bars.last?.dateStr { return "日线收盘 \(day)" }
+        return "离线参考 · 报价时间未提供"
+    }
+
+    @ViewBuilder private var evidenceCard: some View {
+        if isCNStock, let w = store.archive.windows[symbol.lowercased()] {
+            VStack(alignment: .leading, spacing: 7) {
+                Text("收盘与资金 · \(w.day.isEmpty ? "无有效日线" : w.day)").font(.subheadline.weight(.semibold))
+                if let ret = w.return20, let hi = w.high, let lo = w.low {
+                    Text("20 日涨跌 \(Fmt.signed(ret, digits: 2, suffix: "%")) · \(w.breakout ? "收盘突破前高" : "未突破前高")")
+                    Text("前 20 个交易日区间 \(Fmt.num(lo, digits: 2)) – \(Fmt.num(hi, digits: 2))")
+                } else {
+                    Text("20 日涨跌样本不足")
+                }
+                if recentQuotes.count >= 2, let start = recentQuotes.last, let end = recentQuotes.first, start.price > 0 {
+                    let change = (end.price / start.price - 1) * 100
+                    Text("存档报价对比 · \(FastDateFmt.ymdShanghai(start.updatedAt)) 至 \(FastDateFmt.ymdShanghai(end.updatedAt))")
+                    Text("\(Fmt.num(start.price, digits: 2)) → \(Fmt.num(end.price, digits: 2)) · \(Fmt.signed(change, digits: 2, suffix: "%"))（非复权）")
+                }
+                if let net = w.net {
+                    Text("资金净流入 \(Fmt.signed(net, digits: 0, suffix: " 万元")) · \(w.flowDay)")
+                } else {
+                    Text("资金流暂无可用记录")
+                }
+                if let growth = w.growth {
+                    Text("\(w.report) 净利润同比 \(Fmt.signed(growth, digits: 1, suffix: "%")) · \(w.available) 可用")
+                } else {
+                    Text("截至该交易日暂无可用净利润增速")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(theme.inkSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .radarCard(padding: 13)
+        }
     }
 
     private func recomputeStockReport() async {
@@ -715,6 +818,7 @@ struct UniverseStockDetailView: View {
                             DeltaPill(text: Fmt.signed(livePct, digits: 2, suffix: "%"), direction: livePct > 0 ? 1 : (livePct < 0 ? -1 : 0))
                         }
                         Text(subtitle).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.inkMuted).lineLimit(1)
+                        Text(priceSource).font(.caption2).foregroundStyle(theme.inkSecondary)
                     }
                     Spacer()
                     if let p = offlineProfile, !p.industry.isEmpty {
@@ -735,6 +839,7 @@ struct UniverseStockDetailView: View {
                 }
 
                 if !isCNStock || cnTab == 0 {
+                    evidenceCard
                     // K线主图卡片
                     VStack(alignment: .leading, spacing: 10) {
                         if !bars.isEmpty {
@@ -755,7 +860,7 @@ struct UniverseStockDetailView: View {
                                 title: "暂未拉取到 \(symbol) 日 K 线",
                                 message: loadError ?? "网络暂时波动，请点击下方重试直连最新行情通道。",
                                 primaryTitle: "重新拉取 K 线",
-                                primaryAction: { Task { await loadBars() } }
+                                primaryAction: { Task { await reloadDetail() } }
                             )
                         }
                     }.radarCard()
@@ -836,7 +941,7 @@ struct UniverseStockDetailView: View {
                             HStack {
                                 Text("最近 20 个交易日 OHLCV 明细").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                                 Spacer()
-                                FreshnessPill(text: "至 \(bars.last?.dateStr ?? "")", isLive: true)
+                                Text("日线至 \(bars.last?.dateStr ?? "—")").font(.caption)
                             }
                             ForEach(Array(bars.suffix(20).reversed())) { b in
                                 let up = b.close >= b.open
@@ -873,8 +978,7 @@ struct UniverseStockDetailView: View {
             .padding(.bottom, 36)
         }
         .refreshable {
-            await loadBars()
-            if isCNStock { await loadF10() }
+            await reloadDetail()
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(title)
@@ -900,89 +1004,117 @@ struct UniverseStockDetailView: View {
                 }
             }
         }
-        .task(id: symbol) {
-            let sym = symbol, mkt = market, pxInit = price, isCN = isCNStock, needMeta = extraMeta.isEmpty
-            loadedMeta = []
-            offlineSnapState = nil
-            offlineProfile = nil
-            consensusItem = nil
-            riskSnapshot = nil
-            let initPack = await Task.detached(priority: .userInitiated) {
-                let meta: [(String, String)] = needMeta ? UniverseDB.shared.buildMetaForSymbol(sym, market: mkt, fallbackPrice: pxInit) : []
-                let snap: (price: Double, pct: Double)? = (pxInit <= 0 && isCN) ? UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) : nil
-                guard isCN else {
-                    return (meta, snap, nil as CNStockRichProfile?, nil as AShareConsensusItem?, nil as StockRiskSnapshot?, [] as [CNQuarterFinancial], [] as [CNHolderCountPoint], [] as [CNBonusHistory])
-                }
-                let prof = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: sym)
-                let cons = UniverseDB.shared.fetchConsensusForStock(symbolOrCode: sym)
-                let risk = UniverseDB.shared.fetchStockRiskSnapshot(symbolOrCode: sym)
-                let offFin = UniverseDB.shared.fetchOfflineFinancialHistory(symbolOrCode: sym)
-                let offHold = UniverseDB.shared.fetchOfflineHolderHistory(symbolOrCode: sym)
-                let offDiv = UniverseDB.shared.fetchOfflineDividendHistory(symbolOrCode: sym)
-                return (meta, snap, prof, cons, risk, offFin, offHold, offDiv)
-            }.value
-            guard !Task.isCancelled else { return }
-            if !initPack.0.isEmpty { loadedMeta = initPack.0 }
-            if let s = initPack.1 { offlineSnapState = s }
-            offlineProfile = initPack.2
-            consensusItem = initPack.3
-            riskSnapshot = initPack.4
-            if !initPack.5.isEmpty { f10Bundle.financials = initPack.5 }
-            if !initPack.6.isEmpty { f10Bundle.holderTrend = initPack.6 }
-            if !initPack.7.isEmpty { f10Bundle.bonuses = initPack.7 }
+        .marketTask(id: symbol) { await reloadDetail() }
+    }
 
-            async let bTask: Void = loadBars()
-            async let fTask: Void = loadF10IfNeeded()
-            _ = await (bTask, fTask)
+    private func reloadDetail() async {
+        detailRevision &+= 1
+        let ticket = detailRevision
+        let sym = symbol, mkt = market, pxInit = price, isCN = isCNStock, needMeta = extraMeta.isEmpty
+        if loadedSymbol != sym {
+            loadedSymbol = sym
+            recentQuotes = []
+            reportRevision &+= 1
+            bars = []; weeklyBars = []; monthlyBars = []
+            loadedMeta = []; offlineSnapState = nil; offlineProfile = nil
+            consensusItem = nil; riskSnapshot = nil; cachedReport = nil
+            f10Bundle = CNStockF10Bundle()
         }
+        let initPack = await Task.detached(priority: .userInitiated) {
+            let meta: [(String, String)] = needMeta ? UniverseDB.shared.buildMetaForSymbol(sym, market: mkt, fallbackPrice: pxInit) : []
+            let snap: (price: Double, pct: Double)? = isCN ? UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: sym) : nil
+            guard isCN else {
+                return (meta, snap, nil as CNStockRichProfile?, nil as AShareConsensusItem?, nil as StockRiskSnapshot?, [] as [CNQuarterFinancial], [] as [CNHolderCountPoint], [] as [CNBonusHistory])
+            }
+            let prof = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: sym)
+            let cons = UniverseDB.shared.fetchConsensusForStock(symbolOrCode: sym)
+            let risk = UniverseDB.shared.fetchStockRiskSnapshot(symbolOrCode: sym)
+            let offFin = UniverseDB.shared.fetchOfflineFinancialHistory(symbolOrCode: sym)
+            let offHold = UniverseDB.shared.fetchOfflineHolderHistory(symbolOrCode: sym)
+            let offDiv = UniverseDB.shared.fetchOfflineDividendHistory(symbolOrCode: sym)
+            return (meta, snap, prof, cons, risk, offFin, offHold, offDiv)
+        }.value
+        guard !Task.isCancelled, ticket == detailRevision else { return }
+        if isCN {
+            let history = await AShareArchive.shared.recentQuotes(for: sym.lowercased())
+            guard !Task.isCancelled, ticket == detailRevision else { return }
+            recentQuotes = history
+        }
+        if !initPack.0.isEmpty { loadedMeta = initPack.0 }
+        if let s = initPack.1 { offlineSnapState = s }
+        offlineProfile = initPack.2
+        consensusItem = initPack.3
+        riskSnapshot = initPack.4
+        if f10Bundle.financials.isEmpty || (initPack.5.first?.period ?? "") > (f10Bundle.financials.first?.period ?? "") {
+            f10Bundle.financials = initPack.5
+        }
+        if f10Bundle.holderTrend.isEmpty || (initPack.6.first?.date ?? "") > (f10Bundle.holderTrend.first?.date ?? "") {
+            f10Bundle.holderTrend = initPack.6
+        }
+        if f10Bundle.bonuses.isEmpty { f10Bundle.bonuses = initPack.7 }
+
+        async let bTask: Void = loadBars(ticket)
+        async let fTask: Void = loadF10IfNeeded(ticket)
+        _ = await (bTask, fTask)
     }
 
-    private func loadF10IfNeeded() async {
+    private func loadF10IfNeeded(_ ticket: Int) async {
         guard isCNStock else { return }
-        await loadF10()
+        await loadF10(ticket)
     }
 
-    private func loadF10() async {
+    private func loadF10(_ ticket: Int) async {
         isLoadingF10 = true
         let prevFin = f10Bundle.financials
         let prevHold = f10Bundle.holderTrend
         let prevDiv = f10Bundle.bonuses
         var res = await AShareF10Engine.fetchFullStockData(symbol: symbol)
-        if res.financials.isEmpty { res.financials = prevFin }
-        if res.holderTrend.isEmpty { res.holderTrend = prevHold }
+        guard !Task.isCancelled, ticket == detailRevision else { return }
+        if res.financials.isEmpty || (res.financials.first?.period ?? "") < (prevFin.first?.period ?? "") { res.financials = prevFin }
+        if res.holderTrend.isEmpty || (res.holderTrend.first?.date ?? "") < (prevHold.first?.date ?? "") { res.holderTrend = prevHold }
+        if res.minutes.isEmpty || res.minuteDate < f10Bundle.minuteDate {
+            res.minuteDate = f10Bundle.minuteDate
+            res.minutes = f10Bundle.minutes
+        }
+        if res.reports.isEmpty { res.reports = f10Bundle.reports }
+        if res.announcements.isEmpty { res.announcements = f10Bundle.announcements }
+        if res.capitalFlows.isEmpty { res.capitalFlows = f10Bundle.capitalFlows }
         if res.bonuses.isEmpty { res.bonuses = prevDiv }
+        if let old = f10Bundle.orderBook, old.updatedAt > (res.orderBook?.updatedAt ?? .distantPast) {
+            res.orderBook = old
+        }
         f10Bundle = res
         isLoadingF10 = false
         await recomputeStockReport()
     }
 
-    private func loadBars() async {
+    private func loadBars(_ ticket: Int) async {
         loadError = nil
         let code = symbol
         let local = await Task.detached(priority: .userInitiated) {
             UniverseDB.shared.fetchKlineBars(symbol: code, limit: 25000)
         }.value
-        guard !Task.isCancelled else { return }
-        if !local.isEmpty {
+        guard !Task.isCancelled, ticket == detailRevision else { return }
+        if !local.isEmpty && bars.isEmpty {
             bars = local
             await recomputeStockReport()
-        } else {
+        } else if bars.isEmpty {
             isLoading = true
         }
         // 永不停更尾根缝合 + 后台拉取上市以来全历史（日/周/月K）
         isLoadingFullHistory = true
-        async let liveQuoteTask: Void = store.refreshLiveBatchQuotes(symbols: [(symbol, market)])
+        async let liveQuoteTask: Void = store.refreshLiveBatchQuotes(symbols: [(symbol, market)], force: true)
         async let tailTask = UniverseDB.fetchLiveKlineTail(symbol: symbol, market: market)
         async let fullTask = FullHistoryKlineLoader.shared.loadFullHistory(symbol: symbol, market: market, existingBars: local)
         let (tail, fullBundle) = await (tailTask, fullTask)
         _ = await liveQuoteTask
 
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, ticket == detailRevision else { return }
         let updated = await Task.detached(priority: .userInitiated) {
             tail.isEmpty ? fullBundle : FullHistoryKlineLoader.combined(tail, with: fullBundle)
         }.value
-        guard !Task.isCancelled else { return }
-        if !updated.daily.isEmpty {
+        guard !Task.isCancelled, ticket == detailRevision else { return }
+        if !updated.daily.isEmpty, (updated.daily.last?.dateStr ?? "") >= (bars.last?.dateStr ?? "") {
             bars = updated.daily
             weeklyBars = updated.weekly
             monthlyBars = updated.monthly

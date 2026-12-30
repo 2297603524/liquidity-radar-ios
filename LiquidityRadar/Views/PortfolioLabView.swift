@@ -477,7 +477,7 @@ struct PortfolioLabView: View {
         .navigationTitle("组合回测与压力测试")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
-        .task(id: computeKey) {
+        .marketTask(id: computeKey) {
             await recomputePortfolioAsync()
         }
         .sheet(item: $drillTarget) { target in

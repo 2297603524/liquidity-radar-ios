@@ -55,8 +55,8 @@ enum FastDateFmt {
     private static let ymdHmFmt = make("yyyy-MM-dd HH:mm")
     private static let ymdHmsFmt = make("yyyy-MM-dd HH:mm:ss")
     private static let ymdHmsShFmt = make("yyyy-MM-dd HH:mm:ss", tz: TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600) ?? .current)
-    private static let mmddFmt = make("MM/dd")
-    private static let yymmFmt = make("yy/MM")
+    private static let mmddFmt = make("MM/dd", tz: TimeZone(secondsFromGMT: 0) ?? .current)
+    private static let yymmFmt = make("yy/MM", tz: TimeZone(secondsFromGMT: 0) ?? .current)
 
     static func hm(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return hmFmt.string(from: date) }
     static func hms(_ date: Date = Date()) -> String { lock.lock(); defer { lock.unlock() }; return hmsFmt.string(from: date) }
@@ -99,10 +99,10 @@ enum DateParse {
         let d: Date
         if s.count >= 10, let parsed = ymd.date(from: String(s.prefix(10))) {
             d = parsed
-        } else if s.count >= 7, let parsed = ym.date(from: String(s.prefix(7))) {
+        } else if s.count == 7, let parsed = ym.date(from: s) {
             d = parsed
         } else {
-            d = Date()
+            d = .distantPast
         }
         if cache.count > 20000 { cache.removeAll(keepingCapacity: true) }
         cache[s] = d
@@ -1380,6 +1380,7 @@ struct EvaItem: Identifiable, Hashable, Codable {
     var pbPct: Double
     var roe: Double
     var div: Double
+    var peAsOf: String? = nil
     var zone: String
 }
 

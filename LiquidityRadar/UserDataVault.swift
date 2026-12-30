@@ -1,5 +1,162 @@
 import Foundation
 
+struct PortfolioTradeRecord: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var date: String
+    var symbol: String
+    var name: String
+    var market: String
+    var isBuy: Bool
+    var shares: Double
+    var price: Double
+    var feeCny: Double
+    var fxRate: Double
+    var realizedPnlCny: Double // 卖出时记录已实现盈亏（含汇率差与费用），买入为 0
+    var note: String = ""
+}
+
+/// Signed RMB cents. Only user-confirmed dividends may have a future value date.
+struct LedgerCashEntry: Codable, Identifiable, Hashable {
+    enum Kind: String, Codable, CaseIterable {
+        case deposit, withdrawal, buy, sell, dividend
+        var title: String {
+            switch self {
+            case .deposit: return "充值"
+            case .withdrawal: return "提现"
+            case .buy: return "买入"
+            case .sell: return "卖出"
+            case .dividend: return "分红"
+            }
+        }
+    }
+    var id = UUID().uuidString
+    let kind: Kind
+    let day: String
+    let cents: Int64
+    var symbol = ""
+    var note = ""
+
+    static let maximum: Int64 = 100_000_000_000_000
+    static func amount(_ input: String) -> Int64? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count <= 16, text.range(of: #"^[0-9]+(\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,
+              let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
+              value > 0, value <= Decimal(maximum / 100) else { return nil }
+        return NSDecimalNumber(decimal: value * 100).int64Value
+    }
+
+    static func settlement(isBuy: Bool, shares: Double, price: Double, rate: Double, fee: Double) -> Int64? {
+        guard [shares, price, rate].allSatisfy({ $0 > 0 && $0 <= 1e12 }), fee >= 0, fee <= 1e12 else { return nil }
+        let posix = Locale(identifier: "en_US_POSIX")
+        guard let count = Decimal(string: String(shares), locale: posix),
+              let unit = Decimal(string: String(price), locale: posix),
+              let fx = Decimal(string: String(rate), locale: posix),
+              let fees = Decimal(string: String(fee), locale: posix) else { return nil }
+        let gross = count * unit * fx
+        var raw = (isBuy ? gross + fees : gross - fees) * 100
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &raw, 0, .plain)
+        guard rounded > 0, rounded <= Decimal(maximum) else { return nil }
+        let cents = NSDecimalNumber(decimal: rounded).int64Value
+        return isBuy ? -cents : cents
+    }
+
+    var dividendKey: String {
+        let code = PinyinHelper.normalized(symbol).uppercased()
+        let normalized = code.replacingOccurrences(of: #"^(SH|SZ|BJ)(?=[0-9]{6}$)"#, with: "", options: .regularExpression)
+        return normalized + "|" + day
+    }
+
+    static func validDay(_ day: String) -> Bool {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, (1900...9999).contains(parts[0]),
+              (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return false }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        guard let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return false }
+        return FastDateFmt.ymdShanghai(date) == day
+    }
+}
+
+struct LedgerCashSummary {
+    var cash: Int64 = 0
+    var funding: Int64 = 0
+    var paid: Int64 = 0
+    var pending: Int64 = 0
+    var nextDay: String?
+    var yuan: Double { Double(cash) / 100 }
+    func exposure(_ marketValue: Double) -> Double {
+        marketValue > 0 ? marketValue / (marketValue + yuan) : 0
+    }
+}
+
+struct LedgerAccount: Codable {
+    var entries: [LedgerCashEntry] = []
+    var trades: [PortfolioTradeRecord] = []
+
+    func summary(on day: String) -> LedgerCashSummary {
+        var result = LedgerCashSummary()
+        for item in entries {
+            if item.day > day {
+                if item.kind == .dividend {
+                    result.pending += item.cents
+                    result.nextDay = min(result.nextDay ?? item.day, item.day)
+                }
+                continue
+            }
+            result.cash += item.cents
+            if item.kind == .dividend { result.paid += item.cents }
+            if item.kind == .deposit || item.kind == .withdrawal { result.funding += item.cents }
+        }
+        return result
+    }
+
+    func problem(with item: LedgerCashEntry, today: String) -> String? {
+        guard LedgerCashEntry.validDay(item.day), item.kind == .dividend || item.day == today,
+              (-LedgerCashEntry.maximum...LedgerCashEntry.maximum).contains(item.cents), item.cents != 0,
+              (item.cents < 0) == (item.kind == .buy || item.kind == .withdrawal) else { return "金额或日期无效" }
+        if item.kind == .dividend {
+            guard !PinyinHelper.normalized(item.symbol).isEmpty else { return "请选择或填写分红代码" }
+            let key = item.dividendKey
+            if entries.contains(where: { $0.kind == .dividend && $0.dividendKey == key }) {
+                return "这个代码当天已有分红，请核对资金流水"
+            }
+        }
+        let balance = summary(on: today)
+        guard balance.cash + item.cents >= 0 else { return "可用现金不足，请先在持仓账本充值" }
+        guard entries.reduce(Int64(0), { $0 + abs($1.cents) }) <= 1_000_000_000_000_000_000 - abs(item.cents)
+        else { return "超出账本金额上限" }
+        return nil
+    }
+
+    func valid(on today: String) -> Bool {
+        var ids = Set<String>(), dividends = Set<String>(), days = Set<String>()
+        var turnover: Int64 = 0
+        for e in entries {
+            guard !e.id.isEmpty, ids.insert(e.id).inserted,
+                  (-LedgerCashEntry.maximum...LedgerCashEntry.maximum).contains(e.cents), e.cents != 0,
+                  (e.cents < 0) == (e.kind == .withdrawal || e.kind == .buy),
+                  e.kind == .dividend || e.day <= today,
+                  days.contains(e.day) || LedgerCashEntry.validDay(e.day) else { return false }
+            days.insert(e.day)
+            if e.kind == .dividend || e.kind == .buy || e.kind == .sell {
+                guard !PinyinHelper.normalized(e.symbol).isEmpty else { return false }
+            }
+            if e.kind == .dividend && !dividends.insert(e.dividendKey).inserted { return false }
+            turnover += abs(e.cents)
+            if turnover > 1_000_000_000_000_000_000 { return false }
+        }
+        var balance: Int64 = 0
+        for entry in entries.enumerated().sorted(by: { ($0.element.day, $0.offset) < ($1.element.day, $1.offset) }) {
+            balance += entry.element.cents
+            if balance < 0 { return false }
+        }
+        return Set(trades.map(\.id)).count == trades.count && trades.allSatisfy {
+            !$0.id.isEmpty && !$0.symbol.isEmpty && $0.shares > 0 && $0.price > 0 && $0.feeCny >= 0 && $0.fxRate > 0
+        }
+    }
+}
+
 // MARK: - 观潮 v12.0 永久用户数据保险库（Documents 原子双持久化 + 向前/向后兼容 Schema + 一键导入导出）
 
 struct UserDataBackupPayload: Codable {
@@ -9,6 +166,7 @@ struct UserDataBackupPayload: Codable {
     var watchlistIds: [String]
     var alerts: [PriceAlert]
     var positions: [PortfolioPosition]
+    var ledgerAccount: LedgerAccount?
     var executions: [DCAExecutionRecord] = []
     var monthlyDCALimit: Double?
     var dcaPlans: [DCAPlanItem]
@@ -44,7 +202,7 @@ struct UserDataBackupPayload: Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, exportedAt, universalWatchlist, watchlistIds, alerts, positions, dcaPlans, executions, monthlyDCALimit, searchHistory, themeRaw, intlColors, glassOpacity
+        case schemaVersion, exportedAt, universalWatchlist, watchlistIds, alerts, positions, dcaPlans, executions, monthlyDCALimit, searchHistory, themeRaw, intlColors, glassOpacity, ledgerAccount
     }
 
     init(from decoder: Decoder) throws {
@@ -54,7 +212,12 @@ struct UserDataBackupPayload: Codable {
         self.universalWatchlist = (try? c.decodeIfPresent([UniversalWatchItem].self, forKey: .universalWatchlist)) ?? []
         self.watchlistIds = (try? c.decodeIfPresent([String].self, forKey: .watchlistIds)) ?? []
         self.alerts = (try? c.decodeIfPresent([PriceAlert].self, forKey: .alerts)) ?? []
-        self.positions = (try? c.decodeIfPresent([PortfolioPosition].self, forKey: .positions)) ?? []
+        ledgerAccount = try c.decodeIfPresent(LedgerAccount.self, forKey: .ledgerAccount)
+        if ledgerAccount != nil {
+            positions = try c.decode([PortfolioPosition].self, forKey: .positions)
+        } else {
+            self.positions = (try? c.decodeIfPresent([PortfolioPosition].self, forKey: .positions)) ?? []
+        }
         self.monthlyDCALimit = try? c.decodeIfPresent(Double.self, forKey: .monthlyDCALimit)
         self.executions = (try? c.decodeIfPresent([DCAExecutionRecord].self, forKey: .executions)) ?? []
         self.dcaPlans = (try? c.decodeIfPresent([DCAPlanItem].self, forKey: .dcaPlans)) ?? []
@@ -114,18 +277,27 @@ final class UserDataVault {
     }
 
     /// 原子更新保险库（支持局部字段更新，避免互相覆盖）
+    @discardableResult
     func updateVault(
         universalWatchlist: [UniversalWatchItem]? = nil,
         watchlistIds: [String]? = nil,
         alerts: [PriceAlert]? = nil,
         positions: [PortfolioPosition]? = nil,
+        ledgerAccount: LedgerAccount? = nil,
         dcaPlans: [DCAPlanItem]? = nil,
         executions: [DCAExecutionRecord]? = nil,
         monthlyDCALimit: Double? = nil,
         searchHistory: [String]? = nil
-    ) {
+    ) -> Bool {
         lock.lock()
-        var current = loadVaultUnlocked() ?? UserDataBackupPayload()
+        defer { lock.unlock() }
+        let previous = loadVaultUnlocked()
+        if previous == nil, let url = vaultFileURL, FileManager.default.fileExists(atPath: url.path) { return false }
+        var current = previous ?? UserDataBackupPayload()
+        if let ledgerAccount {
+            current.schemaVersion = 14
+            current.ledgerAccount = ledgerAccount
+        }
         if let uw = universalWatchlist { current.universalWatchlist = uw }
         if let wi = watchlistIds { current.watchlistIds = wi }
         if let al = alerts { current.alerts = al }
@@ -139,9 +311,9 @@ final class UserDataVault {
         current.intlColors = UserDefaults.standard.bool(forKey: "lr.v5.intlColors")
         let gOp = UserDefaults.standard.double(forKey: "lr.v12.glassOpacity")
         if gOp > 0 { current.glassOpacity = gOp }
-        saveVaultUnlocked(current)
+        guard saveVaultUnlocked(current) else { return false }
         UserDefaults.standard.set(true, forKey: seededKey)
-        lock.unlock()
+        return true
     }
 
     func loadSearchHistory() -> [String] {
@@ -166,6 +338,7 @@ final class UserDataVault {
         watchlistIds: [String],
         alerts: [PriceAlert],
         positions: [PortfolioPosition],
+        ledgerAccount: LedgerAccount? = nil,
         dcaPlans: [DCAPlanItem]? = nil
     ) -> String {
         var payload = UserDataBackupPayload(
@@ -182,6 +355,8 @@ final class UserDataVault {
             glassOpacity: UserDefaults.standard.object(forKey: "lr.v12.glassOpacity") as? Double ?? 0.70
         )
         let archived = loadVault()
+        payload.ledgerAccount = ledgerAccount ?? archived?.ledgerAccount
+        if payload.ledgerAccount != nil { payload.schemaVersion = 14 }
         payload.executions = archived?.executions ?? []
         payload.monthlyDCALimit = UserDefaults.standard.object(forKey: "lr.v13.dca.limit") as? Double ?? archived?.monthlyDCALimit
         let enc = JSONEncoder()
@@ -208,7 +383,9 @@ final class UserDataVault {
             }
             // 对外部导入严格验证，不能让兼容旧镜像的容错解码把坏备份当作恢复成功。
             guard let fields = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  (1...13).contains(payload.schemaVersion),
+                  (1...14).contains(payload.schemaVersion),
+                  (payload.schemaVersion == 14) == (payload.ledgerAccount != nil),
+                  payload.ledgerAccount?.valid(on: FastDateFmt.ymdShanghai()) ?? true,
                   fields["schemaVersion"] == nil || fields["schemaVersion"] as? Int == payload.schemaVersion,
                   fields["universalWatchlist"] == nil || (fields["universalWatchlist"] as? [Any])?.count == payload.universalWatchlist.count,
                   fields["positions"] == nil || (fields["positions"] as? [Any])?.count == payload.positions.count,
@@ -219,7 +396,7 @@ final class UserDataVault {
                   fields["watchlistIds"] == nil || (fields["watchlistIds"] as? [String]) == payload.watchlistIds,
                   fields["searchHistory"] == nil || (fields["searchHistory"] as? [String]) == payload.searchHistory,
                   !payload.universalWatchlist.isEmpty || !payload.positions.isEmpty || !payload.alerts.isEmpty || !payload.dcaPlans.isEmpty ||
-                    !payload.searchHistory.isEmpty || !payload.watchlistIds.isEmpty || !payload.executions.isEmpty || payload.monthlyDCALimit != nil || payload.themeRaw != nil ||
+                    payload.ledgerAccount != nil || !payload.searchHistory.isEmpty || !payload.watchlistIds.isEmpty || !payload.executions.isEmpty || payload.monthlyDCALimit != nil || payload.themeRaw != nil ||
                     payload.intlColors != nil || payload.glassOpacity != nil,
                   payload.positions.allSatisfy({ !$0.symbol.isEmpty && $0.shares > 0 && $0.costPrice >= 0 }),
                   payload.universalWatchlist.allSatisfy({ !$0.key.isEmpty }),
@@ -245,11 +422,12 @@ final class UserDataVault {
         return payload
     }
 
-    private func saveVaultUnlocked(_ payload: UserDataBackupPayload) {
-        guard let dir = vaultDirURL, let url = vaultFileURL else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(payload) {
-            try? data.write(to: url, options: .atomic)
-        }
+    private func saveVaultUnlocked(_ payload: UserDataBackupPayload) -> Bool {
+        guard let dir = vaultDirURL, let url = vaultFileURL else { return false }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try JSONEncoder().encode(payload).write(to: url, options: .atomic)
+            return true
+        } catch { return false }
     }
 }

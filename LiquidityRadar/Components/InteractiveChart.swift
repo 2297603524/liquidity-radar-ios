@@ -545,7 +545,7 @@ struct InteractiveSeriesChart: View {
 
                     ChartScrubOverlay(
                         onBegin: { _ in
-                            RadarHaptics.medium()
+                            RadarHaptics.drag()
                         },
                         onChange: { loc in
                             let plot = geo[proxy.plotAreaFrame]
@@ -554,7 +554,7 @@ struct InteractiveSeriesChart: View {
                                let hit = nearestPointWithIndex(to: targetDate, in: displayPoints) {
                                 if hit.point.dateStr != scrubBox.store.lastHapticDate {
                                     scrubBox.store.lastHapticDate = hit.point.dateStr
-                                    RadarHaptics.selection()
+                                    RadarHaptics.drag()
                                 }
                                 if scrubBox.store.index != hit.index {
                                     scrubBox.store.point = hit.point
@@ -856,14 +856,14 @@ struct DivergingBarChart: View {
                                 color: theme.accent
                             )
                             ChartScrubOverlay(
-                                onBegin: { _ in RadarHaptics.medium() },
+                                onBegin: { _ in RadarHaptics.drag() },
                                 onChange: { loc in
                                     let plot = geo[proxy.plotAreaFrame]
                                     let x = min(max(loc.x - plot.origin.x, 0), plot.width)
                                     if let d: Date = proxy.value(atX: x),
                                        let near = sliced.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
                                         if scrubBox.store.point?.dateStr != near.dateStr {
-                                            RadarHaptics.selection()
+                                            RadarHaptics.drag()
                                             scrubBox.store.point = near
                                         }
                                     }
@@ -1013,14 +1013,14 @@ struct DualSeriesChart: View {
                                 color: theme.accent
                             )
                             ChartScrubOverlay(
-                                onBegin: { _ in RadarHaptics.medium() },
+                                onBegin: { _ in RadarHaptics.drag() },
                                 onChange: { loc in
                                     let plot = geo[proxy.plotAreaFrame]
                                     let x = min(max(loc.x - plot.origin.x, 0), plot.width)
                                     if let target: Date = proxy.value(atX: x),
                                        let near = dispA.min(by: { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }) {
                                         if scrubBox.store.dateStr != near.dateStr {
-                                            RadarHaptics.selection()
+                                            RadarHaptics.drag()
                                             scrubBox.store.dateStr = near.dateStr
                                         }
                                     }
@@ -1173,7 +1173,7 @@ struct ComparisonOverlayChart: View {
                                 color: theme.accent
                             )
                             ChartScrubOverlay(
-                                onBegin: { _ in RadarHaptics.medium() },
+                                onBegin: { _ in RadarHaptics.drag() },
                                 onChange: { loc in
                                     let plot = geo[proxy.plotAreaFrame]
                                     let x = min(max(loc.x - plot.origin.x, 0), plot.width)
@@ -1184,7 +1184,7 @@ struct ComparisonOverlayChart: View {
                                             if dist < bestDist { bestDist = dist; best = i }
                                         }
                                         if scrubBox.store.index != best {
-                                            RadarHaptics.selection()
+                                            RadarHaptics.drag()
                                             scrubBox.store.index = best
                                         }
                                     }

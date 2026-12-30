@@ -27,8 +27,10 @@ struct AShareDeepHubView: View {
     @State private var livePledge: [ASharePledgeRiskItem] = []
     @State private var liveGoodwill: [AShareGoodwillRiskItem] = []
     @State private var loadedOfflineTabs: Set<Int> = []
-    @State private var refreshedTabs: Set<Int> = []
     @State private var isRefreshing: Bool = false
+    @State private var boardRevision = -1
+    @State private var requestID = 0
+    @State private var sourceLabel = ""
 
     private let tabs: [(Int, String, String)] = [
         (0, "可转债双低", "doc.richtext.fill"),
@@ -67,6 +69,10 @@ struct AShareDeepHubView: View {
 
                 topTabStrip
                 searchActionBar
+                if !sourceLabel.isEmpty {
+                    Text(sourceLabel).font(.caption).foregroundStyle(theme.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 activeTabBody
             }
             .padding(.horizontal, 16)
@@ -81,8 +87,15 @@ struct AShareDeepHubView: View {
         .onAppear {
             if !didInit { didInit = true; tab = initialTab }
         }
-        .task(id: tab) {
-            await loadOfflineForTab(tab)
+        .marketTask(id: tab) {
+            if boardRevision != store.dataRevision {
+                boardRevision = store.dataRevision
+                loadedOfflineTabs.removeAll()
+            }
+            let target = tab
+            sourceLabel = ""
+            await loadOfflineForTab(target)
+            guard !Task.isCancelled, target == tab else { return }
             await refreshTab(force: false)
         }
     }
@@ -164,81 +177,115 @@ struct AShareDeepHubView: View {
 
     private func loadOfflineForTab(_ targetTab: Int) async {
         guard !loadedOfflineTabs.contains(targetTab) else { return }
-        loadedOfflineTabs.insert(targetTab)
         switch targetTab {
         case 0:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareCBonds(sortBy: "doubleLow") }.value
             if liveCB.isEmpty { liveCB = rows }
         case 1:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareOrgSurveys() }.value
-            if liveSurvey.isEmpty { liveSurvey = rows }
+            if !Task.isCancelled, !rows.isEmpty, (rows.map(\.surveyDate).max() ?? "") > (liveSurvey.map(\.surveyDate).max() ?? "") || liveSurvey.isEmpty { liveSurvey = rows }
         case 2:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareConsensus(limit: 220) }.value
             if liveConsensus.isEmpty { liveConsensus = rows }
         case 3:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareBuybacks() }.value
-            if liveBuyback.isEmpty { liveBuyback = rows }
+            if !Task.isCancelled, !rows.isEmpty, (rows.map(\.noticeDate).max() ?? "") > (liveBuyback.map(\.noticeDate).max() ?? "") || liveBuyback.isEmpty { liveBuyback = rows }
         case 4:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareInsiderChg() }.value
-            if liveInsider.isEmpty { liveInsider = rows }
+            if !Task.isCancelled, !rows.isEmpty, (rows.map(\.changeDate).max() ?? "") > (liveInsider.map(\.changeDate).max() ?? "") || liveInsider.isEmpty { liveInsider = rows }
         case 5:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareNorthbound() }.value
-            if liveNorth.isEmpty { liveNorth = rows }
+            if !Task.isCancelled, !rows.isEmpty, (rows.map(\.tradeDate).max() ?? "") > (liveNorth.map(\.tradeDate).max() ?? "") || liveNorth.isEmpty { liveNorth = rows }
         case 6:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchASharePledgeRisk() }.value
-            if livePledge.isEmpty { livePledge = rows }
+            if !Task.isCancelled, !rows.isEmpty, (rows.map(\.tradeDate).max() ?? "") > (livePledge.map(\.tradeDate).max() ?? "") || livePledge.isEmpty { livePledge = rows }
         default:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareGoodwillRisk() }.value
-            if liveGoodwill.isEmpty { liveGoodwill = rows }
+            if !Task.isCancelled, !rows.isEmpty, (rows.map(\.reportDate).max() ?? "") > (liveGoodwill.map(\.reportDate).max() ?? "") || liveGoodwill.isEmpty { liveGoodwill = rows }
         }
+        if !Task.isCancelled { loadedOfflineTabs.insert(targetTab) }
     }
 
     private func refreshTab(force: Bool) async {
-        if !force && refreshedTabs.contains(tab) { return }
-        if isRefreshing { return }
+        requestID &+= 1
+        let ticket = requestID, target = tab, index = tab + 7
         isRefreshing = true
-        defer { isRefreshing = false }
-        switch tab {
-        case 0:
-            let r = await AShareDeepLiveEngine.fetchLiveCBonds()
-            if !r.isEmpty { liveCB = r }
-            refreshedTabs.insert(0)
-        case 1:
-            let r = await AShareDeepLiveEngine.fetchLiveOrgSurveys()
-            if !r.isEmpty { liveSurvey = r }
-            refreshedTabs.insert(1)
-        case 2:
-            let r = await AShareDeepLiveEngine.fetchLiveConsensus()
-            if !r.isEmpty { liveConsensus = r }
-            refreshedTabs.insert(2)
-        case 3:
-            let r = await AShareDeepLiveEngine.fetchLiveBuybacks()
-            if !r.isEmpty { liveBuyback = r }
-            refreshedTabs.insert(3)
-        case 4:
-            let r = await AShareDeepLiveEngine.fetchLiveInsiderChg()
-            if !r.isEmpty { liveInsider = r }
-            refreshedTabs.insert(4)
-        case 5:
-            let r = await AShareDeepLiveEngine.fetchLiveNorthbound()
-            if !r.isEmpty { liveNorth = r }
-            refreshedTabs.insert(5)
-        case 6:
-            let r = await AShareDeepLiveEngine.fetchLivePledgeRisk()
-            if !r.isEmpty { livePledge = r }
-            refreshedTabs.insert(6)
-        default:
-            let r = await AShareDeepLiveEngine.fetchLiveGoodwillRisk()
-            if !r.isEmpty { liveGoodwill = r }
-            refreshedTabs.insert(7)
+        defer { if requestID == ticket { isRefreshing = false } }
+        let board: AShareBoard
+        if !force, let existing = store.boards[index], !existing.cached, existing.received, existing.fetchedAt.timeIntervalSinceNow > -120 {
+            board = existing
+        } else {
+            board = await store.requestBoard(index)
         }
-        if force { store.showToast("已实时更新最新机构数据") }
+        guard !Task.isCancelled, target == tab, ticket == requestID else { return }
+        var applied = false
+        var asOf = ""
+        switch target {
+        case 0:
+            if !board.rowsCB.isEmpty {
+                liveCB = board.rowsCB
+                applied = true
+            }
+        case 1:
+            let daySurvey = board.rowsSurvey.map(\.surveyDate).max() ?? ""
+            if !board.rowsSurvey.isEmpty, daySurvey >= (liveSurvey.map(\.surveyDate).max() ?? ""), daySurvey <= FastDateFmt.ymdShanghai() {
+                liveSurvey = board.rowsSurvey
+                applied = true
+            }
+            asOf = max(asOf, liveSurvey.map(\.surveyDate).max() ?? "")
+        case 2:
+            if !board.rowsConsensus.isEmpty {
+                liveConsensus = board.rowsConsensus
+                applied = true
+            }
+        case 3:
+            let dayBuyback = board.rowsBuyback.map(\.noticeDate).max() ?? ""
+            if !board.rowsBuyback.isEmpty, dayBuyback >= (liveBuyback.map(\.noticeDate).max() ?? ""), dayBuyback <= FastDateFmt.ymdShanghai() {
+                liveBuyback = board.rowsBuyback
+                applied = true
+            }
+            asOf = max(asOf, liveBuyback.map(\.noticeDate).max() ?? "")
+        case 4:
+            let dayInsider = board.rowsInsider.map(\.changeDate).max() ?? ""
+            if !board.rowsInsider.isEmpty, dayInsider >= (liveInsider.map(\.changeDate).max() ?? ""), dayInsider <= FastDateFmt.ymdShanghai() {
+                liveInsider = board.rowsInsider
+                applied = true
+            }
+            asOf = max(asOf, liveInsider.map(\.changeDate).max() ?? "")
+        case 5:
+            let dayNorth = board.rowsNorth.map(\.tradeDate).max() ?? ""
+            if !board.rowsNorth.isEmpty, dayNorth >= (liveNorth.map(\.tradeDate).max() ?? ""), dayNorth <= FastDateFmt.ymdShanghai() {
+                liveNorth = board.rowsNorth
+                applied = true
+            }
+            asOf = max(asOf, liveNorth.map(\.tradeDate).max() ?? "")
+        case 6:
+            let dayPledge = board.rowsPledge.map(\.tradeDate).max() ?? ""
+            if !board.rowsPledge.isEmpty, dayPledge >= (livePledge.map(\.tradeDate).max() ?? ""), dayPledge <= FastDateFmt.ymdShanghai() {
+                livePledge = board.rowsPledge
+                applied = true
+            }
+            asOf = max(asOf, livePledge.map(\.tradeDate).max() ?? "")
+        case 7:
+            let dayGoodwill = board.rowsGoodwill.map(\.reportDate).max() ?? ""
+            if !board.rowsGoodwill.isEmpty, dayGoodwill >= (liveGoodwill.map(\.reportDate).max() ?? ""), dayGoodwill <= FastDateFmt.ymdShanghai() {
+                liveGoodwill = board.rowsGoodwill
+                applied = true
+            }
+            asOf = max(asOf, liveGoodwill.map(\.reportDate).max() ?? "")
+        default: break
+        }
+        let stamp = FastDateFmt.ymdHmsShanghai(board.fetchedAt)
+        sourceLabel = applied ? (board.cached ? "缓存 · 上次抓取 \(stamp)" : "抓取 \(stamp)") : "未取得更新 · 保留已有数据"
+        if board.partial == true { sourceLabel = "部分数据保留较新缓存" }
+        if !asOf.isEmpty { sourceLabel += " · 最近记录 \(asOf)" }
+        if force { store.showToast(sourceLabel) }
     }
 
     // MARK: - 0. A 股可转债双低全库（严格校验转股条款与到期状态，缺失条款不参与虚假双低排序）
 
     private static var todayDateString: String {
-        FastDateFmt.ymd()
+        FastDateFmt.ymdShanghai()
     }
 
     @ViewBuilder

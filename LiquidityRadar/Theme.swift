@@ -350,27 +350,34 @@ enum RadarMotion {
     static let hero    = Animation.spring(response: 0.56, dampingFraction: 0.82)
 }
 
-/// 复用全局触觉反馈单例（避免每次点击临时分配 Taptic Engine XPC 连接造成 5–15ms 卡顿）
+/// All app-generated feedback shares one intensity control and one rate limiter.
 enum RadarHaptics {
-    @MainActor static let lightGen: UIImpactFeedbackGenerator = {
-        let g = UIImpactFeedbackGenerator(style: .light)
-        g.prepare()
-        return g
-    }()
-    @MainActor static let mediumGen: UIImpactFeedbackGenerator = {
-        let g = UIImpactFeedbackGenerator(style: .medium)
-        g.prepare()
-        return g
-    }()
-    @MainActor static let selectionGen: UISelectionFeedbackGenerator = {
-        let g = UISelectionFeedbackGenerator()
-        g.prepare()
-        return g
-    }()
+    static let enabledKey = "lr.feedback.enabled"
+    static let strengthKey = "lr.feedback.strength"
+    static let tapsKey = "lr.feedback.taps"
+    static let dragsKey = "lr.feedback.drags"
+    static let spacingKey = "lr.feedback.spacing"
+    @MainActor private static let generator = UIImpactFeedbackGenerator()
+    @MainActor private static var last: TimeInterval = -.infinity
 
-    @MainActor static func light() { lightGen.impactOccurred() }
-    @MainActor static func medium() { mediumGen.impactOccurred() }
-    @MainActor static func selection() { selectionGen.selectionChanged() }
+    @MainActor private static func pulse(_ weight: Double, group: String?) {
+        let prefs = UserDefaults.standard
+        guard prefs.object(forKey: enabledKey) as? Bool ?? true else { return }
+        if let group, !(prefs.object(forKey: group) as? Bool ?? true) { return }
+        let strength = prefs.object(forKey: strengthKey) as? Double ?? 0.65
+        let intensity = min(1, max(0, strength * weight))
+        let now = ProcessInfo.processInfo.systemUptime
+        guard intensity > 0, now - last >= (group == dragsKey ? 0.105 : 0.045) else { return }
+        last = now
+        generator.impactOccurred(intensity: CGFloat(intensity))
+        generator.prepare()
+    }
+
+    @MainActor static func light() { pulse(0.75, group: tapsKey) }
+    @MainActor static func medium() { pulse(1, group: tapsKey) }
+    @MainActor static func selection() { pulse(0.6, group: tapsKey) }
+    @MainActor static func drag() { pulse(0.55, group: dragsKey) }
+    @MainActor static func preview() { pulse(1, group: nil) }
 }
 
 /// 静态精致双层状态光晕点（零 repeatForever 后台唤醒，锁满 120Hz 省电丝滑）

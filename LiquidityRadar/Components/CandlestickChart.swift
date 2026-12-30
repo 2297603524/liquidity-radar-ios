@@ -750,7 +750,7 @@ private struct KlineCrosshairOverlay: View {
 
                 ChartScrubOverlay(
                     onBegin: { _ in
-                        RadarHaptics.medium()
+                        RadarHaptics.drag()
                     },
                     onChange: { loc in
                         guard count > 0 else { return }
@@ -759,7 +759,7 @@ private struct KlineCrosshairOverlay: View {
                         let hit = cache.visibleBars[idx]
                         if hit.dateStr != scrub.lastHapticDate {
                             scrub.lastHapticDate = hit.dateStr
-                            RadarHaptics.selection()
+                            RadarHaptics.drag()
                         }
                         if scrub.scrubbedVisibleIndex != idx {
                             scrub.scrubbedVisibleIndex = idx

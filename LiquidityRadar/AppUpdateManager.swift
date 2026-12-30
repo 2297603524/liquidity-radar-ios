@@ -31,6 +31,7 @@ final class AppUpdateManager: ObservableObject {
     @Published var pendingAutoPromptVersion: String = ""
 
     // 离线数据库免重签静默热更新状态（后台静默完成，绝不弹弹窗打扰用户）
+    @Published private(set) var databaseRevision = 0
     @Published var isHotUpdatingDB: Bool = false
     @Published var hotDBProgressText: String = ""
     @Published var hotDBSuccessMessage: String? = nil
@@ -329,6 +330,7 @@ final class AppUpdateManager: ObservableObject {
                     if ok {
                         UserDefaults.standard.set(expected.version, forKey: hotDBVersionKey)
                         hasNewerOfflineDB = false
+                        databaseRevision &+= 1
                         if !silent {
                             hotDBProgressText = ""
                             hotDBSuccessMessage = "离线库已更新至 \(expected.updatedAt)"

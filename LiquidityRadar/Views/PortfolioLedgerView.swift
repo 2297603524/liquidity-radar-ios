@@ -73,26 +73,61 @@ struct PortfolioPosition: Identifiable, Codable, Hashable {
     }
 }
 
-struct PortfolioTradeRecord: Identifiable, Codable, Hashable {
-    var id: String = UUID().uuidString
-    var date: String
-    var symbol: String
-    var name: String
-    var market: String
-    var isBuy: Bool
-    var shares: Double
-    var price: Double
-    var feeCny: Double
-    var fxRate: Double
-    var realizedPnlCny: Double // 卖出时记录已实现盈亏（含汇率差与费用），买入为 0
-    var note: String = ""
-}
-
 @MainActor
 final class PortfolioLedgerStore: ObservableObject {
     static let shared = PortfolioLedgerStore()
-    @Published var positions: [PortfolioPosition] = []
-    @Published var trades: [PortfolioTradeRecord] = []
+    @Published private(set) var positions: [PortfolioPosition] = []
+    @Published private(set) var account = LedgerAccount()
+    @Published private(set) var balance = LedgerCashSummary()
+    @Published private(set) var valueDay = FastDateFmt.ymdShanghai()
+    @Published private(set) var failure = ""
+    private var savedPositions: [PortfolioPosition] = []
+    private var savedAccount = LedgerAccount()
+    var trades: [PortfolioTradeRecord] { account.trades }
+
+    func refreshDay() {
+        let today = Self.todayStr()
+        guard valueDay != today else { return }
+        valueDay = today
+        balance = account.summary(on: today)
+    }
+
+    private func checkpoint() {
+        savedAccount = account
+        savedPositions = positions
+        valueDay = Self.todayStr()
+        balance = account.summary(on: valueDay)
+    }
+
+    private func fail(_ message: String) -> Bool {
+        failure = message
+        return false
+    }
+
+    func record(_ entry: LedgerCashEntry) -> Bool {
+        guard [.deposit, .withdrawal, .dividend].contains(entry.kind) else { return fail("请在持仓中记录交易") }
+        if let error = account.problem(with: entry, today: Self.todayStr()) { return fail(error) }
+        account.entries.append(entry)
+        return save()
+    }
+
+    func cancelDividend(id: String) -> Bool {
+        guard let index = account.entries.firstIndex(where: {
+            $0.id == id && $0.kind == .dividend && $0.day > Self.todayStr()
+        }) else { return fail("仅可取消尚未到账的分红") }
+        account.entries.remove(at: index)
+        return save()
+    }
+
+    private func settle(symbol: String, name: String, isBuy: Bool, shares: Double,
+                        price: Double, fee: Double, rate: Double, day: String) -> Bool {
+        guard let cents = LedgerCashEntry.settlement(isBuy: isBuy, shares: shares, price: price, rate: rate, fee: fee)
+        else { return fail("请核对股数、价格、汇率和费用，结算净额须至少为 0.01 元") }
+        let entry = LedgerCashEntry(kind: isBuy ? .buy : .sell, day: day, cents: cents, symbol: symbol, note: name)
+        if let error = account.problem(with: entry, today: day) { return fail(error) }
+        account.entries.append(entry)
+        return true
+    }
     private let key = "lr.v7.portfolio.ledger"
     private let tradesKey = "lr.v12.portfolio.trades"
 
@@ -113,59 +148,67 @@ final class PortfolioLedgerStore: ObservableObject {
     }
 
     private func load() {
+        let vault = UserDataVault.shared.loadVault()
+        if let vault, let snapshot = vault.ledgerAccount {
+            positions = vault.positions
+            account = snapshot
+            checkpoint()
+            return
+        }
         if let rawT = UserDefaults.standard.data(forKey: tradesKey),
            let decodedT = try? JSONDecoder().decode([PortfolioTradeRecord].self, from: rawT) {
-            trades = decodedT
+            account.trades = decodedT
         }
         if let raw = UserDefaults.standard.data(forKey: key),
            let decoded = try? JSONDecoder().decode([PortfolioPosition].self, from: raw) {
             positions = decoded
-            UserDataVault.shared.updateVault(positions: decoded)
-            return
+        } else if let old = vault?.positions {
+            positions = old
         }
-        if let vaultPos = UserDataVault.shared.loadVault()?.positions, !vaultPos.isEmpty {
-            positions = vaultPos
-            if let data = try? JSONEncoder().encode(vaultPos) {
-                UserDefaults.standard.set(data, forKey: key)
-            }
-            return
-        }
-        if !UserDataVault.shared.hasSeededBefore {
-            restoreSamplePortfolio()
-        }
+        // Legacy trades may be truncated. Carry positions forward with no assumed cash flows.
+        checkpoint()
     }
 
-    func restoreSamplePortfolio() {
-        positions = [
-            PortfolioPosition(symbol: "sh600519", name: "贵州茅台", market: "CN", shares: 100, costPrice: 1450.0, entryFxRate: 1.0),
-            PortfolioPosition(symbol: "sh518880", name: "黄金ETF", market: "ETF", shares: 20000, costPrice: 5.85, entryFxRate: 1.0),
-            PortfolioPosition(symbol: "sh510880", name: "红利ETF", market: "ETF", shares: 30000, costPrice: 3.05, entryFxRate: 1.0),
-            PortfolioPosition(symbol: "hk00700", name: "腾讯控股", market: "HK", shares: 300, costPrice: 340.0, entryFxRate: 0.92),
-            PortfolioPosition(symbol: "NVDA", name: "英伟达 NVDA", market: "US", shares: 120, costPrice: 128.0, entryFxRate: 7.20),
-            PortfolioPosition(symbol: "SPY", name: "标普500 ETF (SPY)", market: "US", shares: 30, costPrice: 680.0, entryFxRate: 7.20),
-        ]
-        save()
-    }
-
-    func save() {
+    @discardableResult
+    private func save() -> Bool {
+        guard UserDataVault.shared.updateVault(positions: positions, ledgerAccount: account) else {
+            positions = savedPositions
+            account = savedAccount
+            return fail("账本未能写入，已撤销本次修改。请检查存储空间和备份。")
+        }
+        failure = ""
+        checkpoint()
         if let data = try? JSONEncoder().encode(positions) {
             UserDefaults.standard.set(data, forKey: key)
         }
         if let tData = try? JSONEncoder().encode(trades) {
             UserDefaults.standard.set(tData, forKey: tradesKey)
         }
-        UserDataVault.shared.updateVault(positions: positions)
+        return true
     }
 
-    func replaceAll(_ newPositions: [PortfolioPosition]) {
+    func replaceAll(_ newPositions: [PortfolioPosition], account snapshot: LedgerAccount? = nil) -> Bool {
         positions = newPositions
-        save()
+        if let snapshot { account = snapshot }
+        return save()
     }
 
-    func quickAdd(symbol: String, name: String, market: String, cost: Double, shares: Double, note: String = "", feeCny: Double = 0, fxRate: Double = 1.0) {
+    func quickAdd(symbol: String, name: String, market: String, cost: Double, shares: Double, note: String = "",
+                  feeCny: Double = 0, fxRate: Double = 1.0, opening: Bool = false) -> Bool {
+        guard !symbol.isEmpty, (0...1e12).contains(cost), cost > 0, (0...1e12).contains(shares), shares > 0,
+              fxRate > 0 && fxRate <= 1e12 else { return fail("请核对代码、股数、价格和汇率") }
+        if opening {
+            guard !positions.contains(where: { $0.symbol.caseInsensitiveCompare(symbol) == .orderedSame })
+            else { return fail("已存在该持仓，请在调仓中修改期初数据") }
+            positions.insert(PortfolioPosition(symbol: symbol, name: name, market: market, shares: shares,
+                costPrice: cost, note: note, updatedAt: UserDataVault.isoNow(), entryFxRate: fxRate), at: 0)
+            return save()
+        }
         let now = UserDataVault.isoNow()
         let today = Self.todayStr()
-        let useFx = fxRate > 0 ? fxRate : 1.0
+        let useFx = fxRate
+        guard settle(symbol: symbol, name: name, isBuy: true, shares: shares, price: cost,
+                     fee: feeCny, rate: useFx, day: today) else { return false }
         let unitFeeInOrig = (shares > 0 && useFx > 0) ? (feeCny / useFx) / shares : 0
         let effectiveCost = cost + unitFeeInOrig
 
@@ -176,8 +219,8 @@ final class PortfolioLedgerStore: ObservableObject {
             let newCost = ((old.shares * old.costPrice) + (shares * effectiveCost)) / max(newShares, 1e-6)
             let newFx = ((old.shares * old.costPrice * oldFx) + (shares * effectiveCost * useFx)) / max(old.shares * old.costPrice + shares * effectiveCost, 1e-6)
             positions[idx].shares = newShares
-            positions[idx].costPrice = (newCost * 1000).rounded() / 1000
-            positions[idx].entryFxRate = (newFx * 10000).rounded() / 10000
+            positions[idx].costPrice = newCost
+            positions[idx].entryFxRate = newFx
             positions[idx].updatedAt = now
             if positions[idx].todayBuyDate == today {
                 positions[idx].todayBuyShares += shares
@@ -191,46 +234,45 @@ final class PortfolioLedgerStore: ObservableObject {
         } else {
             positions.insert(PortfolioPosition(
                 symbol: symbol, name: name, market: market, shares: shares,
-                costPrice: (effectiveCost * 1000).rounded() / 1000, note: note, updatedAt: now,
+                costPrice: effectiveCost, note: note, updatedAt: now,
                 openedDate: today, entryFxRate: useFx,
                 todayBuyDate: today, todayBuyShares: shares, todayBuyCost: shares * effectiveCost
             ), at: 0)
         }
-        trades.insert(PortfolioTradeRecord(
+        account.trades.insert(PortfolioTradeRecord(
             date: now, symbol: symbol, name: name, market: market,
             isBuy: true, shares: shares, price: cost, feeCny: feeCny,
             fxRate: useFx, realizedPnlCny: 0, note: note
         ), at: 0)
-        if trades.count > 400 { trades = Array(trades.prefix(400)) }
-        save()
+        return save()
     }
 
-    func updatePosition(id: String, shares: Double, costPrice: Double, note: String, entryFxRate: Double? = nil) {
-        guard let idx = positions.firstIndex(where: { $0.id == id }) else { return }
-        if shares <= 0 {
-            positions.remove(at: idx)
-        } else {
-            let oldTodayShares = positions[idx].todayBuyShares
-            if oldTodayShares > 0 && shares < oldTodayShares {
-                let ratio = shares / oldTodayShares
-                positions[idx].todayBuyShares = shares
-                positions[idx].todayBuyCost *= ratio
-            }
-            positions[idx].shares = shares
-            positions[idx].costPrice = costPrice
-            positions[idx].note = note
-            if let fx = entryFxRate, fx > 0 { positions[idx].entryFxRate = fx }
-            positions[idx].updatedAt = UserDataVault.isoNow()
+    func updatePosition(id: String, shares: Double, costPrice: Double, note: String, entryFxRate: Double? = nil) -> Bool {
+        guard let idx = positions.firstIndex(where: { $0.id == id }), shares > 0, shares <= 1e12,
+              costPrice > 0, costPrice <= 1e12 else { return fail("请核对当前持仓、股数与成本") }
+        let oldTodayShares = positions[idx].todayBuyShares
+        if oldTodayShares > 0 && shares < oldTodayShares {
+            let ratio = shares / oldTodayShares
+            positions[idx].todayBuyShares = shares
+            positions[idx].todayBuyCost *= ratio
         }
-        save()
+        positions[idx].shares = shares
+        positions[idx].costPrice = costPrice
+        positions[idx].note = note
+        if let fx = entryFxRate, fx > 0 { positions[idx].entryFxRate = fx }
+        positions[idx].updatedAt = UserDataVault.isoNow()
+        return save()
     }
 
-    func adjustPosition(id: String, isBuy: Bool, deltaShares: Double, tradePrice: Double, feeCny: Double = 0, fxRate: Double = 1.0) {
-        guard let idx = positions.firstIndex(where: { $0.id == id }), deltaShares > 0 else { return }
+    func adjustPosition(id: String, isBuy: Bool, deltaShares: Double, tradePrice: Double, feeCny: Double = 0, fxRate: Double = 1.0) -> Bool {
+        guard let idx = positions.firstIndex(where: { $0.id == id }), deltaShares > 0 else { return fail("请核对持仓和交易数量") }
         let old = positions[idx]
         let now = UserDataVault.isoNow()
         let today = Self.todayStr()
-        let useFx = fxRate > 0 ? fxRate : (old.entryFxRate > 0 ? old.entryFxRate : 1.0)
+        guard isBuy || deltaShares <= old.shares else { return fail("卖出数量超过当前持仓") }
+        let useFx = fxRate
+        guard settle(symbol: old.symbol, name: old.name, isBuy: isBuy, shares: deltaShares, price: tradePrice,
+                     fee: feeCny, rate: useFx, day: today) else { return false }
         let oldFx = old.entryFxRate > 0 ? old.entryFxRate : useFx
 
         if isBuy {
@@ -240,8 +282,8 @@ final class PortfolioLedgerStore: ObservableObject {
             let newCost = (old.shares * old.costPrice + deltaShares * effPx) / max(newShares, 1e-6)
             let newFx = (old.shares * old.costPrice * oldFx + deltaShares * effPx * useFx) / max(old.shares * old.costPrice + deltaShares * effPx, 1e-6)
             positions[idx].shares = newShares
-            positions[idx].costPrice = (newCost * 1000).rounded() / 1000
-            positions[idx].entryFxRate = (newFx * 10000).rounded() / 10000
+            positions[idx].costPrice = newCost
+            positions[idx].entryFxRate = newFx
             positions[idx].updatedAt = now
             if positions[idx].todayBuyDate == today {
                 positions[idx].todayBuyShares += deltaShares
@@ -251,7 +293,7 @@ final class PortfolioLedgerStore: ObservableObject {
                 positions[idx].todayBuyShares = deltaShares
                 positions[idx].todayBuyCost = deltaShares * effPx
             }
-            trades.insert(PortfolioTradeRecord(
+            account.trades.insert(PortfolioTradeRecord(
                 date: now, symbol: old.symbol, name: old.name, market: old.market,
                 isBuy: true, shares: deltaShares, price: tradePrice, feeCny: feeCny,
                 fxRate: useFx, realizedPnlCny: 0, note: "加仓"
@@ -259,14 +301,14 @@ final class PortfolioLedgerStore: ObservableObject {
         } else {
             let soldShares = min(old.shares, deltaShares)
             let realizedCny = (tradePrice * useFx - old.costPrice * oldFx) * soldShares - feeCny
-            trades.insert(PortfolioTradeRecord(
+            account.trades.insert(PortfolioTradeRecord(
                 date: now, symbol: old.symbol, name: old.name, market: old.market,
                 isBuy: false, shares: soldShares, price: tradePrice, feeCny: feeCny,
                 fxRate: useFx, realizedPnlCny: (realizedCny * 100).rounded() / 100,
-                note: (old.shares - soldShares) <= 0.0001 ? "清仓" : "减仓"
+                note: (old.shares - soldShares) <= 0 ? "清仓" : "减仓"
             ), at: 0)
             let rem = old.shares - soldShares
-            if rem <= 0.0001 {
+            if rem <= 0 {
                 positions.remove(at: idx)
             } else {
                 positions[idx].shares = rem
@@ -279,23 +321,17 @@ final class PortfolioLedgerStore: ObservableObject {
                 positions[idx].updatedAt = now
             }
         }
-        if trades.count > 400 { trades = Array(trades.prefix(400)) }
-        save()
+        return save()
     }
 
-    func remove(id: String) {
+    func remove(id: String) -> Bool {
         positions.removeAll { $0.id == id }
-        save()
+        return save()
     }
 
-    func clearAll() {
+    func clearAll() -> Bool {
         positions.removeAll()
-        save()
-    }
-
-    func clearTrades() {
-        trades.removeAll()
-        save()
+        return save()
     }
 }
 
@@ -322,6 +358,9 @@ struct PortfolioLedgerView: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
     @ObservedObject private var ledger = PortfolioLedgerStore.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var fundsSheet: AccountAction?
+    @AppStorage("lr.account.hideSummary") private var hideSummary = false
     @Environment(\.radarTheme) private var theme
     var hidesDock: Bool = true
 
@@ -358,7 +397,8 @@ struct PortfolioLedgerView: View {
 
     private func liveQuoteInfo(for pos: PortfolioPosition) -> (price: Double, pct: Double, prevClose: Double, state: HoldingQuoteState) {
         if let live = store.liveQuote(for: pos.symbol), live.price > 0 {
-            return (live.price, live.pct, live.prevClose, .live)
+            let current = FastDateFmt.ymdShanghai(live.updatedAt) == ledger.valueDay
+            return (live.price, live.pct, live.prevClose, current ? .live : .offline)
         }
         if let s = store.asset(for: pos.symbol) {
             let pts = store.series(for: s.id)
@@ -425,7 +465,7 @@ struct PortfolioLedgerView: View {
     }
 
     var body: some View {
-        let today = PortfolioLedgerStore.todayStr()
+        let today = ledger.valueDay
         let evaluated: [EvaluatedPosition] = ledger.positions.map { pos in
             let q = liveQuoteInfo(for: pos)
             let curFx = fxToCNY(pos.market, symbol: pos.symbol)
@@ -483,13 +523,13 @@ struct PortfolioLedgerView: View {
 
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 14) {
-                // 1. 机构级实盘总资产与实时盈亏主卡
+                // 全账户汇总使用全部持仓，筛选仅影响明细。
                 VStack(alignment: .leading, spacing: 11) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("跨市场实时总资产（折合人民币）")
+                            Text("账户总资产 · 人民币估值")
                                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.inkMuted)
-                            Text("USD \(Fmt.num(usdcnhRate, digits: 2)) · HKD \(Fmt.num(hkdcnyRate, digits: 3))\(liveHkdCnyRate != nil ? "(实)" : "(估)")" + (lastLiveTime.isEmpty ? "" : " · \(lastLiveTime)"))
+                            Text("USD \(Fmt.num(usdcnhRate, digits: 2)) · HKD \(Fmt.num(hkdcnyRate, digits: 3))\(liveHkdCnyRate != nil ? "(实)" : "(估)")" + (lastLiveTime.isEmpty ? "" : " · 刷新于 \(lastLiveTime)"))
                                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer()
@@ -518,17 +558,33 @@ struct PortfolioLedgerView: View {
                         }.buttonStyle(ScalePressStyle())
                     }
 
-                    Text("¥\(Fmt.num(totalMv, digits: 2))")
+                    HStack {
+                        Text(hideSummary ? "¥ ••••••" : "¥\(Fmt.num(totalMv + ledger.balance.yuan, digits: 2))")
+                            .lineLimit(1).minimumScaleFactor(0.55)
+                        Spacer()
+                        Button {
+                            hideSummary.toggle()
+                            RadarHaptics.selection()
+                        } label: {
+                            Image(systemName: hideSummary ? "eye.slash" : "eye").font(.body)
+                                .frame(width: 44, height: 44)
+                        }.accessibilityLabel(hideSummary ? "显示账户摘要" : "隐藏账户摘要")
+                    }
                         .font(.system(size: 30, weight: .heavy, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(theme.ink)
 
-                    // 今日盈亏 + 未实现盈亏 + 已实现盈亏 3 宫格
-                    HStack(spacing: 8) {
+                    AccountOverview(ledger: ledger, market: totalMv, hidden: hideSummary, action: $fundsSheet)
+                    if evaluated.contains(where: { $0.quoteState != .live }) {
+                        Text("含历史价或缺失行情。缺价按成本估值，今日盈亏仅统计有当日报价的持仓。")
+                            .font(.caption).foregroundStyle(theme.inkMuted)
+                    }
+                    if !hideSummary {
+                        HStack(spacing: 8) {
                         pnlBox(
-                            title: "今日实时盈亏",
-                            val: Fmt.signed(totalTodayPnl, digits: 0, suffix: "元"),
-                            sub: Fmt.signed(totalTodayPct, digits: 2, suffix: "%"),
+                            title: "今日持仓盈亏",
+                            val: evaluated.contains(where: { $0.quoteState == .live }) ? Fmt.signed(totalTodayPnl, digits: 0, suffix: "元") : "—",
+                            sub: evaluated.allSatisfy({ $0.quoteState == .live }) && totalMv > 0 ? Fmt.signed(totalTodayPct, digits: 2, suffix: "%") : "行情不全",
                             col: totalTodayPnl >= 0 ? theme.upRed : theme.downGreen
                         )
                         pnlBox(
@@ -538,13 +594,13 @@ struct PortfolioLedgerView: View {
                             col: totalPnl >= 0 ? theme.upRed : theme.downGreen
                         )
                         pnlBox(
-                            title: "已实现盈亏",
+                            title: "卖出已实现",
                             val: Fmt.signed(totalRealized, digits: 0, suffix: "元"),
                             sub: "成本 ¥\(Fmt.num(totalCost / 10000.0, digits: 1))万",
                             col: totalRealized >= 0 ? theme.upRed : theme.downGreen
                         )
                     }
-
+                    }
                     // 市场分布结构条
                     if !byMarket.isEmpty && totalMv > 0 {
                         VStack(spacing: 6) {
@@ -563,7 +619,12 @@ struct PortfolioLedgerView: View {
                 }
                 .radarCard(padding: 14, highlight: true)
 
-                // 2. 当前持仓 vs 成交流水与已实现盈亏切换
+                if !evaluated.isEmpty {
+                    AccountResearch(holdings: evaluated.map { AccountHolding(position: $0.pos, value: $0.mvCny) },
+                                    assets: totalMv + ledger.balance.yuan)
+                }
+
+                // 持仓与成交流水
                 FluidSegmentedBar(
                     options: [(0, "当前持仓 (\(ledger.positions.count))"), (1, "交易流水 (\(ledger.trades.count))")],
                     selection: $ledgerTab
@@ -625,9 +686,9 @@ struct PortfolioLedgerView: View {
                                 if ledger.positions.isEmpty { router.presentSheet(.addPosition(symbol: nil)) }
                                 else { marketFilter = "ALL" }
                             },
-                            secondaryTitle: ledger.positions.isEmpty ? "载入示例组合" : "新增持仓",
+                            secondaryTitle: ledger.positions.isEmpty ? "录入现金余额" : "新增持仓",
                             secondaryAction: {
-                                if ledger.positions.isEmpty { ledger.restoreSamplePortfolio() }
+                                if ledger.positions.isEmpty { fundsSheet = .deposit }
                                 else { router.presentSheet(.addPosition(symbol: nil)) }
                             }
                         )
@@ -648,20 +709,40 @@ struct PortfolioLedgerView: View {
             await refreshAllHoldings(force: true)
         }
         .background(AmbientCanvasBackground())
-        .navigationTitle("实盘持仓与盈亏账本")
+        .navigationTitle("持仓账本")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
-        .confirmationDialog("确认清空全部 \(ledger.positions.count) 笔持仓记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+        .onAppear { ledger.refreshDay() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { ledger.refreshDay() }
+        }
+        .task(id: ledger.valueDay) {
+            ledger.refreshDay()
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            if let midnight = cal.dateInterval(of: .day, for: Date())?.end {
+                let delay = max(1, midnight.timeIntervalSinceNow + 0.1)
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1e9))
+                if !Task.isCancelled { ledger.refreshDay() }
+            }
+        }
+        .sheet(item: $fundsSheet) { action in
+            AccountSheet(ledger: ledger, action: action)
+                .environmentObject(store)
+                .environment(\.radarTheme, theme)
+                .presentationDragIndicator(.visible)
+                .liquidGlassSheetBackdrop()
+        }
+        .confirmationDialog("清空全部持仓？不会卖出或变更现金、分红和流水。", isPresented: $showClearConfirm, titleVisibility: .visible) {
             Button("清空全部持仓", role: .destructive) {
-                withAnimation { ledger.clearAll() }
-                store.showToast("已清空全部持仓记录")
+                store.showToast(ledger.clearAll() ? "已清空全部持仓记录" : ledger.failure)
             }
             Button("取消", role: .cancel) {}
         }
         .sheet(item: $editingPos) { pos in
             EditPositionSheet(
                 position: pos,
-                currentPrice: liveQuoteInfo(for: pos).price,
+                currentPrice: liveQuoteInfo(for: pos).state == .live ? liveQuoteInfo(for: pos).price : 0,
                 currentFxRate: fxToCNY(pos.market, symbol: pos.symbol)
             )
                 .environmentObject(store)
@@ -671,7 +752,7 @@ struct PortfolioLedgerView: View {
                 .presentationDragIndicator(.visible)
                 .liquidGlassSheetBackdrop()
         }
-        .task(id: ledger.positions.map(\.symbol)) {
+        .marketTask(id: ledger.positions.map(\.symbol)) {
             await refreshAllHoldings(force: true)
         }
     }
@@ -683,10 +764,6 @@ struct PortfolioLedgerView: View {
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(theme.inkSecondary)
             Spacer()
-            if !ledger.trades.isEmpty {
-                Button("清空流水") { ledger.clearTrades() }
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkMuted)
-            }
         }
         if ledger.trades.isEmpty {
             RadarEmptyStateView(
@@ -740,7 +817,7 @@ struct PortfolioLedgerView: View {
         let digits = row.pos.market == "ETF" ? 3 : 2
         let quoteTag: (String, Color) = {
             switch row.quoteState {
-            case .live: return ("实时", theme.rawGreen)
+            case .live: return ("当日报价", theme.rawGreen)
             case .offline: return ("离线快照", theme.orange)
             case .missing: return ("暂无行情", theme.inkMuted)
             }
@@ -785,7 +862,7 @@ struct PortfolioLedgerView: View {
             }
 
             HStack(spacing: 7) {
-                cellStat(row.quoteState == .missing ? "成本估值" : "实时市值", "¥\(Fmt.num(row.mvCny, digits: 0))", theme.ink)
+                cellStat(row.quoteState == .missing ? "成本估值" : (row.quoteState == .offline ? "历史估值" : "当日市值"), "¥\(Fmt.num(row.mvCny, digits: 0))", theme.ink)
                 cellStat(
                     "今日盈亏",
                     row.quoteState == .live ? "\(Fmt.signed(row.todayPnlCny, digits: 0)) (\(Fmt.signed(row.pct, digits: 1, suffix: "%")))" : "—",
@@ -816,9 +893,8 @@ struct PortfolioLedgerView: View {
 
             Button(role: .destructive) {
                 RadarHaptics.medium()
-                withAnimation { ledger.remove(id: row.pos.id) }
-                store.showToast("已删除持仓：\(row.pos.name)")
-            } label: { Label("删除此持仓", systemImage: "trash") }
+                store.showToast(ledger.remove(id: row.pos.id) ? "已删除持仓，现金不变" : ledger.failure)
+            } label: { Label("删除记录（不回款）", systemImage: "trash") }
         }
     }
 
@@ -876,6 +952,7 @@ struct EditPositionSheet: View {
     let currentPrice: Double
     var currentFxRate: Double = 1.0
 
+    @State private var accountError = ""
     @State private var mode: Int = 0 // 0=加仓, 1=减仓, 2=直接编辑
     @State private var sharesStr: String = ""
     @State private var priceStr: String = ""
@@ -888,7 +965,7 @@ struct EditPositionSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("\(position.name) (\(position.symbol))").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.ink)
-                        Text("当前持仓 \(Fmt.num(position.shares, digits: 0)) 股 · 成本 \(Fmt.num(position.costPrice, digits: 3)) · 现价 \(currentPrice > 0 ? Fmt.num(currentPrice, digits: 3) : "暂无行情")")
+                        Text("当前持仓 \(Fmt.num(position.shares, digits: 4)) 股 · 成本 \(Fmt.num(position.costPrice, digits: 3)) · 现价 \(currentPrice > 0 ? Fmt.num(currentPrice, digits: 3) : "暂无行情")")
                             .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }.radarCard(padding: 12)
 
@@ -927,19 +1004,36 @@ struct EditPositionSheet: View {
                         }
                     }.radarCard(padding: 13)
 
+                    if !accountError.isEmpty { Text(accountError).font(.caption).foregroundStyle(theme.rawRed) }
+                    let book = PortfolioLedgerStore.shared
+                    Text(mode == 2 ? "更正持仓不会收付现金。实际交易请使用买入或卖出。" :
+                        "可用 ¥\(Fmt.num(book.balance.yuan, digits: 2)) · 结算汇率 \(Fmt.num(currentFxRate, digits: 4))")
+                        .font(.caption).foregroundStyle(theme.inkSecondary)
+                    if mode != 2, let shares = Double(sharesStr), let price = Double(priceStr),
+                       let fee = Double(feeStr.isEmpty ? "0" : feeStr),
+                       let change = LedgerCashEntry.settlement(isBuy: mode == 0, shares: shares, price: price,
+                                                               rate: currentFxRate, fee: fee) {
+                        Text("预计现金变动 \(Fmt.signed(Double(change) / 100, digits: 2, suffix: " 元"))")
+                            .font(.subheadline.bold().monospacedDigit()).foregroundStyle(theme.accent)
+                    }
                     Button {
-                        let sh = Double(sharesStr) ?? 0
-                        let px = Double(priceStr) ?? (currentPrice > 0 ? currentPrice : position.costPrice)
-                        let fee = max(0, Double(feeStr) ?? 0)
+                        guard let sh = Double(sharesStr), let px = Double(priceStr), sh > 0, px > 0 else {
+                            accountError = "请填写有效的股数和价格"
+                            return
+                        }
                         if mode == 2 {
-                            PortfolioLedgerStore.shared.updatePosition(id: position.id, shares: sh, costPrice: max(px, 0.001), note: noteStr)
-                            store.showToast("已更新持仓：\(position.name)")
-                        } else if sh > 0 {
-                            PortfolioLedgerStore.shared.adjustPosition(
-                                id: position.id, isBuy: mode == 0, deltaShares: sh,
-                                tradePrice: max(px, 0.001), feeCny: fee, fxRate: currentFxRate
-                            )
-                            store.showToast("\(mode == 0 ? "加仓" : "卖出并记入已实现盈亏")：\(position.name)")
+                            guard book.updatePosition(id: position.id, shares: sh, costPrice: px, note: noteStr)
+                            else { accountError = book.failure; return }
+                            store.showToast("已更正持仓，现金不变")
+                        } else {
+                            guard let fee = Double(feeStr.isEmpty ? "0" : feeStr), fee >= 0 else {
+                                accountError = "请核对手续费"
+                                return
+                            }
+                            guard book.adjustPosition(id: position.id, isBuy: mode == 0, deltaShares: sh,
+                                                      tradePrice: px, feeCny: fee, fxRate: currentFxRate)
+                            else { accountError = book.failure; return }
+                            store.showToast("成交与现金已入账")
                         }
                         RadarHaptics.medium()
                         dismiss()
@@ -950,19 +1044,10 @@ struct EditPositionSheet: View {
                             .background(RoundedRectangle(cornerRadius: 13).fill(theme.accent))
                     }.buttonStyle(ScalePressStyle())
 
-                    Button(role: .destructive) {
-                        let sellPx = currentPrice > 0 ? currentPrice : position.costPrice
-                        PortfolioLedgerStore.shared.adjustPosition(
-                            id: position.id, isBuy: false, deltaShares: position.shares,
-                            tradePrice: sellPx, feeCny: max(0, Double(feeStr) ?? 0), fxRate: currentFxRate
-                        )
-                        store.showToast("已清仓并归档已实现盈亏：\(position.name)")
-                        dismiss()
-                    } label: {
-                        Text("按现价一键清仓（保留已实现盈亏流水）")
-                            .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.rawRed)
-                            .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    }
+                    Button("填入全部可卖数量") {
+                        mode = 1
+                        sharesStr = String(position.shares)
+                    }.foregroundStyle(theme.accent)
                 }
                 .padding(16)
             }
@@ -972,17 +1057,18 @@ struct EditPositionSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("取消") { dismiss() } } }
             .onAppear {
-                sharesStr = mode == 2 ? Fmt.num(position.shares, digits: 0).replacingOccurrences(of: ",", with: "") : "100"
-                priceStr = String(format: "%.3f", currentPrice > 0 ? currentPrice : position.costPrice)
+                sharesStr = mode == 2 ? String(position.shares) : "100"
+                priceStr = currentPrice > 0 ? String(currentPrice) : ""
                 noteStr = position.note
             }
             .onChange(of: mode) { newMode in
+                accountError = ""
                 if newMode == 2 {
-                    sharesStr = Fmt.num(position.shares, digits: 0).replacingOccurrences(of: ",", with: "")
-                    priceStr = String(format: "%.3f", position.costPrice)
+                    sharesStr = String(position.shares)
+                    priceStr = String(position.costPrice)
                 } else {
-                    sharesStr = "100"
-                    priceStr = String(format: "%.3f", currentPrice > 0 ? currentPrice : position.costPrice)
+                    if newMode != 1 || Double(sharesStr) != position.shares { sharesStr = "100" }
+                    priceStr = currentPrice > 0 ? String(currentPrice) : ""
                 }
             }
         }
@@ -1004,8 +1090,21 @@ struct AddPositionSheet: View {
     @State private var selectedName: String = "贵州茅台"
     @State private var selectedMarket: String = "CN"
     @State private var sharesStr: String = "100"
-    @State private var costStr: String = "1500"
+    @State private var costStr: String = ""
+    @State private var didResolveSymbol = false
     @State private var noteStr: String = ""
+    @State private var opening = false
+    @State private var feeText = ""
+    @State private var accountError = ""
+    private var rate: Double {
+        let usd = store.series(for: "usdcnh").last?.value ?? 7.20
+        switch selectedMarket {
+        case "US", "CRYPTO": return usd
+        case "HK": return usd / 7.78
+        case "FUT": return selectedSymbol.hasSuffix("0") ? 1 : usd
+        default: return 1
+        }
+    }
     @FocusState private var isSearchFocused: Bool
 
     private var previewAmount: Double {
@@ -1034,6 +1133,8 @@ struct AddPositionSheet: View {
                             ForEach(Array(hits.prefix(8).enumerated()), id: \.element.id) { idx, m in
                                 Button {
                                     RadarHaptics.selection()
+                                    didResolveSymbol = true
+                                    costStr = ""
                                     selectedSymbol = m.symbol
                                     selectedName = m.name
                                     selectedMarket = m.market
@@ -1042,7 +1143,7 @@ struct AddPositionSheet: View {
                                     Task {
                                         await store.refreshLiveBatchQuotes(symbols: [(m.symbol, m.market)], force: true)
                                         let px = store.liveQuote(for: m.symbol)?.price ?? m.price
-                                        if px > 0 {
+                                        if selectedSymbol == m.symbol, costStr.isEmpty, px > 0 {
                                             costStr = String(format: m.market == "ETF" ? "%.3f" : "%.2f", px)
                                         }
                                     }
@@ -1086,32 +1187,39 @@ struct AddPositionSheet: View {
                                 .font(.system(size: 14.5, weight: .bold, design: .monospaced)).frame(width: 130).padding(8)
                                 .liquidGlassInset(cornerRadius: 9)
                         }
+                        Toggle("期初持仓 · 不扣现金", isOn: $opening)
+                            .font(.subheadline).tint(theme.accent)
+                        if !opening {
+                            TextField("手续费（人民币，默认 0）", text: $feeText).keyboardType(.decimalPad)
+                            Text("可用 ¥\(Fmt.num(PortfolioLedgerStore.shared.balance.yuan, digits: 2)) · 折算汇率 \(Fmt.num(rate, digits: 4))")
+                                .font(.caption).foregroundStyle(theme.inkMuted)
+                        }
                         HStack {
-                            Text("预估投入本金").font(.system(size: 12)).foregroundStyle(theme.inkMuted)
+                            Text(opening ? "期初成本（元）" : "预计扣款（元）").font(.caption).foregroundStyle(theme.inkMuted)
                             Spacer()
-                            Text(Fmt.num(previewAmount, digits: 2))
+                            Text(Fmt.num(previewAmount * rate + (opening ? 0 : Double(feeText) ?? 0), digits: 2))
                                 .font(.system(size: 14, weight: .heavy, design: .monospaced)).foregroundStyle(theme.ink)
                         }
                         TextField("备注（可选，如：中长线底仓）", text: $noteStr)
                             .font(.system(size: 13)).padding(9).liquidGlassInset(cornerRadius: 9)
                     }.radarCard()
 
+                    if !accountError.isEmpty { Text(accountError).font(.caption).foregroundStyle(theme.rawRed) }
                     Button {
-                        let sh = Double(sharesStr) ?? 0
-                        let cs = Double(costStr) ?? 0
-                        if sh > 0 && cs > 0 {
-                            let usdcnh = store.series(for: "usdcnh").last?.value ?? 7.20
-                            let fx: Double = (selectedMarket == "US" || selectedMarket == "CRYPTO") ? usdcnh : (selectedMarket == "HK" ? usdcnh / 7.78 : 1.0)
-                            PortfolioLedgerStore.shared.quickAdd(
-                                symbol: selectedSymbol, name: selectedName, market: selectedMarket,
-                                cost: cs, shares: sh, note: noteStr, fxRate: fx
-                            )
-                            store.showToast("已加入持仓账本并记入流水：\(selectedName)")
-                            RadarHaptics.medium()
-                            dismiss()
+                        let book = PortfolioLedgerStore.shared
+                        guard let sh = Double(sharesStr), let cs = Double(costStr),
+                              let fee = Double(opening || feeText.isEmpty ? "0" : feeText), fee >= 0 else {
+                            accountError = "请核对股数、价格和费用"
+                            return
                         }
+                        guard book.quickAdd(symbol: selectedSymbol, name: selectedName, market: selectedMarket,
+                                            cost: cs, shares: sh, note: noteStr, feeCny: fee, fxRate: rate, opening: opening)
+                        else { accountError = book.failure; return }
+                        store.showToast(opening ? "已录入期初持仓" : "持仓与现金已入账")
+                        RadarHaptics.medium()
+                        dismiss()
                     } label: {
-                        Text("保存到持仓账本（自动实时更新盈亏）")
+                        Text(opening ? "保存期初持仓" : "确认买入并扣款")
                             .font(.system(size: 15, weight: .bold)).foregroundStyle(theme.onAccent)
                             .frame(maxWidth: .infinity).padding(.vertical, 13)
                             .background(RoundedRectangle(cornerRadius: 13).fill(theme.accent))
@@ -1120,10 +1228,10 @@ struct AddPositionSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(AmbientCanvasBackground())
-            .navigationTitle("新增实盘持仓")
+            .navigationTitle("新增持仓")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("取消") { dismiss() } } }
-            .task(id: search) {
+            .marketTask(id: search) {
                 let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !q.isEmpty else { hits = []; return }
                 let res = await Task.detached(priority: .userInitiated) {
@@ -1137,8 +1245,8 @@ struct AddPositionSheet: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { isSearchFocused = true }
                 }
             }
-            .task {
-                guard let sym = initialSymbol, !sym.isEmpty else { return }
+            .marketTask(id: 0) {
+                guard !didResolveSymbol, let sym = initialSymbol, !sym.isEmpty else { return }
                 let resolved = await Task.detached(priority: .userInitiated) { () -> (symbol: String, name: String, market: String, price: Double)? in
                     if let hit = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: sym).first(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame }) {
                         return (hit.symbol, hit.name, hit.market, hit.price)
@@ -1151,12 +1259,13 @@ struct AddPositionSheet: View {
                     }
                     return nil
                 }.value
-                guard !Task.isCancelled, let r = resolved else { return }
+                guard !Task.isCancelled, !didResolveSymbol, let r = resolved else { return }
+                didResolveSymbol = true
                 selectedSymbol = r.symbol
                 selectedName = r.name
                 selectedMarket = r.market
                 let livePx = store.liveQuote(for: r.symbol)?.price ?? r.price
-                if livePx > 0 {
+                if costStr.isEmpty, livePx > 0 {
                     costStr = String(format: r.market == "ETF" ? "%.3f" : "%.2f", livePx)
                 }
             }

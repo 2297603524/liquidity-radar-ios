@@ -287,7 +287,7 @@ private struct DailySignalList: View {
                 }
             }
         }
-        .task(id: store.data?.generatedAt) {
+        .marketTask(id: store.data?.generatedAt) {
             let snapshot = store.data?.ohlcv ?? [:]
             let names = MarketStore.catalog.map { ($0.id, $0.title) }
             loading = true
@@ -508,14 +508,14 @@ private struct AShareDeepQuantRadarSection: View {
                 }
             }
         }
-        .task {
-            if regimeDays.isEmpty {
+        .marketTask(id: 0) {
+            do {
                 regimeDays = await Task.detached(priority: .utility) {
                     UniverseDB.shared.fetchMarketRegimeHistory(limit: 1050)
                 }.value
             }
         }
-        .task(id: reloadKey) {
+        .marketTask(id: reloadKey) {
             isLoading = true
             let p = preset, q = query, sb = sortBy, safe = onlySafe, mf = Int(minFScore)
             let res = await Task.detached(priority: .userInitiated) {
@@ -1072,7 +1072,7 @@ struct DCASimulatorView: View {
         .navigationTitle("智能定投实验室")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
-        .task(id: selectedKlineSymbol) {
+        .marketTask(id: selectedKlineSymbol) {
             if !didInit {
                 didInit = true
                 if initialCode.uppercased() == "PORTFOLIO" {
@@ -1092,10 +1092,10 @@ struct DCASimulatorView: View {
             }
             await loadFullHistoryForCurrent()
         }
-        .task(id: simComputeKey) {
+        .marketTask(id: simComputeKey) {
             await recomputeDCASimAsync()
         }
-        .task(id: portComputeKey) {
+        .marketTask(id: portComputeKey) {
             await recomputePortfolioDCAAsync()
         }
         .sheet(item: $activeSheet) { sheet in
@@ -1806,7 +1806,7 @@ private struct DCATargetPickerSheet: View {
             }
             .background(AmbientCanvasBackground())
             .navigationTitle("选择定投标的")
-            .task(id: query) {
+            .marketTask(id: query) {
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 lookingUp = !q.isEmpty
                 hits = []
@@ -2094,7 +2094,7 @@ struct PlaybookView: View {
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear { if !didInit { didInit = true; selectedCat = initialCat } }
-        .task {
+        .marketTask(id: 0) {
             guard dbChapters.isEmpty else { return }
             let fetched = await Task.detached(priority: .userInitiated) {
                 UniverseDB.shared.fetchResearchChapters()

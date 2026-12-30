@@ -1,0 +1,51 @@
+-- Source is the active, read-only universe. Rebuild only derived rows, never the phone's quotes.
+CREATE TABLE IF NOT EXISTS observations(
+    symbol TEXT NOT NULL, day TEXT NOT NULL, stamp REAL NOT NULL,
+    price REAL NOT NULL CHECK(price>0), pct REAL NOT NULL, previous REAL NOT NULL,
+    PRIMARY KEY(symbol,day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS board_cache(
+    board INTEGER PRIMARY KEY, stamp REAL NOT NULL, payload BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS source_version(version TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS window_daily(
+    symbol TEXT NOT NULL, day TEXT NOT NULL, close REAL NOT NULL,
+    high REAL NOT NULL, low REAL NOT NULL, volume REAL NOT NULL,
+    PRIMARY KEY(symbol,day)
+) WITHOUT ROWID;
+DELETE FROM window_daily;
+INSERT INTO window_daily
+SELECT s.symbol,k.dt,k.close,k.high,k.low,k.volume
+FROM src.stocks_cn s CROSS JOIN src.kline_daily k
+WHERE k.symbol=s.symbol AND k.dt IN (
+    SELECT dt FROM src.kline_daily WHERE symbol=s.symbol
+    AND dt<=date('now','+8 hours') AND close>0 AND high>=close AND low>0 AND low<=close
+    ORDER BY dt DESC LIMIT 21
+);
+DROP TABLE IF EXISTS stock_window;
+CREATE TABLE stock_window(
+    symbol TEXT PRIMARY KEY, industry TEXT, asof_day TEXT, samples INTEGER, last_close REAL,
+    prior_high REAL, prior_low REAL, ret20 REAL, flow_day TEXT, net_wan REAL,
+    report_day TEXT, available_day TEXT, profit_yoy REAL
+) WITHOUT ROWID;
+WITH endpoints AS (
+    SELECT symbol,MAX(day) AS last_day,MIN(day) AS first_day,COUNT(*) AS samples
+    FROM window_daily GROUP BY symbol
+)
+INSERT INTO stock_window
+SELECT s.symbol,p.industry,e.last_day,coalesce(e.samples,0),last.close,
+    CASE WHEN e.samples=21 THEN (SELECT MAX(high) FROM window_daily WHERE symbol=s.symbol AND day<e.last_day) END,
+    CASE WHEN e.samples=21 THEN (SELECT MIN(low) FROM window_daily WHERE symbol=s.symbol AND day<e.last_day) END,
+    CASE WHEN e.samples=21 THEN (last.close/first.close-1)*100 END,
+    flow.dt,flow.net_wan,r.report_date,r.available_date,r.profit_yoy
+FROM src.stocks_cn s LEFT JOIN endpoints e ON e.symbol=s.symbol
+LEFT JOIN window_daily last ON last.symbol=s.symbol AND last.day=e.last_day
+LEFT JOIN window_daily first ON first.symbol=s.symbol AND first.day=e.first_day
+LEFT JOIN src.stocks_cn_profile p ON p.code=s.code
+LEFT JOIN src.a_share_flow_daily flow ON flow.code=s.code AND flow.dt=(
+    SELECT MAX(dt) FROM src.a_share_flow_daily WHERE code=s.code AND dt<=e.last_day)
+LEFT JOIN src.a_share_filing_history r ON r.code=s.code AND r.report_date=(
+    SELECT MAX(report_date) FROM src.a_share_filing_history WHERE code=s.code
+    AND report_date<=e.last_day AND available_date BETWEEN report_date AND e.last_day);
+DELETE FROM source_version;
+INSERT INTO source_version SELECT v FROM src.meta WHERE k='generated_at';

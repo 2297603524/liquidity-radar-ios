@@ -34,8 +34,10 @@ struct ASharePanoramaView: View {
     @State private var liveUnlock: [AShareUnlockItem] = []
     @State private var liveIPO: [AShareIPOItem] = []
     @State private var loadedOfflineTabs: Set<Int> = []
-    @State private var refreshedTabs: Set<Int> = []
     @State private var isRefreshing: Bool = false
+    @State private var boardRevision = -1
+    @State private var requestID = 0
+    @State private var sourceLabel = ""
 
     private let tabs: [(Int, String, String)] = [
         (0, "涨停梯队", "flame.fill"),
@@ -58,6 +60,10 @@ struct ASharePanoramaView: View {
             VStack(alignment: .leading, spacing: 13) {
                 topTabStrip
                 searchActionBar
+                if !sourceLabel.isEmpty {
+                    Text(sourceLabel).font(.caption).foregroundStyle(theme.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 activeTabBody
             }
             .padding(.horizontal, 16)
@@ -72,8 +78,15 @@ struct ASharePanoramaView: View {
         .onAppear {
             if !didInit { didInit = true; tab = initialTab }
         }
-        .task(id: tab) {
-            await loadOfflineForTab(tab)
+        .marketTask(id: tab) {
+            if boardRevision != store.dataRevision {
+                boardRevision = store.dataRevision
+                loadedOfflineTabs.removeAll()
+            }
+            let target = tab
+            sourceLabel = ""
+            await loadOfflineForTab(target)
+            guard !Task.isCancelled, target == tab else { return }
             await refreshCurrentTab(force: false)
         }
     }
@@ -157,7 +170,6 @@ struct ASharePanoramaView: View {
 
     private func loadOfflineForTab(_ targetTab: Int) async {
         guard !loadedOfflineTabs.contains(targetTab) else { return }
-        loadedOfflineTabs.insert(targetTab)
         switch targetTab {
         case 0:
             let pack = await Task.detached(priority: .userInitiated) {
@@ -165,29 +177,29 @@ struct ASharePanoramaView: View {
                  UniverseDB.shared.fetchAShareZTPool(poolType: "ZB"),
                  UniverseDB.shared.fetchAShareZTPool(poolType: "DT"))
             }.value
-            if liveZT.isEmpty { liveZT = pack.0 }
-            if liveZB.isEmpty { liveZB = pack.1 }
-            if liveDT.isEmpty { liveDT = pack.2 }
+            if !Task.isCancelled, !pack.0.isEmpty, (pack.0.map(\.tradeDate).max() ?? "") > (liveZT.map(\.tradeDate).max() ?? "") || liveZT.isEmpty { liveZT = pack.0 }
+            if !Task.isCancelled, !pack.1.isEmpty, (pack.1.map(\.tradeDate).max() ?? "") > (liveZB.map(\.tradeDate).max() ?? "") || liveZB.isEmpty { liveZB = pack.1 }
+            if !Task.isCancelled, !pack.2.isEmpty, (pack.2.map(\.tradeDate).max() ?? "") > (liveDT.map(\.tradeDate).max() ?? "") || liveDT.isEmpty { liveDT = pack.2 }
         case 1:
             let pack = await Task.detached(priority: .userInitiated) {
                 (UniverseDB.shared.fetchAShareMarginTop(byBalance: false),
                  UniverseDB.shared.fetchAShareMarginTop(byBalance: true))
             }.value
-            if liveMarginNet.isEmpty { liveMarginNet = pack.0 }
-            if liveMarginBal.isEmpty { liveMarginBal = pack.1 }
+            if !Task.isCancelled, !pack.0.isEmpty, (pack.0.map(\.tradeDate).max() ?? "") > (liveMarginNet.map(\.tradeDate).max() ?? "") || liveMarginNet.isEmpty { liveMarginNet = pack.0 }
+            if !Task.isCancelled, !pack.1.isEmpty, (pack.1.map(\.tradeDate).max() ?? "") > (liveMarginBal.map(\.tradeDate).max() ?? "") || liveMarginBal.isEmpty { liveMarginBal = pack.1 }
         case 2:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareEarningsForecast() }.value
-            if liveForecast.isEmpty { liveForecast = rows }
+            if !Task.isCancelled, !rows.isEmpty, (rows.map(\.noticeDate).max() ?? "") > (liveForecast.map(\.noticeDate).max() ?? "") || liveForecast.isEmpty { liveForecast = rows }
         case 3:
             let pack = await Task.detached(priority: .userInitiated) {
                 (UniverseDB.shared.fetchAShareHolderChg(concentratedOnly: true),
                  UniverseDB.shared.fetchAShareHolderChg(concentratedOnly: false))
             }.value
-            if liveHolderConc.isEmpty { liveHolderConc = pack.0 }
-            if liveHolderDisp.isEmpty { liveHolderDisp = pack.1 }
+            if !Task.isCancelled, !pack.0.isEmpty, (pack.0.map(\.endDate).max() ?? "") > (liveHolderConc.map(\.endDate).max() ?? "") || liveHolderConc.isEmpty { liveHolderConc = pack.0 }
+            if !Task.isCancelled, !pack.1.isEmpty, (pack.1.map(\.endDate).max() ?? "") > (liveHolderDisp.map(\.endDate).max() ?? "") || liveHolderDisp.isEmpty { liveHolderDisp = pack.1 }
         case 4:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareDividends() }.value
-            if liveDividends.isEmpty { liveDividends = rows }
+            if !Task.isCancelled, !rows.isEmpty, (rows.map(\.reportDate).max() ?? "") > (liveDividends.map(\.reportDate).max() ?? "") || liveDividends.isEmpty { liveDividends = rows }
         case 5:
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareUnlock() }.value
             if liveUnlock.isEmpty { liveUnlock = rows }
@@ -195,56 +207,100 @@ struct ASharePanoramaView: View {
             let rows = await Task.detached(priority: .userInitiated) { UniverseDB.shared.fetchAShareIPO() }.value
             if liveIPO.isEmpty { liveIPO = rows }
         }
+        if !Task.isCancelled { loadedOfflineTabs.insert(targetTab) }
     }
 
     private func refreshCurrentTab(force: Bool) async {
-        if !force && refreshedTabs.contains(tab) { return }
-        if isRefreshing { return }
+        requestID &+= 1
+        let ticket = requestID, target = tab, index = tab + 0
         isRefreshing = true
-        defer { isRefreshing = false }
-        switch tab {
-        case 0:
-            let res = await AShareF10Engine.fetchLiveZTPools()
-            if !res.zt.isEmpty { liveZT = res.zt }
-            if !res.zb.isEmpty { liveZB = res.zb }
-            if !res.dt.isEmpty { liveDT = res.dt }
-            refreshedTabs.insert(0)
-            if force { store.showToast("已刷新涨停 \(ztItems.count) / 炸板 \(zbItems.count) / 跌停 \(dtItems.count)") }
-        case 1:
-            async let rNet = AShareF10Engine.fetchLiveMarginTop(byBalance: false)
-            async let rBal = AShareF10Engine.fetchLiveMarginTop(byBalance: true)
-            let (n, b) = await (rNet, rBal)
-            if !n.isEmpty { liveMarginNet = n }
-            if !b.isEmpty { liveMarginBal = b }
-            refreshedTabs.insert(1)
-            if force { store.showToast("已刷新最新两融个股榜单") }
-        case 2:
-            let r = await AShareF10Engine.fetchLiveEarningsForecast()
-            if !r.isEmpty { liveForecast = r }
-            refreshedTabs.insert(2)
-            if force { store.showToast("已刷新最新 \(r.count) 条业绩预告") }
-        case 3:
-            let r = await AShareF10Engine.fetchLiveHolderChg()
-            if !r.conc.isEmpty { liveHolderConc = r.conc }
-            if !r.disp.isEmpty { liveHolderDisp = r.disp }
-            refreshedTabs.insert(3)
-            if force { store.showToast("已刷新最新股东户数筹码榜单") }
-        case 4:
-            let r = await AShareF10Engine.fetchLiveDividends()
-            if !r.isEmpty { liveDividends = r }
-            refreshedTabs.insert(4)
-            if force { store.showToast("已刷新最新 \(r.count) 条分红派息方案") }
-        case 5:
-            let r = await AShareF10Engine.fetchLiveUnlock()
-            if !r.isEmpty { liveUnlock = r }
-            refreshedTabs.insert(5)
-            if force { store.showToast("已刷新最新限售股解禁压力榜") }
-        default:
-            let r = await AShareF10Engine.fetchLiveIPO()
-            if !r.isEmpty { liveIPO = r }
-            refreshedTabs.insert(6)
-            if force { store.showToast("已刷新最新 \(r.count) 条新股申购日历") }
+        defer { if requestID == ticket { isRefreshing = false } }
+        let board: AShareBoard
+        if !force, let existing = store.boards[index], !existing.cached, existing.received, existing.fetchedAt.timeIntervalSinceNow > -120 {
+            board = existing
+        } else {
+            board = await store.requestBoard(index)
         }
+        guard !Task.isCancelled, target == tab, ticket == requestID else { return }
+        var applied = false
+        var asOf = ""
+        switch target {
+        case 0:
+            let dayZT = board.rowsZT.map(\.tradeDate).max() ?? ""
+            if !board.rowsZT.isEmpty, dayZT >= (liveZT.map(\.tradeDate).max() ?? ""), dayZT <= FastDateFmt.ymdShanghai() {
+                liveZT = board.rowsZT
+                applied = true
+            }
+            asOf = max(asOf, liveZT.map(\.tradeDate).max() ?? "")
+            let dayZB = board.rowsZB.map(\.tradeDate).max() ?? ""
+            if !board.rowsZB.isEmpty, dayZB >= (liveZB.map(\.tradeDate).max() ?? ""), dayZB <= FastDateFmt.ymdShanghai() {
+                liveZB = board.rowsZB
+                applied = true
+            }
+            asOf = max(asOf, liveZB.map(\.tradeDate).max() ?? "")
+            let dayDT = board.rowsDT.map(\.tradeDate).max() ?? ""
+            if !board.rowsDT.isEmpty, dayDT >= (liveDT.map(\.tradeDate).max() ?? ""), dayDT <= FastDateFmt.ymdShanghai() {
+                liveDT = board.rowsDT
+                applied = true
+            }
+            asOf = max(asOf, liveDT.map(\.tradeDate).max() ?? "")
+        case 1:
+            let dayMarginNet = board.rowsMarginNet.map(\.tradeDate).max() ?? ""
+            if !board.rowsMarginNet.isEmpty, dayMarginNet >= (liveMarginNet.map(\.tradeDate).max() ?? ""), dayMarginNet <= FastDateFmt.ymdShanghai() {
+                liveMarginNet = board.rowsMarginNet
+                applied = true
+            }
+            asOf = max(asOf, liveMarginNet.map(\.tradeDate).max() ?? "")
+            let dayMarginBal = board.rowsMarginBal.map(\.tradeDate).max() ?? ""
+            if !board.rowsMarginBal.isEmpty, dayMarginBal >= (liveMarginBal.map(\.tradeDate).max() ?? ""), dayMarginBal <= FastDateFmt.ymdShanghai() {
+                liveMarginBal = board.rowsMarginBal
+                applied = true
+            }
+            asOf = max(asOf, liveMarginBal.map(\.tradeDate).max() ?? "")
+        case 2:
+            let dayForecast = board.rowsForecast.map(\.noticeDate).max() ?? ""
+            if !board.rowsForecast.isEmpty, dayForecast >= (liveForecast.map(\.noticeDate).max() ?? ""), dayForecast <= FastDateFmt.ymdShanghai() {
+                liveForecast = board.rowsForecast
+                applied = true
+            }
+            asOf = max(asOf, liveForecast.map(\.noticeDate).max() ?? "")
+        case 3:
+            let dayHolderConc = board.rowsHolderConc.map(\.endDate).max() ?? ""
+            if !board.rowsHolderConc.isEmpty, dayHolderConc >= (liveHolderConc.map(\.endDate).max() ?? ""), dayHolderConc <= FastDateFmt.ymdShanghai() {
+                liveHolderConc = board.rowsHolderConc
+                applied = true
+            }
+            asOf = max(asOf, liveHolderConc.map(\.endDate).max() ?? "")
+            let dayHolderDisp = board.rowsHolderDisp.map(\.endDate).max() ?? ""
+            if !board.rowsHolderDisp.isEmpty, dayHolderDisp >= (liveHolderDisp.map(\.endDate).max() ?? ""), dayHolderDisp <= FastDateFmt.ymdShanghai() {
+                liveHolderDisp = board.rowsHolderDisp
+                applied = true
+            }
+            asOf = max(asOf, liveHolderDisp.map(\.endDate).max() ?? "")
+        case 4:
+            let dayDividends = board.rowsDividends.map(\.reportDate).max() ?? ""
+            if !board.rowsDividends.isEmpty, dayDividends >= (liveDividends.map(\.reportDate).max() ?? ""), dayDividends <= FastDateFmt.ymdShanghai() {
+                liveDividends = board.rowsDividends
+                applied = true
+            }
+            asOf = max(asOf, liveDividends.map(\.reportDate).max() ?? "")
+        case 5:
+            if !board.rowsUnlock.isEmpty {
+                liveUnlock = board.rowsUnlock
+                applied = true
+            }
+        case 6:
+            if !board.rowsIPO.isEmpty {
+                liveIPO = board.rowsIPO
+                applied = true
+            }
+        default: break
+        }
+        let stamp = FastDateFmt.ymdHmsShanghai(board.fetchedAt)
+        sourceLabel = applied ? (board.cached ? "缓存 · 上次抓取 \(stamp)" : "抓取 \(stamp)") : "未取得更新 · 保留已有数据"
+        if board.partial == true { sourceLabel = "部分数据保留较新缓存" }
+        if !asOf.isEmpty { sourceLabel += " · 最近记录 \(asOf)" }
+        if force { store.showToast(sourceLabel) }
     }
 
     // MARK: - 0. 涨停连板天梯 / 炸板池 / 跌停池

@@ -98,7 +98,7 @@ struct CrisisMuseumView: View {
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear { if !didInit { didInit = true; regionFilter = initialRegion } }
-        .task {
+        .marketTask(id: 0) {
             guard allCrises.isEmpty else { return }
             let fetched = await Task.detached(priority: .userInitiated) {
                 UniverseDB.shared.fetchCrises()
@@ -226,7 +226,7 @@ struct MacroCalendarView: View {
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
         .onAppear { if !didInit { didInit = true; region = initialRegion } }
-        .task {
+        .marketTask(id: 0) {
             guard allEvents.isEmpty else { return }
             let fetched = await Task.detached(priority: .userInitiated) {
                 UniverseDB.shared.fetchMacroCalendar()

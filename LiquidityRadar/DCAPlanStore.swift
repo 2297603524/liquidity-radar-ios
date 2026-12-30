@@ -131,6 +131,14 @@ final class DCAPlanStore: ObservableObject {
         if syncToLedger {
             guard !plan.etfSymbol.isEmpty, latestPrice > 0, shares > 0, shares.rounded() == shares,
                   abs(latestPrice * shares - amount) < 0.01 else { return false }
+            guard PortfolioLedgerStore.shared.quickAdd(
+                symbol: plan.etfSymbol,
+                name: plan.name,
+                market: "ETF",
+                cost: latestPrice,
+                shares: shares,
+                note: "定投打卡 \(today) (\(String(format: "%.1f", temperature))°)"
+            ) else { return false }
         }
         plans[idx].totalExecutedCount += 1
         plans[idx].totalExecutedAmount += amount
@@ -145,16 +153,6 @@ final class DCAPlanStore: ObservableObject {
             multiplier: multiplier,
             note: note
         ), at: 0)
-        if syncToLedger && !plan.etfSymbol.isEmpty && latestPrice > 0 {
-            PortfolioLedgerStore.shared.quickAdd(
-                symbol: plan.etfSymbol,
-                name: plan.name,
-                market: "ETF",
-                cost: latestPrice,
-                shares: shares,
-                note: "定投打卡 \(today) (\(String(format: "%.1f", temperature))°)"
-            )
-        }
         save()
         return true
     }

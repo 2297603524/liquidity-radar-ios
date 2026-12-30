@@ -20,17 +20,20 @@ struct CNIntradayOrderBookSection: View {
             if minutes.count >= 5 {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("今日实时分时走势").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("分时走势").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                         Spacer()
-                        FreshnessPill(text: minuteDate.isEmpty ? "240分钟分时" : "\(minuteDate) 分时", isLive: true)
+                        Text(minuteDate.isEmpty ? "来源日期未提供" : "\(minuteDate) \(minutes.last?.time ?? "")").font(.caption).foregroundStyle(theme.inkSecondary)
                     }
-                    CNMinuteCanvas(points: minutes, prevClose: orderBook?.prevClose ?? minutes.first?.price ?? 0)
+                    let matchedBook: CNOrderBookSnapshot? = orderBook.flatMap { q in
+                        FastDateFmt.ymdShanghai(q.updatedAt) == minuteDate ? q : nil
+                    }
+                    CNMinuteCanvas(points: minutes, prevClose: matchedBook?.prevClose ?? minutes.first?.price ?? 0)
                         .frame(height: 165)
                     HStack(spacing: 14) {
                         HStack(spacing: 4) { Circle().fill(theme.blue).frame(width: 7, height: 7); Text("分时价").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted) }
                         HStack(spacing: 4) { Circle().fill(theme.accent).frame(width: 7, height: 7); Text("分时均价").font(.system(size: 10.5)).foregroundStyle(theme.inkMuted) }
                         Spacer()
-                        if let ob = orderBook {
+                        if let ob = matchedBook {
                             Text("振幅 \(Fmt.num(ob.amplitudePct, digits: 2))% · 量比 \(Fmt.num(ob.volRatio, digits: 2))")
                                 .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkSecondary)
                         }
@@ -43,7 +46,7 @@ struct CNIntradayOrderBookSection: View {
                 let maxLots = max(1, (ob.asks + ob.bids).map(\.lots).max() ?? 1)
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        Text("实时五档买卖盘口").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
+                        Text("五档买卖盘口").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                         Spacer()
                         let wbCol = ob.weibiPct >= 0 ? theme.upRed : theme.downGreen
                         Text("委比 \(Fmt.signed(ob.weibiPct, digits: 1, suffix: "%"))")
@@ -51,6 +54,8 @@ struct CNIntradayOrderBookSection: View {
                             .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(wbCol.opacity(0.15)))
                     }
 
+                    Text("盘口 \(FastDateFmt.ymdHmsShanghai(ob.updatedAt)) 北京时间")
+                        .font(.caption).foregroundStyle(theme.inkSecondary)
                     HStack(spacing: 12) {
                         // 左侧卖五 → 卖一
                         VStack(spacing: 5) {
@@ -267,7 +272,7 @@ struct CNFinancialF10Section: View {
                     HStack {
                         Text("F10 近 \(financials.count) 期财务演进趋势").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                         Spacer()
-                        FreshnessPill(text: "东财 F10 直连", isLive: true)
+                        Text("按报告期").font(.caption).foregroundStyle(theme.inkSecondary)
                     }
                     ForEach(financials) { f in
                         VStack(alignment: .leading, spacing: 5) {
@@ -526,7 +531,7 @@ struct CNAnnouncementsReportsSection: View {
                     HStack {
                         Text("券商机构研报与盈利预测 (\(reports.count))").font(.system(size: 14.5, weight: .bold)).foregroundStyle(theme.ink)
                         Spacer()
-                        FreshnessPill(text: "实时直连", isLive: true)
+                        Text("按研报日期").font(.caption).foregroundStyle(theme.inkSecondary)
                     }
                     ForEach(reports) { r in
                         let col = r.rating.contains("买") ? theme.upRed : (r.rating.contains("增") ? theme.orange : theme.blue)

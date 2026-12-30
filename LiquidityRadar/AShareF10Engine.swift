@@ -30,7 +30,7 @@ struct CNStockRichProfile: Hashable {
 }
 
 // 2. 离线 + 实时 A 股 7 大全市场机构数据表模型
-struct AShareZTPoolItem: Identifiable, Hashable {
+struct AShareZTPoolItem: Identifiable, Hashable, Codable {
     let id: String
     let poolType: String   // ZT / ZB / DT
     let tradeDate: String
@@ -50,7 +50,7 @@ struct AShareZTPoolItem: Identifiable, Hashable {
     let statText: String   // 几天几板
 }
 
-struct AShareMarginItem: Identifiable, Hashable {
+struct AShareMarginItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -63,7 +63,7 @@ struct AShareMarginItem: Identifiable, Hashable {
     let rqVolWan: Double
 }
 
-struct AShareEarningsForecastItem: Identifiable, Hashable {
+struct AShareEarningsForecastItem: Identifiable, Hashable, Codable {
     let id: String
     let symbol: String
     let code: String
@@ -76,7 +76,7 @@ struct AShareEarningsForecastItem: Identifiable, Hashable {
     let content: String
 }
 
-struct AShareDividendItem: Identifiable, Hashable {
+struct AShareDividendItem: Identifiable, Hashable, Codable {
     let id: String
     let symbol: String
     let code: String
@@ -87,7 +87,7 @@ struct AShareDividendItem: Identifiable, Hashable {
     let planText: String
 }
 
-struct AShareUnlockItem: Identifiable, Hashable {
+struct AShareUnlockItem: Identifiable, Hashable, Codable {
     let id: String
     let symbol: String
     let code: String
@@ -99,7 +99,7 @@ struct AShareUnlockItem: Identifiable, Hashable {
     let liftMvYi: Double
 }
 
-struct AShareIPOItem: Identifiable, Hashable {
+struct AShareIPOItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -111,7 +111,7 @@ struct AShareIPOItem: Identifiable, Hashable {
     let peIssue: Double
 }
 
-struct AShareHolderChgItem: Identifiable, Hashable {
+struct AShareHolderChgItem: Identifiable, Hashable, Codable {
     var id: String { code }
     let code: String
     let symbol: String
@@ -131,6 +131,7 @@ struct CNOrderLevel: Identifiable, Hashable {
 }
 
 struct CNOrderBookSnapshot: Hashable {
+    let updatedAt: Date
     let price: Double
     let prevClose: Double
     let open: Double
@@ -602,7 +603,10 @@ enum AShareF10Engine {
         let text = String(data: data, encoding: gbkEnc) ?? String(data: data, encoding: .utf8) ?? ""
         guard let q1 = text.firstIndex(of: "\""), let q2 = text.lastIndex(of: "\""), q1 < q2 else { return nil }
         let parts = text[text.index(after: q1)..<q2].split(separator: "~", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 48, let px = Double(parts[3]), px > 0 else { return nil }
+        guard parts.count >= 48, parts[2] == String(symbol.suffix(6)),
+              let stamp = QuoteClock.parse(parts[30]), stamp.timeIntervalSinceNow <= 120,
+              let px = Double(parts[3]), px.isFinite, px > 0,
+              let change = Double(parts[32]), change.isFinite else { return nil }
         let bids: [CNOrderLevel] = [
             CNOrderLevel(id: 1, label: "买一", price: Double(parts[9]) ?? 0, lots: Int(parts[10]) ?? 0),
             CNOrderLevel(id: 2, label: "买二", price: Double(parts[11]) ?? 0, lots: Int(parts[12]) ?? 0),
@@ -618,9 +622,9 @@ enum AShareF10Engine {
             CNOrderLevel(id: 1, label: "卖一", price: Double(parts[19]) ?? 0, lots: Int(parts[20]) ?? 0),
         ]
         return CNOrderBookSnapshot(
-            price: px, prevClose: Double(parts[4]) ?? px, open: Double(parts[5]) ?? px,
+            updatedAt: stamp, price: px, prevClose: Double(parts[4]) ?? px, open: Double(parts[5]) ?? px,
             high: Double(parts[33]) ?? px, low: Double(parts[34]) ?? px,
-            pct: Double(parts[32]) ?? 0,
+            pct: change,
             outerVol: Int(parts[7]) ?? 0, innerVol: Int(parts[8]) ?? 0,
             turnoverPct: Double(parts[38]) ?? 0,
             amplitudePct: Double(parts[43]) ?? 0,
@@ -638,7 +642,9 @@ enum AShareF10Engine {
               let node = (root["data"] as? [String: Any])?[symbol] as? [String: Any],
               let dObj = node["data"] as? [String: Any],
               let arr = dObj["data"] as? [String] else { return ("", []) }
-        let dt = (dObj["date"] as? String) ?? ""
+        let rawDay = (dObj["date"] as? String) ?? ""
+        let dt = QuoteClock.parse(rawDay).map { FastDateFmt.ymdShanghai($0) } ?? ""
+        guard dt <= FastDateFmt.ymdShanghai() else { return ("", []) }
         var pts: [CNMinutePoint] = []
         var prevCumVol = 0.0
         var cumAmt = 0.0
@@ -849,6 +855,7 @@ enum AShareF10Engine {
         let dates = candidateDates
         @Sendable func fetchOne(ptype: String, ep: String, sort: String) async -> [AShareZTPoolItem] {
             for ds in dates {
+                if Task.isCancelled { return [] }
                 guard let r = req("https://push2ex.eastmoney.com/\(ep)?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=80&sort=\(sort)&date=\(ds)", referer: "https://quote.eastmoney.com/"),
                       let (data, _) = try? await session.data(for: r),
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -885,6 +892,7 @@ enum AShareF10Engine {
     static func fetchLiveMarginTop(byBalance: Bool = false) async -> [AShareMarginItem] {
         let sortCol = byBalance ? "RZYE" : "RZJME"
         for offset in 0..<6 {
+            if Task.isCancelled { return [] }
             guard let d = Calendar.current.date(byAdding: .day, value: -offset, to: Date()) else { continue }
             let ds = FastDateFmt.ymdShanghai(d)
             let url = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_RZRQ_GGMX&columns=SCODE,SECNAME,DATE,SPJ,ZDF,RZYE,RZJME,RQYL&pageSize=80&sortColumns=\(sortCol)&sortTypes=-1&filter=(DATE=%27\(ds)%27)"

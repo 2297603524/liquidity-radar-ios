@@ -1,6 +1,56 @@
 import Foundation
 
+private func verifyLedgerCash() {
+    let start = "2024-02-28", payday = "2024-02-29"
+    precondition(LedgerCashEntry.amount("0.01") == 1)
+    precondition(LedgerCashEntry.amount("1234.50") == 123450)
+    for invalid in ["-5", "1.999", "1e3", "nan", "0", "1,00", "1000000000001"] {
+        precondition(LedgerCashEntry.amount(invalid) == nil)
+    }
+    precondition(!LedgerCashEntry.validDay("2025-02-29"))
+    precondition(LedgerCashEntry.settlement(isBuy: true, shares: 1, price: 1.005, rate: 1, fee: 0) == -101)
+    precondition(LedgerCashEntry.settlement(isBuy: true, shares: 10, price: 5, rate: 7.2, fee: 2) == -36200)
+    precondition(LedgerCashEntry.settlement(isBuy: false, shares: 5, price: 10, rate: 7.2, fee: 1) == 35900)
+    precondition(LedgerCashEntry.settlement(isBuy: false, shares: 1, price: 1, rate: 1, fee: 2) == nil)
+    var book = LedgerAccount()
+    let deposit = LedgerCashEntry(kind: .deposit, day: start, cents: 100000)
+    let buy = LedgerCashEntry(kind: .buy, day: start, cents: -36200, symbol: "X")
+    let dividend = LedgerCashEntry(kind: .dividend, day: payday, cents: 550, symbol: "sh600519")
+    precondition(book.problem(with: buy, today: start) != nil)
+    book.entries = [deposit, buy, dividend]
+    let early = book.summary(on: start)
+    precondition(early.cash == 63800 && early.pending == 550 && early.paid == 0 && early.nextDay == payday)
+    precondition(early.exposure(638) == 0.5)
+    let duplicate = LedgerCashEntry(kind: .dividend, day: payday, cents: 900, symbol: "600519.SH")
+    precondition(book.problem(with: duplicate, today: start) != nil)
+    let withdrawal = LedgerCashEntry(kind: .withdrawal, day: start, cents: -63801)
+    precondition(book.problem(with: withdrawal, today: start) != nil)
+    precondition(book.summary(on: payday).cash == 64350)
+    precondition(book.summary(on: payday).cash == 64350)
+    book.entries.append(LedgerCashEntry(kind: .sell, day: payday, cents: 35900, symbol: "X"))
+    book.entries.append(LedgerCashEntry(kind: .withdrawal, day: payday, cents: -25000))
+    let final = book.summary(on: "2024-03-01")
+    precondition(final.cash == 75250 && final.paid == 550 && final.funding == 75000 && final.pending == 0)
+    precondition(book.valid(on: payday))
+    var backup = UserDataBackupPayload(schemaVersion: 14)
+    backup.ledgerAccount = book
+    let vault = UserDataVault.shared
+    do {
+        let raw = String(decoding: try JSONEncoder().encode(backup), as: UTF8.self)
+        let restored = try vault.parseImportJSON(raw).get()
+        precondition(restored.positions.isEmpty && restored.ledgerAccount?.summary(on: payday).cash == 75250)
+        let legacy = try vault.parseImportJSON(#"{"schemaVersion":13,"watchlistIds":["gold"]}"#).get()
+        precondition(legacy.ledgerAccount == nil)
+        for invalid in [[deposit, deposit], [buy, deposit], [dividend, duplicate], [deposit, buy, dividend, withdrawal]] {
+            backup.ledgerAccount = LedgerAccount(entries: invalid)
+            let text = String(decoding: try JSONEncoder().encode(backup), as: UTF8.self)
+            if case .success = vault.parseImportJSON(text) { fatalError("Invalid cash ledger accepted") }
+        }
+    } catch { fatalError("Cash ledger round trip failed \(error)") }
+}
+
 func verifyQuant(_ sample: [OHLCVBar]) {
+    verifyLedgerCash()
     precondition(PinyinHelper.normalized(" ６００５１９．ＳＨ，银行  ") == "sh600519 银行")
     precondition(PinyinHelper.normalized("700.HK") == "hk00700")
     precondition(PinyinHelper.normalized("ＡＡＰＬ.US") == "aapl")

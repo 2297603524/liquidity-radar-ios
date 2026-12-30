@@ -370,7 +370,7 @@ struct SectorDetailView: View {
         .background(AmbientCanvasBackground())
         .navigationTitle(sectorName)
         .navigationBarTitleDisplayMode(.large)
-        .task(id: memberSort) {
+        .marketTask(id: memberSort) {
             let name = sectorName
             let sort = memberSort
             let lead = row?.leadStock ?? ""

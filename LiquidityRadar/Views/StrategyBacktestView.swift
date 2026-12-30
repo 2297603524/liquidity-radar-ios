@@ -24,6 +24,7 @@ struct StrategyBacktestView: View {
     @State private var barsRevision: Int = 0
     @State private var result: StrategyBacktestResult? = nil
     @State private var comparisonRows: [StrategyComparisonRow] = []
+    @State private var usedPreload = false
     @State private var lastArenaKey = ""
     private var arenaKey: String {
         "\(selectedSymbol)|\(horizon.rawValue)|\(feeBps)|\(slipBps)|\(useATRStop)|\(barsRevision)|\(bars.count)"
@@ -415,7 +416,7 @@ struct StrategyBacktestView: View {
         .navigationTitle("量化策略回测工坊")
         .navigationBarTitleDisplayMode(.large)
         .hidesFloatingDock(hidesDock)
-        .task(id: selectedSymbol) {
+        .marketTask(id: selectedSymbol) {
             if !didInit {
                 didInit = true
                 selectedName = initialName
@@ -424,14 +425,15 @@ struct StrategyBacktestView: View {
                     return
                 }
             }
-            if selectedSymbol == initialSymbol && !preloadedBars.isEmpty {
+            if !usedPreload && selectedSymbol == initialSymbol && !preloadedBars.isEmpty {
+                usedPreload = true
                 bars = preloadedBars
                 isLoadingBars = false
                 return
             }
             await loadFullHistory(for: selectedSymbol)
         }
-        .task(id: computeKey) {
+        .marketTask(id: computeKey) {
             insufficientKey = nil
             let requestedKey = computeKey
             let comparisonKey = arenaKey
@@ -707,7 +709,7 @@ private struct BacktestAssetPickerSheet: View {
             }
             .background(AmbientCanvasBackground())
             .navigationTitle("选择回测标的")
-            .task(id: query) {
+            .marketTask(id: query) {
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 lookingUp = !q.isEmpty
                 hits = []
@@ -716,7 +718,7 @@ private struct BacktestAssetPickerSheet: View {
                 hits = found
                 lookingUp = false
             }
-            .task {
+            .marketTask(id: 0) {
                 defaults = await Task.detached(priority: .utility) {
                     Array(UniverseDB.shared.queryUniverseAssets(market: "ALL", sortBy: "trend").prefix(40))
                 }.value
