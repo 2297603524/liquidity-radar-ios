@@ -31,27 +31,30 @@ enum KlineWindow: String, CaseIterable, Identifiable {
 }
 
 private final class KlineScrubStore: ObservableObject {
-    @Published var scrubbedBar: OHLCVBar? = nil
-    @Published var scrubbedVisibleIndex: Int? = nil
-    @Published var scrubbedSourceIndex: Int? = nil
-    var lastHapticDate: String = ""
+    struct Hit {
+        let bar: OHLCVBar
+        let visible: Int
+        let source: Int?
+    }
+
+    @Published var hit: Hit?
+    var scrubbedBar: OHLCVBar? { hit?.bar }
+    var scrubbedVisibleIndex: Int? { hit?.visible }
+    var scrubbedSourceIndex: Int? { hit?.source }
+    var lastHapticDate = ""
 
     func clear() {
         lastHapticDate = ""
-        if scrubbedBar != nil || scrubbedVisibleIndex != nil || scrubbedSourceIndex != nil {
-            scrubbedBar = nil
-            scrubbedVisibleIndex = nil
-            scrubbedSourceIndex = nil
-        }
+        if hit != nil { hit = nil }
     }
 }
 
-private struct KlineScrubBox {
+private final class KlineScrubBox: ObservableObject {
     let store = KlineScrubStore()
 }
 
 private struct KlineRenderCache {
-    var signature: String = ""
+    let signature = UUID()
     var usedPeriod: KlinePeriod = .daily
     var autoAggregated: Bool = false
     var source: [OHLCVBar] = []
@@ -73,9 +76,14 @@ private struct KlineRenderCache {
     var latest: String = ""
 }
 
-/// 富途 / TradingView 级纯原生 GPU Canvas 120Hz K 线蜡烛图 + 日/周/月K全历史切换 + 均线/布林 + 同步副图（VOL / MACD / RSI-14 / KDJ）
-/// - 首帧同步构建当前 1 年日K切片（<0.5ms），杜绝推入详情页时图表跳动
-/// - 静态 K 线层与副图均由 Equatable 纯 GPU Canvas 绘制，长按拖动十字准星 120Hz 零主图重绘
+/// The inputs retain copy-on-write buffers, so unchanged arrays compare by storage.
+private struct KlineInput: Equatable {
+    let bars, weekly, monthly: [OHLCVBar]
+    let period: KlinePeriod
+    let window: KlineWindow
+    let ma5, ma20, ma60, boll: Bool
+}
+
 struct CandlestickChartView: View {
     @Environment(\.radarTheme) private var theme
 
@@ -94,8 +102,9 @@ struct CandlestickChartView: View {
     @State private var showMA20: Bool = true
     @State private var showMA60: Bool = false
     @State private var showBoll: Bool = false
-    @State private var cache: KlineRenderCache
-    @State private var scrubBox = KlineScrubBox()
+    @State private var cache = KlineRenderCache()
+    @State private var rendered: KlineInput?
+    @StateObject private var scrubBox = KlineScrubBox()
 
     init(
         bars: [OHLCVBar],
@@ -113,52 +122,14 @@ struct CandlestickChartView: View {
         self.weeklyBars = weeklyBars
         self.monthlyBars = monthlyBars
         self.isLoadingFullHistory = isLoadingFullHistory
-        let sig = Self.makeSignature(
-            bars: bars, weeklyBars: weeklyBars, monthlyBars: monthlyBars,
-            period: .daily, window: .y1,
-            showMA5: true, showMA20: true, showMA60: false, showBoll: false
-        )
-        // 首帧快速构建最近 1 年窗口（仅取末尾最多 320 根日K，主线程耗时 <0.5ms，彻底消除首帧空白跳动）
-        let isSeeded = bars.count > 320
-        let fastSeed = isSeeded ? Array(bars.suffix(320)) : bars
-        _cache = State(initialValue: Self.computeKlineCache(
-            signature: isSeeded ? (sig + "|seed") : sig,
-            bars: fastSeed,
-            weeklyBars: weeklyBars,
-            monthlyBars: monthlyBars,
-            period: .daily,
-            window: .y1,
-            showMA5: true,
-            showMA20: true,
-            showMA60: false,
-            showBoll: false
-        ))
     }
 
-    private static func makeSignature(
-        bars: [OHLCVBar],
-        weeklyBars: [OHLCVBar],
-        monthlyBars: [OHLCVBar],
-        period: KlinePeriod,
-        window: KlineWindow,
-        showMA5: Bool,
-        showMA20: Bool,
-        showMA60: Bool,
-        showBoll: Bool
-    ) -> String {
-        "\(bars.count)|\(bars.last?.dateStr ?? "")|\(Int(((bars.last?.close ?? 0) * 1000).rounded()))|\(weeklyBars.count)|\(monthlyBars.count)|\(period.rawValue)|\(window.rawValue)|\(showMA5)|\(showMA20)|\(showMA60)|\(showBoll)"
-    }
-
-    private var cacheSignature: String {
-        Self.makeSignature(
-            bars: bars, weeklyBars: weeklyBars, monthlyBars: monthlyBars,
-            period: period, window: window,
-            showMA5: showMA5, showMA20: showMA20, showMA60: showMA60, showBoll: showBoll
-        )
+    private var request: KlineInput {
+        KlineInput(bars: bars, weekly: weeklyBars, monthly: monthlyBars,
+                   period: period, window: window, ma5: showMA5, ma20: showMA20, ma60: showMA60, boll: showBoll)
     }
 
     private nonisolated static func computeKlineCache(
-        signature: String,
         bars: [OHLCVBar],
         weeklyBars: [OHLCVBar],
         monthlyBars: [OHLCVBar],
@@ -170,7 +141,7 @@ struct CandlestickChartView: View {
         showBoll: Bool
     ) -> KlineRenderCache {
         guard !bars.isEmpty || !weeklyBars.isEmpty || !monthlyBars.isEmpty else {
-            return KlineRenderCache(signature: signature)
+            return KlineRenderCache()
         }
         let needWeekly = period == .weekly || (period == .daily && (window == .all || window == .y10 || window == .y5 || window == .y3))
         let needMonthly = period == .monthly || (period == .weekly && window == .all) || (period == .daily && (window == .all || window == .y10))
@@ -230,6 +201,9 @@ struct CandlestickChartView: View {
             vis = out
         }
 
+        guard !Task.isCancelled else { return KlineRenderCache() }
+        // Preserve the full warm-up history but retain lookup tables only for drawable candles.
+        let visibleDates = Set(vis.map(\.dateStr))
         let closePts = src.closePoints()
         var ma5Map: [String: Double] = [:]
         var ma20Map: [String: Double] = [:]
@@ -237,30 +211,32 @@ struct CandlestickChartView: View {
         var bollMap: [String: BollingerPoint] = [:]
 
         if showMA5 {
-            for pt in closePts.movingAverage(window: 5) { ma5Map[pt.dateStr] = pt.value }
+            for pt in closePts.movingAverage(window: 5) where visibleDates.contains(pt.dateStr) { ma5Map[pt.dateStr] = pt.value }
         }
         if showMA20 {
-            for pt in closePts.movingAverage(window: 20) { ma20Map[pt.dateStr] = pt.value }
+            for pt in closePts.movingAverage(window: 20) where visibleDates.contains(pt.dateStr) { ma20Map[pt.dateStr] = pt.value }
         }
         if showMA60 {
-            for pt in closePts.movingAverage(window: 60) { ma60Map[pt.dateStr] = pt.value }
+            for pt in closePts.movingAverage(window: 60) where visibleDates.contains(pt.dateStr) { ma60Map[pt.dateStr] = pt.value }
         }
         if showBoll {
-            for bp in closePts.bollingerBands(window: 20, k: 2.0) { bollMap[bp.dateStr] = bp }
+            for bp in closePts.bollingerBands(window: 20, k: 2.0) where visibleDates.contains(bp.dateStr) { bollMap[bp.dateStr] = bp }
         }
 
+        guard !Task.isCancelled else { return KlineRenderCache() }
         var macdMap: [String: MACDPoint] = [:]
-        for m in src.macdSeries() { macdMap[m.dateStr] = m }
+        for m in src.macdSeries() where visibleDates.contains(m.dateStr) { macdMap[m.dateStr] = m }
 
         var rsiMap: [String: Double] = [:]
-        for r in src.rsiSeries(period: 14) { rsiMap[r.dateStr] = r.value }
+        for r in src.rsiSeries(period: 14) where visibleDates.contains(r.dateStr) { rsiMap[r.dateStr] = r.value }
 
+        guard !Task.isCancelled else { return KlineRenderCache() }
         var kdjMap: [String: KDJPoint] = [:]
-        for k in src.kdjSeries(period: 9) { kdjMap[k.dateStr] = k }
+        for k in src.kdjSeries(period: 9) where visibleDates.contains(k.dateStr) { kdjMap[k.dateStr] = k }
 
         var idxMap: [String: Int] = [:]
-        idxMap.reserveCapacity(src.count)
-        for (i, b) in src.enumerated() { idxMap[b.dateStr] = i }
+        idxMap.reserveCapacity(vis.count)
+        for (i, b) in src.enumerated() where visibleDates.contains(b.dateStr) { idxMap[b.dateStr] = i }
 
         var lo = Double.greatestFiniteMagnitude
         var hi = -Double.greatestFiniteMagnitude
@@ -282,7 +258,6 @@ struct CandlestickChartView: View {
         let pad = max((hi - lo) * 0.08, abs(hi) * 0.005, 0.01)
 
         return KlineRenderCache(
-            signature: signature,
             usedPeriod: usedPeriod,
             autoAggregated: autoAgg,
             source: src,
@@ -336,12 +311,12 @@ struct CandlestickChartView: View {
             }
 
             // 1. 隔离订阅 scrub 的 OHLCV 抬头读数（长按拖动时仅此小区域 120Hz 刷新）
-            KlineHeaderReadout(
-                scrub: scrubBox.store,
-                cache: cache,
-                unit: unit,
-                digits: digits
-            )
+            if rendered == nil {
+                ProgressView().frame(maxWidth: .infinity).frame(height: 48)
+            } else {
+                KlineHeaderReadout(scrub: scrubBox.store, cache: cache, unit: unit, digits: digits)
+                    .frame(minHeight: 48)
+            }
 
             // 2. 主图叠加技术线开关（零弹簧事务，秒切）
             ScrollView(.horizontal, showsIndicators: false) {
@@ -409,22 +384,22 @@ struct CandlestickChartView: View {
                 selection: $window
             )
         }
-        .task(id: cacheSignature) {
-            guard !bars.isEmpty || !weeklyBars.isEmpty || !monthlyBars.isEmpty else { return }
-            let sig = cacheSignature
-            let b = bars, w = weeklyBars, m = monthlyBars
-            let p = period, win = window
-            let m5 = showMA5, m20 = showMA20, m60 = showMA60, bl = showBoll
-            let built = await Task.detached(priority: .userInitiated) {
+        .task(id: request) {
+            let input = request
+            guard rendered != input, !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .userInitiated) {
                 Self.computeKlineCache(
-                    signature: sig,
-                    bars: b, weeklyBars: w, monthlyBars: m,
-                    period: p, window: win,
-                    showMA5: m5, showMA20: m20, showMA60: m60, showBoll: bl
+                    bars: input.bars, weeklyBars: input.weekly, monthlyBars: input.monthly,
+                    period: input.period, window: input.window, showMA5: input.ma5,
+                    showMA20: input.ma20, showMA60: input.ma60, showBoll: input.boll
                 )
-            }.value
+            }
+            let built = await withTaskCancellationHandler(operation: { await worker.value },
+                                                          onCancel: { worker.cancel() })
             guard !Task.isCancelled else { return }
+            scrubBox.store.clear()
             cache = built
+            rendered = input
         }
         .onChange(of: window) { _ in scrubBox.store.clear() }
         .onChange(of: period) { _ in scrubBox.store.clear() }
@@ -753,7 +728,7 @@ private struct KlineCrosshairOverlay: View {
                         RadarHaptics.drag()
                     },
                     onChange: { loc in
-                        guard count > 0 else { return }
+                        guard count > 0, plotW > 0 else { return }
                         let clampedX = min(max(loc.x, 0), plotW - 0.01)
                         let idx = min(count - 1, max(0, Int(floor(clampedX / (plotW / CGFloat(count))))))
                         let hit = cache.visibleBars[idx]
@@ -762,9 +737,7 @@ private struct KlineCrosshairOverlay: View {
                             RadarHaptics.drag()
                         }
                         if scrub.scrubbedVisibleIndex != idx {
-                            scrub.scrubbedVisibleIndex = idx
-                            scrub.scrubbedBar = hit
-                            scrub.scrubbedSourceIndex = cache.sourceIndexByDate[hit.dateStr]
+                            scrub.hit = .init(bar: hit, visible: idx, source: cache.sourceIndexByDate[hit.dateStr])
                         }
                     },
                     onEnd: {

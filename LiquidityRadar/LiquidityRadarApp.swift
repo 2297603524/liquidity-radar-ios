@@ -6,10 +6,11 @@ import UIKit
 @main
 @MainActor
 struct LiquidityRadarApp: App {
-    @StateObject private var store: MarketStore
+    // Keep stable references at the scene boundary. Only the consuming views subscribe to their publishers.
+    @State private var store: MarketStore
     @StateObject private var router = AppRouter()
     @StateObject private var updater = AppUpdateManager()
-    @StateObject private var dockState = DockVisibilityState()
+    @State private var dockState = DockVisibilityState()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("lr.v5.theme") private var themeRaw: String = AppTheme.obsidian.rawValue
     @AppStorage("lr.v5.intlColors") private var intlColors: Bool = false
@@ -22,7 +23,7 @@ struct LiquidityRadarApp: App {
     init() {
         AlertNotificationDelegate.shared.configure()
         let market = MarketStore()
-        _store = StateObject(wrappedValue: market)
+        _store = State(initialValue: market)
         AlertBackgroundScheduler.setHandler { [weak market] in
             await market?.runBackgroundAlertCheck()
         }
@@ -68,6 +69,7 @@ struct LiquidityRadarApp: App {
                 compactDensity: $compactDensity
             )
             .environmentObject(store)
+            .environmentObject(store.revisions)
             .environmentObject(store.overlayStore)
             .environmentObject(store.newsStore)
             .environmentObject(store.alertStatusStore)

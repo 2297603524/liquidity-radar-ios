@@ -361,13 +361,14 @@ enum RadarHaptics {
     @MainActor private static var last: TimeInterval = -.infinity
 
     @MainActor private static func pulse(_ weight: Double, group: String?) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - last >= (group == dragsKey ? 0.105 : 0.045) else { return }
         let prefs = UserDefaults.standard
         guard prefs.object(forKey: enabledKey) as? Bool ?? true else { return }
         if let group, !(prefs.object(forKey: group) as? Bool ?? true) { return }
         let strength = prefs.object(forKey: strengthKey) as? Double ?? 0.65
         let intensity = min(1, max(0, strength * weight))
-        let now = ProcessInfo.processInfo.systemUptime
-        guard intensity > 0, now - last >= (group == dragsKey ? 0.105 : 0.045) else { return }
+        guard intensity > 0 else { return }
         last = now
         generator.impactOccurred(intensity: CGFloat(intensity))
         generator.prepare()

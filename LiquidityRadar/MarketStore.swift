@@ -29,7 +29,18 @@ final class MarketStore: ObservableObject {
     @Published var lastSyncText: String = "本地极速快照"
     @Published var channels: [ChannelStatus] = []
     @Published var watchlistIds: [String] = []
-    @Published var universalWatchlist: [UniversalWatchItem] = []
+    private var watchedKeys = Set<String>()
+    private(set) var watchCounts: [String: Int] = [:]
+    private(set) var watchMetadataRevision = 0
+    @Published var universalWatchlist: [UniversalWatchItem] = [] {
+        didSet {
+            // Moving an item changes row order only. Do not requery quotes or the offline database.
+            guard oldValue.count != universalWatchlist.count || Set(oldValue) != Set(universalWatchlist) else { return }
+            watchedKeys = Set(universalWatchlist.map { $0.id.lowercased() })
+            watchCounts = universalWatchlist.reduce(into: [String: Int]()) { $0[$1.kind.shortLabel, default: 0] += 1 }
+            watchMetadataRevision &+= 1
+        }
+    }
     @Published var alerts: [PriceAlert] = []
     @Published var notificationsAuthorized: Bool = false
     @Published var alertAuthStatus: UNAuthorizationStatus = .notDetermined
@@ -471,11 +482,11 @@ final class MarketStore: ObservableObject {
     }
 
     func isWatched(_ id: String) -> Bool {
-        universalWatchlist.contains { $0.kind == .catalog && $0.key == id } || watchlistIds.contains(id)
+        isUniversalWatched(kind: .catalog, key: id) || watchlistIds.contains(id)
     }
 
     func isUniversalWatched(kind: WatchAssetKind, key: String) -> Bool {
-        universalWatchlist.contains { $0.kind == kind && $0.key.caseInsensitiveCompare(key) == .orderedSame }
+        watchedKeys.contains((kind.rawValue + ":" + key).lowercased())
     }
 
     func toggleUniversalWatch(_ item: UniversalWatchItem) {
@@ -1148,7 +1159,7 @@ final class MarketStore: ObservableObject {
 
     func currentQuote(for symbol: String) -> LiveQuotePatch? {
         guard let q = liveQuoteMap[symbol] else { return nil }
-        if let window = archive.windows[symbol], FastDateFmt.ymdShanghai(q.updatedAt) < window.day { return nil }
+        if let window = archive.windows[symbol], q.shanghaiDay < window.day { return nil }
         return q
     }
 
@@ -1168,10 +1179,38 @@ final class MarketStore: ObservableObject {
     }
 
     private func requestBatchQuotes(symbols: [(String, String)], force: Bool, evaluateAlerts: Bool) async -> [String: LiveQuotePatch] {
+        let merged = await Self.downloadQuotes(symbols: symbols, force: force, previous: liveQuoteMap, session: fastSession)
+        guard !merged.isEmpty, !Task.isCancelled else { return [:] }
+        // Reconcile against the latest snapshot after the await, including parallel alert requests.
+        var next = liveQuoteMap
+        var changed = false
+        var accepted: [String: LiveQuotePatch] = [:]
+        accepted.reserveCapacity(merged.count)
+        for (key, quote) in merged {
+            if let current = next[key], current.updatedAt > quote.updatedAt { continue }
+            accepted[key] = quote
+            if next[key] != quote {
+                next[key] = quote
+                changed = true
+            }
+        }
+        if changed { liveQuoteMap = next }
+        if evaluateAlerts && alerts.contains(where: { $0.enabled && (accepted[$0.symbol] != nil || accepted[$0.assetId] != nil) }) {
+            await deliverTriggeredAlertNotifications()
+        } else if changed {
+            recomputeTriggeredAlertCount()
+        }
+        return accepted
+    }
+
+    // Move symbol normalization, batching, network parsing and response aggregation off the main actor.
+    private nonisolated static func downloadQuotes(symbols: [(String, String)], force: Bool,
+        previous: [String: LiveQuotePatch], session: URLSession) async -> [String: LiveQuotePatch] {
         let now = Date()
         var txToOrig: [String: Set<String>] = [:]
         for (sym, mkt) in symbols {
-            if !force, let hit = liveQuoteMap[sym], now.timeIntervalSince(hit.updatedAt) < 30 { continue }
+            if Task.isCancelled { return [:] }
+            if !force, let hit = previous[sym], now.timeIntervalSince(hit.updatedAt) < 30 { continue }
             let tx: String?
             if mkt == "US" && Self.catalogById[sym] == nil {
                 let ticker = sym.hasPrefix("us") ? String(sym.dropFirst(2)) : sym
@@ -1202,7 +1241,6 @@ final class MarketStore: ObservableObject {
             idx = end
         }
 
-        let session = fastSession
         let mapCopy = txToOrig.reduce(into: [String: Set<String>]()) { result, entry in
             result[entry.key.lowercased(), default: []].formUnion(entry.value)
         }
@@ -1267,27 +1305,7 @@ final class MarketStore: ObservableObject {
             }
             return out
         }
-        if !merged.isEmpty {
-            var nextMap = liveQuoteMap
-            var didMeaningfulChange = false
-            for (k, v) in merged {
-                if let prev = nextMap[k], prev.updatedAt > v.updatedAt { continue }
-                if let prev = nextMap[k], prev.updatedAt == v.updatedAt, abs(prev.price - v.price) < 1e-6 && abs(prev.pct - v.pct) < 1e-4 {
-                    continue
-                }
-                nextMap[k] = v
-                didMeaningfulChange = true
-            }
-            if didMeaningfulChange {
-                liveQuoteMap = nextMap
-                recomputeTriggeredAlertCount()
-            }
-            let updatedKeys = Set(merged.keys)
-            if evaluateAlerts && alerts.contains(where: { $0.enabled && (updatedKeys.contains($0.symbol) || updatedKeys.contains($0.assetId)) }) {
-                await deliverTriggeredAlertNotifications()
-            }
-        }
-        return merged.filter { liveQuoteMap[$0.key]?.updatedAt == $0.value.updatedAt }
+        return merged
     }
 
     // MARK: - 7×24 金十数据风格高信噪比财经电报（金十 Flash 主源 + 华尔街见闻全球快讯融合 + 严苛去噪）
@@ -1514,7 +1532,8 @@ final class MarketStore: ObservableObject {
     private var runningRefresh: Task<Void, Never>?
     private var runningSilent = false
     weak var databaseUpdater: AppUpdateManager?
-    @Published private(set) var dataRevision = 0
+    let revisions = MarketRevisions()
+    var dataRevision: Int { revisions.value }
     @Published private(set) var archive = MarketArchive()
     @Published private(set) var coverageMessage = ""
     private var archiveGeneration = 0
@@ -1528,16 +1547,18 @@ final class MarketStore: ObservableObject {
         boards.merge(savedBoards) { old, saved in old.fetchedAt >= saved.fetchedAt ? old : saved }
         if !loaded.windows.isEmpty {
             var restored = liveQuoteMap
+            var changed = false
             for (key, value) in loaded.quotes where (restored[key]?.updatedAt ?? .distantPast) < value.updatedAt {
                 restored[key] = value
+                changed = true
             }
-            liveQuoteMap = restored
+            if changed { liveQuoteMap = restored }
             archive = loaded
         } else {
             coverageMessage = "扩展库暂不可用，保留原有数据"
         }
         await hydrateAlertDBCache()
-        dataRevision &+= 1
+        revisions.value &+= 1
     }
 
     func refreshAll(silent: Bool = false) async {
@@ -1563,19 +1584,22 @@ final class MarketStore: ObservableObject {
             let stocks = db.queryCNStocks(query: "", preset: .hotAmount, sort: .amountDesc, limit: Int(Int32.max))
             let funds = db.queryCNFunds(query: "", limit: Int(Int32.max))
             let global = db.queryUniverseAssets(market: "ALL")
-            return (stocks.map(\.symbol), funds.map(\.symbol), global.map { ($0.symbol, $0.market) })
+            let shares = Set(stocks.map(\.symbol))
+            let fundIDs = funds.map(\.symbol)
+            var requests = stocks.map { ($0.symbol, "CN") }
+            requests += fundIDs.map { ($0, "ETF") }
+            requests += global.map { ($0.symbol, $0.market) }
+            return (shares, fundIDs, requests)
         }.value
-        let shares = Set(targets.0)
-        var requests = targets.0.map { ($0, "CN") }
-        requests += targets.1.map { ($0, "ETF") }
-        requests += targets.2
+        let shares = targets.0
+        var requests = targets.2
         requests += universalWatchlist.map { ($0.key, $0.market) }
         requests += alerts.filter(\.enabled).map { ($0.symbol.isEmpty ? $0.assetId : $0.symbol, $0.market) }
         let results = await requestBatchQuotes(symbols: requests, force: true, evaluateAlerts: false)
         let windows = archive.windows
         let accepted = await Task.detached(priority: .utility) {
             results.filter { key, value in
-                shares.contains(key) && FastDateFmt.ymdShanghai(value.updatedAt) >= (windows[key]?.day ?? "")
+                shares.contains(key) && value.shanghaiDay >= (windows[key]?.day ?? "")
             }
         }.value
         let loaded = await AShareArchive.shared.load(saving: accepted)
@@ -1590,8 +1614,8 @@ final class MarketStore: ObservableObject {
         await initialLoadTask?.value
         if !silent { isSyncing = true; coverageMessage = "正在检查离线库并请求全市场行情…" }
         defer {
-            isSyncing = false
-            dataRevision &+= 1
+            if isSyncing { isSyncing = false }
+            revisions.value &+= 1
         }
         async let boardTask = refreshBoardsIfNeeded(!silent)
         async let newsTask: Void = refreshNewsWire(force: true)

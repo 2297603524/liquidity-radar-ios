@@ -2,7 +2,10 @@ import SwiftUI
 import Charts
 import UIKit
 
-struct ChartRefLine: Identifiable {
+struct ChartRefLine: Identifiable, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.value == rhs.value && lhs.label == rhs.label && lhs.color == rhs.color
+    }
     let id = UUID()
     let value: Double
     let label: String
@@ -42,6 +45,10 @@ struct ChartScrubOverlay: UIViewRepresentable {
         context.coordinator.onEnd = onEnd
     }
 
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.unlockScrolling()
+    }
+
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onBegin: (CGPoint) -> Void
         var onChange: (CGPoint) -> Void
@@ -54,8 +61,9 @@ struct ChartScrubOverlay: UIViewRepresentable {
             self.onEnd = onEnd
         }
 
-        deinit {
+        func unlockScrolling() {
             lockedScrollView?.isScrollEnabled = true
+            lockedScrollView = nil
         }
 
         private func findEnclosingScrollView(from view: UIView) -> UIScrollView? {
@@ -75,7 +83,7 @@ struct ChartScrubOverlay: UIViewRepresentable {
             switch gr.state {
             case .began:
                 gr.cancelsTouchesInView = true
-                if let sv = findEnclosingScrollView(from: view) {
+                if let sv = findEnclosingScrollView(from: view), sv.isScrollEnabled {
                     lockedScrollView = sv
                     sv.isScrollEnabled = false
                 }
@@ -85,8 +93,7 @@ struct ChartScrubOverlay: UIViewRepresentable {
                 onChange(loc)
             case .ended, .cancelled, .failed:
                 gr.cancelsTouchesInView = false
-                lockedScrollView?.isScrollEnabled = true
-                lockedScrollView = nil
+                unlockScrolling()
                 onEnd()
             default:
                 break
@@ -101,20 +108,19 @@ struct ChartScrubOverlay: UIViewRepresentable {
 }
 
 private final class SeriesScrubStore: ObservableObject {
-    @Published var point: TimePoint? = nil
-    @Published var index: Int? = nil
-    var lastHapticDate: String = ""
+    @Published private var selection: (point: TimePoint, index: Int?)?
+    var point: TimePoint? { selection?.point }
+    var index: Int? { selection?.index }
+    var lastHapticDate = ""
 
+    func select(_ point: TimePoint, at index: Int?) { selection = (point, index) }
     func clear() {
         lastHapticDate = ""
-        if point != nil || index != nil {
-            point = nil
-            index = nil
-        }
+        if selection != nil { selection = nil }
     }
 }
 
-private struct SeriesScrubBox {
+private final class SeriesScrubBox: ObservableObject {
     let store = SeriesScrubStore()
 }
 
@@ -125,7 +131,7 @@ private final class DateScrubStore: ObservableObject {
     }
 }
 
-private struct DateScrubBox {
+private final class DateScrubBox: ObservableObject {
     let store = DateScrubStore()
 }
 
@@ -136,11 +142,24 @@ private final class IndexScrubStore: ObservableObject {
     }
 }
 
-private struct IndexScrubBox {
+private final class IndexScrubBox: ObservableObject {
     let store = IndexScrubStore()
 }
 
 // MARK: - 1. 专业级交互主图（不卡滚动长按锁十字准星 + 静态图与准星彻底隔离 120fps）
+
+private struct ChartPairInput: Equatable {
+    let a, b: [TimePoint]
+    let range: TimeRange
+}
+
+// StateObject defers initial sampling until a chart actually enters the tree.
+private final class ChartSamples: ObservableObject {
+    @Published var points: [TimePoint]
+    init(_ series: [TimePoint], _ range: TimeRange, _ limit: Int) {
+        points = series.chartSamples(in: range, maxPoints: limit)
+    }
+}
 
 struct InteractiveSeriesChart: View {
     @Environment(\.radarTheme) private var theme
@@ -158,8 +177,22 @@ struct InteractiveSeriesChart: View {
     var chartTitle: String = ""
 
     @State private var selectedRange: TimeRange
-    @State private var scrubBox = SeriesScrubBox()
-    @State private var initializedRange: Bool
+    @StateObject private var scrubBox = SeriesScrubBox()
+    private struct RenderInput: Equatable {
+        let points: [TimePoint]
+        let range: TimeRange
+        let lines: [ChartRefLine]
+        let digits: Int
+        let indicators, stats, ma20, ma60, boll, quantiles: Bool
+        let green, accent, red: Color
+    }
+
+    private var renderInput: RenderInput {
+        RenderInput(points: points, range: selectedRange, lines: referenceLines, digits: digits,
+                    indicators: showIndicators, stats: showPeriodStats, ma20: showMA20, ma60: showMA60,
+                    boll: showBoll, quantiles: showQuantiles, green: theme.rawGreen, accent: theme.accent, red: theme.rawRed)
+    }
+    @State private var rendered: RenderInput?
 
     @State private var showMA20: Bool = false
     @State private var showMA60: Bool = false
@@ -181,7 +214,7 @@ struct InteractiveSeriesChart: View {
         var periodVol: Double? = nil
     }
 
-    @State private var cache: SeriesRenderCache
+    @State private var cache = SeriesRenderCache()
 
     init(
         points: [TimePoint],
@@ -208,67 +241,14 @@ struct InteractiveSeriesChart: View {
         self.showPeriodStats = showPeriodStats
         self.chartTitle = chartTitle
         _selectedRange = State(initialValue: defaultRange)
-        _initializedRange = State(initialValue: true)
-        _cache = State(initialValue: Self.buildBaseCache(
-            points: points,
-            range: defaultRange,
-            referenceLines: referenceLines,
-            showPeriodStats: showPeriodStats
-        ))
     }
 
-    private static func buildBaseCache(
-        points: [TimePoint],
-        range: TimeRange,
-        referenceLines: [ChartRefLine],
-        showPeriodStats: Bool
-    ) -> SeriesRenderCache {
+    private nonisolated static func prepare(_ input: RenderInput) -> SeriesRenderCache {
+        let points = input.points, range = input.range, referenceLines = input.lines
+        let showIndicators = input.indicators, showPeriodStats = input.stats, digits = input.digits
+        let showMA20 = input.ma20, showMA60 = input.ma60, showBoll = input.boll, showQuantiles = input.quantiles
         let sl = points.sliced(range)
-        let disp = sl.renderSampled(maxPoints: 110)
-        var lo = Double.greatestFiniteMagnitude
-        var hi = -Double.greatestFiniteMagnitude
-        for pt in disp {
-            if pt.value < lo { lo = pt.value }
-            if pt.value > hi { hi = pt.value }
-        }
-        for r in referenceLines {
-            if r.value < lo { lo = r.value }
-            if r.value > hi { hi = r.value }
-        }
-        if !lo.isFinite || !hi.isFinite || lo > hi { lo = 0; hi = 1 }
-        let pad = max((hi - lo) * 0.12, abs(hi) * 0.02, 0.05)
-
-        var pHi: Double? = nil
-        var pLo: Double? = nil
-        var pMdd: Double? = nil
-        var pVol: Double? = nil
-        if showPeriodStats && sl.count >= 4 {
-            pHi = sl.map(\.value).max()
-            pLo = sl.map(\.value).min()
-            pMdd = sl.maxDrawdown()
-            pVol = sl.annualizedVolatility()
-        }
-        return SeriesRenderCache(
-            sliced: sl,
-            displayPoints: disp,
-            ma20: [],
-            ma60: [],
-            boll: [],
-            refLines: referenceLines,
-            yDomain: (lo - pad)...(hi + pad),
-            periodHigh: pHi,
-            periodLow: pLo,
-            periodMdd: pMdd,
-            periodVol: pVol
-        )
-    }
-
-    private var cacheSignature: String {
-        "\(points.count)|\(points.last?.dateStr ?? "")|\(Int(((points.last?.value ?? 0) * 1000).rounded()))|\(selectedRange.rawValue)|\(showMA20)|\(showMA60)|\(showBoll)|\(showQuantiles)|\(referenceLines.count)"
-    }
-
-    private func rebuildCache(for range: TimeRange) {
-        let sl = points.sliced(range)
+        guard !Task.isCancelled else { return SeriesRenderCache() }
         let disp = sl.renderSampled(maxPoints: 110)
         var m20: [TimePoint] = []
         var m60: [TimePoint] = []
@@ -290,11 +270,19 @@ struct InteractiveSeriesChart: View {
                 }
             }
         }
+        guard !Task.isCancelled else { return SeriesRenderCache() }
         var lines = referenceLines
         if showIndicators && showQuantiles && sl.count >= 10 {
-            if let q20 = sl.quantile(0.2) { lines.append(ChartRefLine(value: q20, label: "20%分位 \(Fmt.num(q20, digits: digits))", color: theme.rawGreen)) }
-            if let q50 = sl.quantile(0.5) { lines.append(ChartRefLine(value: q50, label: "中位 \(Fmt.num(q50, digits: digits))", color: theme.accent)) }
-            if let q80 = sl.quantile(0.8) { lines.append(ChartRefLine(value: q80, label: "80%分位 \(Fmt.num(q80, digits: digits))", color: theme.rawRed)) }
+            let sorted = sl.map(\.value).sorted()
+            func at(_ q: Double) -> Double {
+                let pos = Double(sorted.count - 1) * q
+                let low = Int(pos), high = Int(ceil(pos))
+                return sorted[low] + (sorted[high] - sorted[low]) * (pos - Double(low))
+            }
+            for (q, label, color) in [(0.2, "20%分位", input.green), (0.5, "中位", input.accent), (0.8, "80%分位", input.red)] {
+                let v = at(q)
+                lines.append(ChartRefLine(value: v, label: "\(label) \(Fmt.num(v, digits: digits))", color: color))
+            }
         }
         var lo = Double.greatestFiniteMagnitude
         var hi = -Double.greatestFiniteMagnitude
@@ -332,7 +320,7 @@ struct InteractiveSeriesChart: View {
             pVol = sl.annualizedVolatility()
         }
 
-        cache = SeriesRenderCache(
+        return SeriesRenderCache(
             sliced: sl,
             displayPoints: disp,
             ma20: m20,
@@ -347,8 +335,8 @@ struct InteractiveSeriesChart: View {
         )
     }
 
-    private var sliced: [TimePoint] { cache.sliced.isEmpty ? points.sliced(selectedRange) : cache.sliced }
-    private var displayPoints: [TimePoint] { cache.displayPoints.isEmpty ? sliced.renderSampled(maxPoints: 110) : cache.displayPoints }
+    private var sliced: [TimePoint] { cache.sliced }
+    private var displayPoints: [TimePoint] { cache.displayPoints }
     private var ma20Full: [TimePoint] { cache.ma20 }
     private var ma60Full: [TimePoint] { cache.ma60 }
     private var bollPoints: [BollingerPoint] { cache.boll }
@@ -363,7 +351,7 @@ struct InteractiveSeriesChart: View {
                 accentColor: accentColor,
                 unit: unit,
                 digits: digits,
-                selectedRange: selectedRange,
+                selectedRange: rendered?.range ?? selectedRange,
                 showFullScreenButton: showIndicators,
                 onTapFullScreen: {
                     RadarHaptics.light()
@@ -389,6 +377,8 @@ struct InteractiveSeriesChart: View {
                     .padding(.top, 4)
                     .padding(.leading, 4)
                 }
+            } else if rendered == nil && points.count >= 2 {
+                ProgressView().frame(maxWidth: .infinity).frame(height: height)
             } else {
                 Text("暂无足够历史序列")
                     .font(.footnote)
@@ -405,21 +395,17 @@ struct InteractiveSeriesChart: View {
                 periodStatsStrip
             }
         }
-        .onAppear {
-            if !initializedRange {
-                selectedRange = defaultRange
-                initializedRange = true
-                rebuildCache(for: defaultRange)
-            } else if cache.displayPoints.isEmpty {
-                rebuildCache(for: selectedRange)
-            }
-        }
-        .onChange(of: cacheSignature) { _ in
-            rebuildCache(for: selectedRange)
-        }
-        .onChange(of: selectedRange) { newRange in
+        .task(id: renderInput) {
+            let input = renderInput
+            guard input != rendered, !Task.isCancelled else { return }
             scrubBox.store.clear()
-            rebuildCache(for: newRange)
+            let worker = Task.detached(priority: .userInitiated) { Self.prepare(input) }
+            let result = await withTaskCancellationHandler(operation: { await worker.value },
+                                                           onCancel: { worker.cancel() })
+            guard !Task.isCancelled else { return }
+            scrubBox.store.clear()
+            cache = result
+            rendered = input
         }
         .fullScreenCover(isPresented: $showFullScreen) {
             FullScreenChartSheet(
@@ -557,8 +543,7 @@ struct InteractiveSeriesChart: View {
                                     RadarHaptics.drag()
                                 }
                                 if scrubBox.store.index != hit.index {
-                                    scrubBox.store.point = hit.point
-                                    scrubBox.store.index = hit.index
+                                    scrubBox.store.select(hit.point, at: hit.index)
                                 }
                             }
                         },
@@ -601,16 +586,8 @@ struct InteractiveSeriesChart: View {
     }
 
     private func nearestPointWithIndex(to target: Date, in list: [TimePoint]) -> (index: Int, point: TimePoint)? {
-        guard !list.isEmpty else { return nil }
-        var lo = 0, hi = list.count - 1
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if list[mid].date < target { lo = mid + 1 } else { hi = mid }
-        }
-        if lo > 0 && abs(list[lo - 1].date.timeIntervalSince(target)) < abs(list[lo].date.timeIntervalSince(target)) {
-            return (lo - 1, list[lo - 1])
-        }
-        return (lo, list[lo])
+        guard let i = list.closestChartIndex(to: target) else { return nil }
+        return (i, list[i])
     }
 }
 
@@ -797,8 +774,8 @@ struct DivergingBarChart: View {
     var height: CGFloat = 185
 
     @State private var selectedRange: TimeRange
-    @State private var scrubBox = SeriesScrubBox()
-    @State private var cachedSliced: [TimePoint]
+    @StateObject private var scrubBox = SeriesScrubBox()
+    @StateObject private var samples: ChartSamples
 
     init(
         points: [TimePoint],
@@ -813,14 +790,11 @@ struct DivergingBarChart: View {
         self.defaultRange = defaultRange
         self.height = height
         _selectedRange = State(initialValue: defaultRange)
-        _cachedSliced = State(initialValue: points.sliced(defaultRange).renderSampled(maxPoints: 90))
+        _samples = StateObject(wrappedValue: ChartSamples(points, defaultRange, 90))
     }
 
-    private var dataSignature: String {
-        "\(points.count)|\(points.last?.dateStr ?? "")|\(Int(((points.last?.value ?? 0) * 1000).rounded()))|\(selectedRange.rawValue)"
-    }
-
-    private var sliced: [TimePoint] { cachedSliced }
+    private var dataSignature: ChartPairInput { ChartPairInput(a: points, b: [], range: selectedRange) }
+    private var sliced: [TimePoint] { samples.points }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -861,10 +835,11 @@ struct DivergingBarChart: View {
                                     let plot = geo[proxy.plotAreaFrame]
                                     let x = min(max(loc.x - plot.origin.x, 0), plot.width)
                                     if let d: Date = proxy.value(atX: x),
-                                       let near = sliced.min(by: { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }) {
+                                       let index = sliced.closestChartIndex(to: d) {
+                                        let near = sliced[index]
                                         if scrubBox.store.point?.dateStr != near.dateStr {
                                             RadarHaptics.drag()
-                                            scrubBox.store.point = near
+                                            scrubBox.store.select(near, at: nil)
                                         }
                                     }
                                 },
@@ -881,12 +856,9 @@ struct DivergingBarChart: View {
                 selection: $selectedRange
             )
         }
-        .onChange(of: dataSignature) { _ in
-            cachedSliced = points.sliced(selectedRange).renderSampled(maxPoints: 90)
-        }
-        .onChange(of: selectedRange) { newRange in
+        .onChange(of: dataSignature) { input in
             scrubBox.store.clear()
-            cachedSliced = points.sliced(newRange).renderSampled(maxPoints: 90)
+            samples.points = input.a.chartSamples(in: input.range, maxPoints: 90)
         }
     }
 }
@@ -944,9 +916,9 @@ struct DualSeriesChart: View {
     var unit: String = "%"; var digits: Int = 1; var defaultRange: TimeRange = .y5; var height: CGFloat = 215
 
     @State private var range: TimeRange
-    @State private var scrubBox = DateScrubBox()
-    @State private var cachedA: [TimePoint]
-    @State private var cachedB: [TimePoint]
+    @StateObject private var scrubBox = DateScrubBox()
+    @StateObject private var cacheA: ChartSamples
+    @StateObject private var cacheB: ChartSamples
 
     init(
         nameA: String, seriesA: [TimePoint], colorA: Color,
@@ -964,16 +936,13 @@ struct DualSeriesChart: View {
         self.defaultRange = defaultRange
         self.height = height
         _range = State(initialValue: defaultRange)
-        _cachedA = State(initialValue: seriesA.sliced(defaultRange).renderSampled(maxPoints: 110))
-        _cachedB = State(initialValue: seriesB.sliced(defaultRange).renderSampled(maxPoints: 110))
+        _cacheA = StateObject(wrappedValue: ChartSamples(seriesA, defaultRange, 110))
+        _cacheB = StateObject(wrappedValue: ChartSamples(seriesB, defaultRange, 110))
     }
 
-    private var dataSignature: String {
-        "\(seriesA.count)|\(seriesA.last?.dateStr ?? "")|\(seriesB.count)|\(seriesB.last?.dateStr ?? "")|\(range.rawValue)"
-    }
-
-    private var dispA: [TimePoint] { cachedA }
-    private var dispB: [TimePoint] { cachedB }
+    private var dataSignature: ChartPairInput { ChartPairInput(a: seriesA, b: seriesB, range: range) }
+    private var dispA: [TimePoint] { cacheA.points }
+    private var dispB: [TimePoint] { cacheB.points }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1018,7 +987,8 @@ struct DualSeriesChart: View {
                                     let plot = geo[proxy.plotAreaFrame]
                                     let x = min(max(loc.x - plot.origin.x, 0), plot.width)
                                     if let target: Date = proxy.value(atX: x),
-                                       let near = dispA.min(by: { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }) {
+                                       let index = dispA.closestChartIndex(to: target) {
+                                        let near = dispA[index]
                                         if scrubBox.store.dateStr != near.dateStr {
                                             RadarHaptics.drag()
                                             scrubBox.store.dateStr = near.dateStr
@@ -1035,14 +1005,10 @@ struct DualSeriesChart: View {
 
             FluidSegmentedBar(options: [(.y1, "1年"), (.y3, "3年"), (.y5, "5年"), (.all, "全部")], selection: $range)
         }
-        .onChange(of: dataSignature) { _ in
-            cachedA = seriesA.sliced(range).renderSampled(maxPoints: 110)
-            cachedB = seriesB.sliced(range).renderSampled(maxPoints: 110)
-        }
-        .onChange(of: range) { newRange in
+        .onChange(of: dataSignature) { input in
             scrubBox.store.clear()
-            cachedA = seriesA.sliced(newRange).renderSampled(maxPoints: 110)
-            cachedB = seriesB.sliced(newRange).renderSampled(maxPoints: 110)
+            cacheA.points = input.a.chartSamples(in: input.range, maxPoints: 110)
+            cacheB.points = input.b.chartSamples(in: input.range, maxPoints: 110)
         }
     }
 }
@@ -1111,15 +1077,15 @@ struct ComparisonOverlayChart: View {
     @Binding var range: TimeRange
     var height: CGFloat = 235
 
-    @State private var scrubBox = IndexScrubBox()
+    @StateObject private var scrubBox = IndexScrubBox()
     @State private var cachedPack: (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) = ([], [], nil)
-    @State private var cachedKey: String = ""
-
-    private var compareKey: String {
-        "\(lhsTitle)|\(lhsPoints.count)|\(lhsPoints.last?.dateStr ?? "")|\(rhsTitle)|\(rhsPoints.count)|\(rhsPoints.last?.dateStr ?? "")|\(range.rawValue)"
+    @State private var cachedKey: ChartPairInput?
+    private var compareKey: ChartPairInput {
+        ChartPairInput(a: lhsPoints, b: rhsPoints, range: range)
     }
 
-    private static func computePack(lhsPoints: [TimePoint], rhsPoints: [TimePoint], range: TimeRange) -> (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) {
+    private nonisolated static func computePack(lhsPoints: [TimePoint], rhsPoints: [TimePoint], range: TimeRange) -> (lhs: [TimePoint], rhs: [TimePoint], correlation: Double?) {
+        guard !Task.isCancelled else { return ([], [], nil) }
         let res = Array<TimePoint>.normalizedCompare(lhsPoints, rhsPoints, range: range)
         let n = min(res.lhs.count, res.rhs.count)
         guard n > 140 else { return res }
@@ -1134,7 +1100,7 @@ struct ComparisonOverlayChart: View {
     }
 
     var body: some View {
-        let pack = (cachedKey == compareKey) ? cachedPack : Self.computePack(lhsPoints: lhsPoints, rhsPoints: rhsPoints, range: range)
+        let pack = cachedPack
 
         VStack(alignment: .leading, spacing: 11) {
             ComparisonOverlayHeader(
@@ -1177,12 +1143,7 @@ struct ComparisonOverlayChart: View {
                                 onChange: { loc in
                                     let plot = geo[proxy.plotAreaFrame]
                                     let x = min(max(loc.x - plot.origin.x, 0), plot.width)
-                                    if let d: Date = proxy.value(atX: x) {
-                                        var best = 0, bestDist = Double.greatestFiniteMagnitude
-                                        for (i, pt) in pack.lhs.enumerated() {
-                                            let dist = abs(pt.date.timeIntervalSince(d))
-                                            if dist < bestDist { bestDist = dist; best = i }
-                                        }
+                                    if let d: Date = proxy.value(atX: x), let best = pack.lhs.closestChartIndex(to: d) {
                                         if scrubBox.store.index != best {
                                             RadarHaptics.drag()
                                             scrubBox.store.index = best
@@ -1195,22 +1156,27 @@ struct ComparisonOverlayChart: View {
                     }
                 }
                 .frame(height: height)
+            } else if cachedKey == nil {
+                ProgressView().frame(maxWidth: .infinity).frame(height: height)
             } else {
                 Text("两序列在该时间窗口重合点不足，请切换更长周期").font(.footnote).foregroundStyle(theme.inkMuted).frame(maxWidth: .infinity, minHeight: 110)
             }
 
             FluidSegmentedBar(options: TimeRange.allCases.map { ($0, $0.title) }, selection: $range)
         }
-        .onAppear {
-            if cachedKey != compareKey {
-                cachedPack = Self.computePack(lhsPoints: lhsPoints, rhsPoints: rhsPoints, range: range)
-                cachedKey = compareKey
-            }
-        }
-        .onChange(of: compareKey) { newKey in
+        .task(id: compareKey) {
+            let input = compareKey
+            guard cachedKey != input, !Task.isCancelled else { return }
             scrubBox.store.clear()
-            cachedPack = Self.computePack(lhsPoints: lhsPoints, rhsPoints: rhsPoints, range: range)
-            cachedKey = newKey
+            let worker = Task.detached(priority: .userInitiated) {
+                Self.computePack(lhsPoints: input.a, rhsPoints: input.b, range: input.range)
+            }
+            let result = await withTaskCancellationHandler(operation: { await worker.value },
+                                                            onCancel: { worker.cancel() })
+            guard !Task.isCancelled else { return }
+            scrubBox.store.clear()
+            cachedPack = result
+            cachedKey = input
         }
     }
 }
@@ -1292,11 +1258,7 @@ struct SparklineChart: View, Equatable {
     let color: Color
 
     static func == (lhs: SparklineChart, rhs: SparklineChart) -> Bool {
-        lhs.points.count == rhs.points.count
-            && lhs.points.last?.dateStr == rhs.points.last?.dateStr
-            && lhs.points.last?.value == rhs.points.last?.value
-            && lhs.points.first?.dateStr == rhs.points.first?.dateStr
-            && lhs.color == rhs.color
+        lhs.color == rhs.color && lhs.points.suffix(60).elementsEqual(rhs.points.suffix(60))
     }
 
     var body: some View {

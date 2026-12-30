@@ -7,6 +7,13 @@ struct TimePoint: Identifiable, Hashable, Codable {
 
     var id: String { dateStr }
 
+    // Indicator values share the source timestamp. Avoid re-entering DateParse's global lock.
+    fileprivate init(dateStr: String, value: Double, date: Date) {
+        self.dateStr = dateStr
+        self.value = value
+        self.date = date
+    }
+
     init(dateStr: String, value: Double) {
         self.dateStr = dateStr
         self.value = value
@@ -178,6 +185,20 @@ extension Array where Element == TimePoint {
     var dayDelta: Double? { guard let a = latest?.value, let b = previous?.value else { return nil }; return a - b }
     var dayPct: Double? { guard let a = latest?.value, let b = previous?.value, abs(b) > 1e-9 else { return nil }; return (a / b - 1.0) * 100.0 }
 
+    /// Chart series are chronological. Ties select the earlier sample.
+    func closestChartIndex(to date: Date) -> Int? {
+        guard !isEmpty else { return nil }
+        var low = 0, high = count - 1
+        while low < high {
+            let mid = low + (high - low) / 2
+            if self[mid].date < date { low = mid + 1 } else { high = mid }
+        }
+        if low > 0 && abs(self[low - 1].date.timeIntervalSince(date)) <= abs(self[low].date.timeIntervalSince(date)) {
+            return low - 1
+        }
+        return low
+    }
+
     func sliced(_ range: TimeRange) -> [TimePoint] {
         guard let d = range.days, let lastDate = last?.date else { return self }
         let cut = lastDate.addingTimeInterval(-Double(d) * 86400.0)
@@ -185,13 +206,30 @@ extension Array where Element == TimePoint {
         return sub.count >= 2 ? sub : self
     }
 
+    // Chart input is chronological. Find the window without materializing thousands of off-screen points.
+    func chartSamples(in range: TimeRange, maxPoints: Int) -> [TimePoint] {
+        guard let days = range.days, let end = last?.date else { return renderSampled(maxPoints: maxPoints) }
+        let cut = end.addingTimeInterval(-Double(days) * 86400)
+        var lower = 0, upper = count
+        while lower < upper {
+            let mid = lower + (upper - lower) / 2
+            if self[mid].date < cut { lower = mid + 1 } else { upper = mid }
+        }
+        return renderSampled(maxPoints: maxPoints, startingAt: count - lower >= 2 ? lower : 0)
+    }
+
     func renderSampled(maxPoints: Int = 220) -> [TimePoint] {
-        guard count > maxPoints, maxPoints >= 10 else { return self }
-        let strideVal = Double(count - 1) / Double(maxPoints - 1)
+        renderSampled(maxPoints: maxPoints, startingAt: 0)
+    }
+
+    private func renderSampled(maxPoints: Int, startingAt start: Int) -> [TimePoint] {
+        let length = count - start
+        guard length > maxPoints, maxPoints >= 10 else { return start == 0 ? self : Array(self[start...]) }
+        let strideVal = Double(length - 1) / Double(maxPoints - 1)
         var out: [TimePoint] = []
         out.reserveCapacity(maxPoints)
         for i in 0..<maxPoints {
-            let idx = Swift.min(count - 1, Int((Double(i) * strideVal).rounded()))
+            let idx = Swift.min(count - 1, start + Int((Double(i) * strideVal).rounded()))
             if out.last?.dateStr != self[idx].dateStr { out.append(self[idx]) }
         }
         if let lastPt = last, out.last?.dateStr != lastPt.dateStr { out.append(lastPt) }
@@ -214,11 +252,12 @@ extension Array where Element == TimePoint {
     func movingAverage(window: Int) -> [TimePoint] {
         guard window >= 2, count >= window else { return [] }
         var out: [TimePoint] = []
+        out.reserveCapacity(count - window + 1)
         var sum = 0.0
         for i in 0..<count {
             sum += self[i].value
             if i >= window { sum -= self[i - window].value }
-            if i >= window - 1 { out.append(TimePoint(dateStr: self[i].dateStr, value: sum / Double(window))) }
+            if i >= window - 1 { out.append(TimePoint(dateStr: self[i].dateStr, value: sum / Double(window), date: self[i].date)) }
         }
         return out
     }
@@ -226,6 +265,7 @@ extension Array where Element == TimePoint {
     func bollingerBands(window: Int = 20, k: Double = 2.0) -> [BollingerPoint] {
         guard window >= 3, count >= window else { return [] }
         var out: [BollingerPoint] = []
+        out.reserveCapacity(count - window + 1)
         for i in (window - 1)..<count {
             var sum = 0.0
             for j in (i - window + 1)...i { sum += self[j].value }
@@ -801,30 +841,28 @@ struct KDJPoint: Identifiable {
 extension Array where Element == OHLCVBar {
     func macdSeries() -> [MACDPoint] {
         guard count >= 26 else { return [] }
-        func ema(_ vals: [Double], _ span: Int) -> [Double] {
-            guard let first = vals.first else { return [] }
-            let a = 2.0 / Double(span + 1)
-            var out = [first]
-            var prev = first
-            for v in vals.dropFirst() {
-                let next = a * v + (1 - a) * prev
-                out.append(next)
-                prev = next
+        // Stream both EMAs and the signal in the original arithmetic order.
+        let fast = 2.0 / 13.0, slow = 2.0 / 27.0, signal = 2.0 / 10.0
+        var e12 = self[0].close, e26 = e12, dea = 0.0
+        var out: [MACDPoint] = []
+        out.reserveCapacity(count)
+        for i in indices {
+            let bar = self[i]
+            if i > 0 {
+                e12 = fast * bar.close + (1 - fast) * e12
+                e26 = slow * bar.close + (1 - slow) * e26
             }
-            return out
+            let dif = e12 - e26
+            dea = signal * dif + (1 - signal) * dea
+            out.append(MACDPoint(dateStr: bar.dateStr, date: bar.date, dif: dif, dea: dea, hist: (dif - dea) * 2.0))
         }
-        let closes = map(\.close)
-        let e12 = ema(closes, 12), e26 = ema(closes, 26)
-        let difs = zip(e12, e26).map(-)
-        let deas = ema(difs, 9)
-        return indices.map { i in
-            MACDPoint(dateStr: self[i].dateStr, date: self[i].date, dif: difs[i], dea: deas[i], hist: (difs[i] - deas[i]) * 2.0)
-        }
+        return out
     }
 
     func rsiSeries(period: Int = 14) -> [TimePoint] {
-        guard count > period else { return [] }
+        guard period > 0, count > period else { return [] }
         var out: [TimePoint] = []
+        out.reserveCapacity(count - period)
         var avgG = 0.0, avgL = 0.0
         for i in 1...period {
             let diff = self[i].close - self[i - 1].close
@@ -832,24 +870,28 @@ extension Array where Element == OHLCVBar {
         }
         avgG /= Double(period); avgL /= Double(period)
         func calc(_ g: Double, _ l: Double) -> Double { l < 1e-9 ? (g > 0 ? 100 : 50) : (100 - 100 / (1 + g / l)) }
-        out.append(TimePoint(dateStr: self[period].dateStr, value: calc(avgG, avgL)))
+        out.append(TimePoint(dateStr: self[period].dateStr, value: calc(avgG, avgL), date: self[period].date))
         for i in (period + 1)..<count {
             let diff = self[i].close - self[i - 1].close
             avgG = (avgG * Double(period - 1) + Swift.max(diff, 0)) / Double(period)
             avgL = (avgL * Double(period - 1) + Swift.max(-diff, 0)) / Double(period)
-            out.append(TimePoint(dateStr: self[i].dateStr, value: calc(avgG, avgL)))
+            out.append(TimePoint(dateStr: self[i].dateStr, value: calc(avgG, avgL), date: self[i].date))
         }
         return out
     }
 
     func kdjSeries(period: Int = 9) -> [KDJPoint] {
-        guard count >= period else { return [] }
+        guard period > 0, count >= period else { return [] }
         var out: [KDJPoint] = []
+        out.reserveCapacity(count - period + 1)
         var k = 50.0, d = 50.0
         for i in (period - 1)..<count {
-            let slice = self[(i - period + 1)...i]
-            let lo = slice.map(\.low).min() ?? self[i].low
-            let hi = slice.map(\.high).max() ?? self[i].high
+            let start = i - period + 1
+            var lo = self[start].low, hi = self[start].high
+            for j in (start + 1)..<(i + 1) {
+                lo = Swift.min(lo, self[j].low)
+                hi = Swift.max(hi, self[j].high)
+            }
             let rsv = hi > lo ? ((self[i].close - lo) / (hi - lo) * 100.0) : 50.0
             k = (2.0 / 3.0) * k + (1.0 / 3.0) * rsv
             d = (2.0 / 3.0) * d + (1.0 / 3.0) * k
@@ -860,7 +902,7 @@ extension Array where Element == OHLCVBar {
     }
 
     func closePoints() -> [TimePoint] {
-        map { TimePoint(dateStr: $0.dateStr, value: $0.close) }
+        map { TimePoint(dateStr: $0.dateStr, value: $0.close, date: $0.date) }
     }
 
     // MARK: - 机构级量化技术面指标套件（EMA / Wilder ADX / ATR / MFI / OBV / 布林 %B / 线性回归 R² / 背离与形态）
@@ -960,12 +1002,14 @@ struct LiveQuotePatch: Hashable {
     let pct: Double
     let prevClose: Double
     let updatedAt: Date
+    let shanghaiDay: String
 
     init(price: Double, pct: Double, prevClose: Double = 0, updatedAt: Date) {
         self.price = price
         self.pct = pct
         self.prevClose = prevClose
         self.updatedAt = updatedAt
+        self.shanghaiDay = FastDateFmt.ymdShanghai(updatedAt)
     }
 }
 

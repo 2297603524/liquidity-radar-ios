@@ -319,11 +319,13 @@ struct GlobalSearchSheet: View {
                             }
                             .padding(.horizontal, 2)
 
-                            VStack(spacing: 0) {
-                                ForEach(Array(results.enumerated()), id: \.element.id) { idx, entry in
-                                    searchResultRow(entry)
-                                    if idx < results.count - 1 {
-                                        Divider().overlay(theme.hairline).padding(.leading, 14)
+                            LazyVStack(spacing: 0) {
+                                ForEach(results) { entry in
+                                    VStack(spacing: 0) {
+                                        searchResultRow(entry)
+                                        if entry.id != results.last?.id {
+                                            Divider().overlay(theme.hairline).padding(.leading, 14)
+                                        }
                                     }
                                 }
                             }
@@ -347,7 +349,7 @@ struct GlobalSearchSheet: View {
                     PinyinSearchEngine.shared.ensureIndexBuilt()
                 }
             }
-            .marketTask(id: "\(query)|\(selectedCategory.rawValue)") {
+            .marketTask(id: [qTrim, selectedCategory.rawValue, String(store.data?.eva.items.count ?? 0)]) {
                 let rawQ = qTrim
                 let cat = selectedCategory
                 guard !rawQ.isEmpty else {
@@ -360,9 +362,11 @@ struct GlobalSearchSheet: View {
                 try? await Task.sleep(nanoseconds: 70_000_000)
                 guard !Task.isCancelled else { return }
                 let evaItems = store.data?.eva.items ?? []
-                let pack = await Task.detached(priority: .userInitiated) {
+                let worker = Task.detached(priority: .userInitiated) {
                     PinyinSearchEngine.shared.searchWithCounts(query: rawQ, category: cat, evaItems: evaItems, limit: 60)
-                }.value
+                }
+                let pack = await withTaskCancellationHandler(operation: { await worker.value },
+                                                             onCancel: { worker.cancel() })
                 guard !Task.isCancelled else { return }
                 results = pack.entries
                 categoryCounts = pack.counts
@@ -1925,7 +1929,7 @@ struct CreateAlertSheet: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { Button("取消") { dismiss() } }
             }
-            .marketTask(id: searchQuery) {
+            .marketTask(id: [searchQuery, String(store.data?.eva.items.count ?? 0)]) {
                 let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !q.isEmpty else { searchHits = []; return }
                 try? await Task.sleep(nanoseconds: 110_000_000)
@@ -2030,7 +2034,9 @@ struct CompareLabSheet: View {
                         lhsTitle: lhsAsset.title, lhsPoints: store.series(for: lhsId), lhsColor: theme.accent,
                         rhsTitle: rhsAsset.title, rhsPoints: store.series(for: rhsId), rhsColor: theme.blue,
                         range: $range, height: 255
-                    ).radarCard()
+                    )
+                    .id([lhsId, rhsId])
+                    .radarCard()
                 }
                 .padding(16)
             }

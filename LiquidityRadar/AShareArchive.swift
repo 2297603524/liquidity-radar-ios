@@ -112,7 +112,7 @@ actor AShareArchive {
             guard q.price.isFinite, q.price > 0, q.pct.isFinite, q.updatedAt.timeIntervalSinceNow <= 120 else { continue }
             sqlite3_reset(s)
             sqlite3_bind_text(s, 1, symbol, -1, transient)
-            sqlite3_bind_text(s, 2, FastDateFmt.ymdShanghai(q.updatedAt), -1, transient)
+            sqlite3_bind_text(s, 2, q.shanghaiDay, -1, transient)
             sqlite3_bind_double(s, 3, q.updatedAt.timeIntervalSince1970)
             sqlite3_bind_double(s, 4, q.price)
             sqlite3_bind_double(s, 5, q.pct)
@@ -245,18 +245,47 @@ actor AShareArchive {
     }
 }
 
+/// Only a completed market refresh invalidates the reload modifiers.
+@MainActor
+final class MarketRevisions: ObservableObject {
+    @Published var value = 0
+}
+
+private struct ActiveMarketTabKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var activeMarketTab: Bool {
+        get { self[ActiveMarketTabKey.self] }
+        set { self[ActiveMarketTabKey.self] = newValue }
+    }
+}
+
 private struct MarketTaskKey<ID: Equatable>: Equatable {
     let key: ID
     let revision: Int
 }
 
 private struct MarketReload<ID: Equatable>: ViewModifier {
-    @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var revisions: MarketRevisions
+    @Environment(\.activeMarketTab) private var visible
+    @State private var completed: MarketTaskKey<ID>?
     let id: ID
     let action: @MainActor @Sendable () async -> Void
 
     func body(content: Content) -> some View {
-        content.task(id: MarketTaskKey(key: id, revision: store.dataRevision)) { await action() }
+        let key = MarketTaskKey(key: id, revision: revisions.value)
+        // A hidden stack retains its navigation and scroll state. On return only the newest request runs.
+        let request: MarketTaskKey<ID>? = visible ? key : nil
+        return content.task(id: request) {
+            guard visible, key != completed, !Task.isCancelled else { return }
+            completed = nil
+            await action()
+            guard !Task.isCancelled else { return }
+            completed = key
+        }
+        .onDisappear { completed = nil }
     }
 }
 

@@ -267,6 +267,38 @@ struct CNStockF10Bundle {
 
 extension UniverseDB {
 
+    struct ScreenerProfile {
+        let industry: String
+        let roe: Double
+        let profitYoy: Double
+    }
+
+    /// Fetch only the three fields displayed on the current screener page.
+    func screenerProfiles(codes: [String]) -> [String: ScreenerProfile] {
+        guard !codes.isEmpty, !Task.isCancelled else { return [:] }
+        lock.lock(); defer { lock.unlock() }
+        guard let db else { return [:] }
+        var result: [String: ScreenerProfile] = [:]
+        result.reserveCapacity(codes.count)
+        for offset in stride(from: 0, to: codes.count, by: 400) {
+            if Task.isCancelled { return [:] }
+            let batch = codes[offset..<min(offset + 400, codes.count)]
+            let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
+            let sql = "SELECT code,industry,roe,profit_yoy FROM stocks_cn_profile WHERE code IN (\(placeholders))"
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [:] }
+            for (idx, code) in batch.enumerated() {
+                sqlite3_bind_text(stmt, Int32(idx + 1), code, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                result[colText(stmt, 0)] = ScreenerProfile(industry: colText(stmt, 1),
+                    roe: sqlite3_column_double(stmt, 2), profitYoy: sqlite3_column_double(stmt, 3))
+            }
+        }
+        return result
+    }
+
     func fetchCNStockProfile(symbolOrCode: String) -> CNStockRichProfile? {
         lock.lock(); defer { lock.unlock() }
         guard let db = db else { return nil }

@@ -43,9 +43,7 @@ struct WatchlistTabView: View {
     private let filterTabs: [String] = ["全部", "A股", "ETF", "估值", "宏观", "全球", "板块"]
 
     private var filteredItems: [UniversalWatchItem] {
-        let base = store.universalWatchlist.filter { it in
-            selectedFilter == "全部" || it.kind.shortLabel == selectedFilter
-        }
+        let base = selectedFilter == "全部" ? store.universalWatchlist : store.universalWatchlist.filter { $0.kind.shortLabel == selectedFilter }
         switch sortMode {
         case 1, 2:
             // 每只标的只解析一次涨跌幅。无数据项始终置后，相同涨幅沿用自选顺序。
@@ -123,7 +121,7 @@ struct WatchlistTabView: View {
     @State private var industryStatCache: [String: AShareIndustryStatItem] = [:]
 
     private struct MetaRequest: Equatable {
-        let items: Set<UniversalWatchItem>
+        let revision: Int
         let database: String?
     }
 
@@ -184,14 +182,15 @@ struct WatchlistTabView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 13) {
-                summaryHeroCard
+                let counts = store.watchCounts
+                summaryHeroCard(counts)
 
                 // 类型分组筛选条
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(filterTabs, id: \.self) { tab in
                             let active = selectedFilter == tab
-                            let cnt = tab == "全部" ? store.universalWatchlist.count : store.universalWatchlist.filter { $0.kind.shortLabel == tab }.count
+                            let cnt = tab == "全部" ? store.universalWatchlist.count : (counts[tab] ?? 0)
                             Button {
                                 RadarHaptics.selection()
                                 selectedFilter = tab
@@ -268,10 +267,12 @@ struct WatchlistTabView: View {
                     )
                 } else {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { idx, item in
-                            watchRow(item)
-                            if idx < rows.count - 1 {
-                                Divider().overlay(theme.hairline).padding(.leading, 14)
+                        ForEach(rows) { item in
+                            VStack(spacing: 0) {
+                                watchRow(item)
+                                if item.id != rows.last?.id {
+                                    Divider().overlay(theme.hairline).padding(.leading, 14)
+                                }
                             }
                         }
                     }
@@ -291,7 +292,7 @@ struct WatchlistTabView: View {
         .refreshable {
             await store.refreshAll(silent: false)
         }
-        .marketTask(id: MetaRequest(items: Set(store.universalWatchlist), database: updater.hotDBSuccessMessage)) {
+        .marketTask(id: MetaRequest(revision: store.watchMetadataRevision, database: updater.hotDBSuccessMessage)) {
             await reloadQuantMeta()
             guard !Task.isCancelled else { return }
             await refreshWatchQuotes()
@@ -308,13 +309,16 @@ struct WatchlistTabView: View {
         }
     }
 
-    private var summaryHeroCard: some View {
+    private func summaryHeroCard(_ counts: [String: Int]) -> some View {
         let all = store.universalWatchlist
-        let chgs = all.compactMap { changePct(for: $0) }
-        let upCnt = chgs.filter { $0 > 0.001 }.count
-        let dnCnt = chgs.filter { $0 < -0.001 }.count
-        let stockCnt = all.filter { $0.kind == .stock || $0.kind == .etf }.count
-        let macroCnt = all.filter { $0.kind == .catalog || $0.kind == .valuation }.count
+        let moves = all.reduce(into: (up: 0, down: 0)) { tally, item in
+            guard let change = changePct(for: item) else { return }
+            if change > 0.001 { tally.up += 1 }
+            if change < -0.001 { tally.down += 1 }
+        }
+        let upCnt = moves.up, dnCnt = moves.down
+        let stockCnt = (counts["A股"] ?? 0) + (counts["ETF"] ?? 0)
+        let macroCnt = (counts["宏观"] ?? 0) + (counts["估值"] ?? 0)
         let hits = store.triggeredAlertCount
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -342,7 +346,7 @@ struct WatchlistTabView: View {
             HStack(spacing: 7) {
                 statMini("上涨", "\(upCnt) 项", theme.upRed)
                 statMini("下跌", "\(dnCnt) 项", theme.downGreen)
-                statMini("A股量化均分", quantScores.isEmpty ? "—" : "\(quantScores.values.map(\.score).reduce(0, +) / max(1, quantScores.count))分", theme.accent)
+                statMini("A股量化均分", quantScores.isEmpty ? "—" : "\(quantScores.values.reduce(0) { $0 + $1.score } / max(1, quantScores.count))分", theme.accent)
                 Button {
                     router.push(.aShareAlphaCenter(initialTab: 0))
                 } label: {

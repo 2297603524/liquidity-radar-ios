@@ -113,7 +113,26 @@ enum PinyinHelper {
     ]
 
     /// 使用系统 CoreFoundation CFStringTransform 将中文转为首字母缩写与全拼（含完整词级多音字替换，如招商银行→zsyh）
+    private final class Reading: NSObject {
+        let pair: (initials: String, full: String)
+        init(_ pair: (initials: String, full: String)) { self.pair = pair }
+    }
+    private static let readings: NSCache<NSString, Reading> = {
+        let cache = NSCache<NSString, Reading>()
+        cache.countLimit = 12000
+        cache.totalCostLimit = 4 * 1024 * 1024
+        return cache
+    }()
+
     static func initialsAndFull(_ text: String) -> (initials: String, full: String) {
+        let key = text as NSString
+        if let hit = readings.object(forKey: key) { return hit.pair }
+        let result = transliterate(text)
+        readings.setObject(Reading(result), forKey: key, cost: 96 + text.utf8.count + result.initials.utf8.count + result.full.utf8.count)
+        return result
+    }
+
+    private static func transliterate(_ text: String) -> (initials: String, full: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ("", "") }
 
@@ -224,16 +243,19 @@ enum PinyinHelper {
 
     /// 快捷匹配：用于各页面本地过滤框（支持中文、代码、多音字首字母、全拼与空格分词）
     static func matches(query: String, name: String, code: String = "", extra: String = "") -> Bool {
-        let q = PinyinHelper.normalized(query)
+        matchesNormalized(normalized(query), name: name, code: code, extra: extra)
+    }
+
+    static func matchesNormalized(_ q: String, name: String, code: String = "", extra: String = "") -> Bool {
         guard !q.isEmpty else { return true }
         let parts = q.split(separator: " ").map(String.init)
         if parts.count > 1 {
-            return parts.allSatisfy { matches(query: $0, name: name, code: code, extra: extra) }
+            return parts.allSatisfy { matchesNormalized($0, name: name, code: code, extra: extra) }
         }
         if name.lowercased().contains(q) || code.lowercased().contains(q) || extra.lowercased().contains(q) {
             return true
         }
-        if q.unicodeScalars.allSatisfy({ $0.isASCII }) {
+        if q.utf8.allSatisfy({ $0 < 128 }) && q.utf8.contains(where: { (97...122).contains($0) }) {
             let (ini, full) = initialsAndFull(name)
             if ini.contains(q) || full.contains(q) { return true }
             if !extra.isEmpty {
@@ -250,12 +272,14 @@ final class PinyinSearchEngine {
 
     private let lock = NSLock()
     private let buildLock = NSLock()
+    private var valuationCache: (items: [EvaItem], entries: [IndexedEntry])?
 
     func invalidate() {
         buildLock.lock(); defer { buildLock.unlock() }
         lock.lock(); defer { lock.unlock() }
         isBuilt = false
         staticEntries = []
+        valuationCache = nil
     }
     // 在后台构建时统一归一化；每次键入只读字符串和首字母切片。
     private struct IndexedEntry {
@@ -653,11 +677,14 @@ final class PinyinSearchEngine {
 
         lock.lock()
         let pool = staticEntries
+        let previous = valuationCache
         lock.unlock()
         var valuations: [IndexedEntry] = []
         valuations.reserveCapacity(evaItems.count)
 
-        if !tradableOnly {
+        if !tradableOnly, let previous, previous.items == evaItems {
+            valuations = previous.entries
+        } else if !tradableOnly && !evaItems.isEmpty {
             for ev in evaItems {
                 let (ini, full) = PinyinHelper.initialsAndFull(ev.name)
                 let rep = ValuationDCAEngine.analyze(item: ev, snapshot: nil)
@@ -685,6 +712,9 @@ final class PinyinSearchEngine {
                 )
                 valuations.append(IndexedEntry(entry))
             }
+            lock.lock()
+            valuationCache = (evaItems, valuations)
+            lock.unlock()
         }
 
         // 自然语义量化意图扩展词
@@ -779,11 +809,13 @@ final class PinyinSearchEngine {
             }
         }
 
+        if Task.isCancelled { return ([], [:]) }
         allScored.sort { $0.score == $1.score ? $0.entry.id < $1.entry.id : $0.score > $1.score }
         var counts: [OmniSearchCategory: Int] = [:]
         var seenKey = Set<String>()
         var allUnique: [OmniSearchEntry] = []
         for (_, item) in allScored {
+            if Task.isCancelled { return ([], [:]) }
             let instrument = item.kind == .etf || item.kind == .stock || item.kind == .flagship
             let group = instrument ? "security" : item.kind.rawValue
             let dedup = item.isRelatedRecord ? item.id : "\(group)|\(item.symbol.lowercased())"

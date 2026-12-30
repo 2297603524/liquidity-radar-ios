@@ -31,7 +31,7 @@ struct MacroView: View {
         Group {
             if let d = store.data {
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 14) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         FluidSegmentedBar(
                             options: [(0, "\(d.eva.items.count) 估值"), (1, "中国经济"), (2, "美债联储"), (3, "投研工坊")],
                             selection: $segment

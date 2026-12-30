@@ -7,6 +7,7 @@ private final class DragObserver: UIGestureRecognizer {
     private weak var finger: UITouch?
     private var anchor = CGPoint.zero
     private var distance: CGFloat = 12
+    private var spacing: CGFloat = 96
 
     override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
@@ -16,6 +17,8 @@ private final class DragObserver: UIGestureRecognizer {
               first.type == .direct else { state = .failed; return }
         finger = first
         distance = 12
+        let step = UserDefaults.standard.object(forKey: RadarHaptics.spacingKey) as? Double ?? 96
+        spacing = CGFloat(min(180, max(40, step)))
         anchor = first.location(in: view)
     }
 
@@ -24,8 +27,7 @@ private final class DragObserver: UIGestureRecognizer {
         let point = finger.location(in: view)
         guard hypot(point.x - anchor.x, point.y - anchor.y) >= distance else { return }
         anchor = point
-        let step = UserDefaults.standard.object(forKey: RadarHaptics.spacingKey) as? Double ?? 96
-        distance = CGFloat(min(180, max(40, step)))
+        distance = spacing
         RadarHaptics.drag()
     }
 

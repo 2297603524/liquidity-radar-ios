@@ -27,7 +27,7 @@ struct StockScreenerView: View {
     // GC-025: 后台异步加载 SQLite 结果与个股画像字典，杜绝列表滚动时逐行同步查库
     @State private var stats: UniverseDBStats = UniverseDBStats(stocksCount: 5504, fundsCount: 2041, universeCount: 527, klineBarsCount: 5280046, crisesCount: 30, chaptersCount: 60, calendarCount: 28, generatedAt: "")
     @State private var stockRows: [CNStockItem] = []
-    @State private var profileCache: [String: CNStockRichProfile] = [:]
+    @State private var profileCache: [String: UniverseDB.ScreenerProfile] = [:]
     @State private var fundRows: [CNFundItem] = []
 
     @State private var windowFilter = 0
@@ -152,7 +152,7 @@ struct StockScreenerView: View {
                                         market: "CN", currency: "¥", price: px, pct: pct
                                     ))
                                 } label: {
-                                    stockRowCard(st, price: px, pct: pct, isLive: (live?.updatedAt.timeIntervalSinceNow ?? -999) >= -300)
+                                    stockRowCard(st, quote: live, price: px, pct: pct, isLive: (live?.updatedAt.timeIntervalSinceNow ?? -999) >= -300)
                                 }.buttonStyle(ScalePressStyle())
                             }
                         }
@@ -230,24 +230,28 @@ struct StockScreenerView: View {
             stats = st
         }
         .marketTask(id: screenerReloadKey) {
+            // Coalesce typing and filter slider events before taking the SQLite lock.
+            if !query.isEmpty || showFilterSheet { try? await Task.sleep(nanoseconds: 95_000_000) }
+            guard !Task.isCancelled else { return }
             let m = mode, q = query, pr = preset, sr = sort, ft = fundType
             let mpe = maxPE, mpb = maxPB, mcap = minCapYi, mto = minTurnover
             if m == 0 {
                 let windows = store.archive.windows, quotes = store.liveQuoteMap
                 let latest = store.archive.day, scope = windowFilter
-                let (rows, profs, count) = await Task.detached(priority: .userInitiated) { () -> ([CNStockItem], [String: CNStockRichProfile], Int) in
+                let worker = Task.detached(priority: .userInitiated) { () -> ([CNStockItem], [String: UniverseDB.ScreenerProfile], Int) in
                     let dynamic = pr == .momentum || pr == .oversold
-                    let key = q.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let key = PinyinHelper.normalized(q)
                     let all = UniverseDB.shared.queryCNStocks(query: "", preset: dynamic ? .hotAmount : pr, sort: sr, limit: Int(Int32.max))
                     func move(_ item: CNStockItem) -> Double {
                         guard let quote = quotes[item.symbol],
-                              FastDateFmt.ymdShanghai(quote.updatedAt) >= (windows[item.symbol]?.day ?? "") else { return item.pct }
+                              quote.shanghaiDay >= (windows[item.symbol]?.day ?? "") else { return item.pct }
                         return quote.pct
                     }
                     var moves: [String: Double] = [:]
                     var filtered = all.filter { st in
+                        if Task.isCancelled { return false }
                         if !key.isEmpty && !st.name.lowercased().contains(key) && !st.symbol.contains(key)
-                            && !PinyinHelper.matches(query: key, name: st.name, code: st.code) { return false }
+                            && !PinyinHelper.matchesNormalized(key, name: st.name, code: st.code) { return false }
                         if scope != 0 {
                             guard let w = windows[st.symbol], w.day == latest else { return false }
                             if scope == 1 && !w.breakout { return false }
@@ -273,13 +277,11 @@ struct StockScreenerView: View {
                         }
                     }
                     let page = Array(filtered.prefix(180))
-                    var profiles: [String: CNStockRichProfile] = [:]
-                    for st in page {
-                        if Task.isCancelled { break }
-                        profiles[st.code] = UniverseDB.shared.fetchCNStockProfile(symbolOrCode: st.symbol)
-                    }
+                    let profiles = UniverseDB.shared.screenerProfiles(codes: page.map(\.code))
                     return (page, profiles, filtered.count)
-                }.value
+                }
+                let (rows, profs, count) = await withTaskCancellationHandler(operation: { await worker.value },
+                                                                           onCancel: { worker.cancel() })
                 guard !Task.isCancelled else { return }
                 matches = count
                 stockRows = rows
@@ -289,15 +291,18 @@ struct StockScreenerView: View {
                     await store.refreshLiveBatchQuotes(symbols: syms)
                 }
             } else {
-                let fRows = await Task.detached(priority: .userInitiated) {
+                let worker = Task.detached(priority: .userInitiated) {
                     var res = UniverseDB.shared.queryCNFunds(query: q, fundType: ft, limit: 120)
                     let qTrim = q.trimmingCharacters(in: .whitespacesAndNewlines)
                     if res.isEmpty && !qTrim.isEmpty {
                         let all = UniverseDB.shared.queryCNFunds(query: "", fundType: ft, limit: 2200)
-                        res = Array(all.filter { PinyinHelper.matches(query: qTrim, name: $0.name, code: $0.code) }.prefix(120))
+                        let key = PinyinHelper.normalized(qTrim)
+                        res = Array(all.lazy.filter { !Task.isCancelled && PinyinHelper.matchesNormalized(key, name: $0.name, code: $0.code) }.prefix(120))
                     }
                     return res
-                }.value
+                }
+                let fRows = await withTaskCancellationHandler(operation: { await worker.value },
+                                                              onCancel: { worker.cancel() })
                 guard !Task.isCancelled else { return }
                 fundRows = fRows
             }
@@ -371,10 +376,10 @@ struct StockScreenerView: View {
         }
     }
 
-    private func stockRowCard(_ st: CNStockItem, price: Double, pct: Double, isLive: Bool) -> some View {
+    private func stockRowCard(_ st: CNStockItem, quote: LiveQuotePatch?, price: Double, pct: Double, isLive: Bool) -> some View {
         let prof = profileCache[st.code]
         return VStack(alignment: .leading, spacing: 6) {
-            if let quote = store.currentQuote(for: st.symbol) {
+            if let quote {
                 Text("报价 \(FastDateFmt.ymdHmsShanghai(quote.updatedAt)) 北京时间").font(.caption2).foregroundStyle(theme.inkMuted)
             } else {
                 Text("离线参考价 · 报价时间未提供").font(.caption2).foregroundStyle(theme.inkMuted)
@@ -556,6 +561,8 @@ struct GlobalFlagshipsView: View {
             if !didInit { didInit = true; market = initialMarket }
         }
         .marketTask(id: flagshipReloadKey) {
+            if !query.isEmpty { try? await Task.sleep(nanoseconds: 95_000_000) }
+            guard !Task.isCancelled else { return }
             let m = market, q = query, sb = sortBy, sf = signalFilter, ms = minSharpe
             let res = await Task.detached(priority: .userInitiated) {
                 var base = UniverseDB.shared.queryUniverseAssets(market: m, query: q, sortBy: sb)
@@ -569,6 +576,7 @@ struct GlobalFlagshipsView: View {
                     (ms <= -1.9 || item.sharpe >= ms)
                 }
             }.value
+            guard !Task.isCancelled else { return }
             rows = res
             let syms = res.prefix(40).map { ($0.symbol, $0.market) }
             if !syms.isEmpty {

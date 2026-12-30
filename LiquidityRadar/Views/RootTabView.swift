@@ -49,9 +49,17 @@ struct RootTabView: View {
     }
 }
 
+// Subscribe to the market only for a presented sheet, outside the tab hierarchy.
+private struct MarketSheetRefresh: ViewModifier {
+    @EnvironmentObject private var store: MarketStore
+
+    func body(content: Content) -> some View {
+        content.refreshable { await store.refreshAll() }
+    }
+}
+
 /// 隔离监听 activeSheet / activeModal 的弹窗宿主，避免开合抽屉重绘 6 个 Tab 内容树
 private struct RootSheetHost<Content: View>: View {
-    @EnvironmentObject private var store: MarketStore
     @ObservedObject var sheetState: RouterSheetState
     @Environment(\.radarTheme) private var theme
     @Binding var themeRaw: String
@@ -125,7 +133,7 @@ private struct RootSheetHost<Content: View>: View {
                         )
                     }
                 }
-                .refreshable { await store.refreshAll() }
+                .modifier(MarketSheetRefresh())
                 .environment(\.radarTheme, theme)
                 .preferredColorScheme(followSystem ? nil : theme.colorScheme)
                 .presentationDetents(sheet.isFullDetentOnly ? [.large] : [.medium, .large])
@@ -145,7 +153,7 @@ private struct RootSheetHost<Content: View>: View {
                         EmptyView()
                     }
                 }
-                .refreshable { await store.refreshAll() }
+                .modifier(MarketSheetRefresh())
                 .environment(\.radarTheme, theme)
                 .preferredColorScheme(followSystem ? nil : theme.colorScheme)
                 .modalSwipeBackDismiss(allowPullDown: true) {
@@ -210,7 +218,7 @@ private struct RootTabContentHost: View {
             }
         }
         .onChange(of: tabState.selectedTab) { newTab in
-            visitedTabs.insert(newTab)
+            if !visitedTabs.contains(newTab) { visitedTabs.insert(newTab) }
         }
     }
 
@@ -223,6 +231,7 @@ private struct RootTabContentHost: View {
                 onPathCountChange: { router.syncDockHidden() },
                 rootContent: content()
             )
+            .environment(\.activeMarketTab, isActive)
             .opacity(isActive ? 1 : 0)
             .accessibilityHidden(!isActive)
             .allowsHitTesting(isActive)

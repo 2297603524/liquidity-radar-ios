@@ -122,7 +122,63 @@ private func verifyLedgerCash() {
     } else { fatalError("Manual dividend must not be overwritten") }
 }
 
+private func verifyChartData(_ sample: [OHLCVBar]) {
+    precondition(sample.count >= 26)
+    let points = sample.closePoints()
+    precondition(points.map(\.date) == sample.map(\.date))
+    precondition(points.movingAverage(window: 20).map(\.date) == sample.dropFirst(19).map(\.date))
+    precondition(sample.rsiSeries().map(\.date) == sample.dropFirst(14).map(\.date))
+    precondition(sample.rsiSeries(period: 0).isEmpty && sample.kdjSeries(period: 0).isEmpty)
+    for range in TimeRange.allCases {
+        for limit in [10, 90, 110, 1000] {
+            let reference = points.sliced(range).renderSampled(maxPoints: limit)
+            precondition(points.chartSamples(in: range, maxPoints: limit) == reference)
+        }
+    }
+    precondition([TimePoint]().closestChartIndex(to: .distantPast) == nil)
+    precondition(points.closestChartIndex(to: .distantPast) == 0)
+    precondition(points.closestChartIndex(to: .distantFuture) == points.count - 1)
+    for i in 1..<points.count {
+        let start = points[i-1].date
+        let half = points[i].date.timeIntervalSince(start) / 2
+        precondition(points.closestChartIndex(to: start.addingTimeInterval(half)) == i - 1)
+        precondition(points.closestChartIndex(to: start.addingTimeInterval(half + 1)) == i)
+    }
+    // Independent, array-based reference for the streaming implementation.
+    func ema(_ values: [Double], _ span: Int) -> [Double] {
+        let a = 2.0 / Double(span + 1)
+        var out = [values[0]]
+        for v in values.dropFirst() { out.append(a * v + (1 - a) * out[out.count - 1]) }
+        return out
+    }
+    let closes = sample.map(\.close)
+    let dif = zip(ema(closes, 12), ema(closes, 26)).map { $0.0 - $0.1 }
+    let dea = ema(dif, 9)
+    let macd = sample.macdSeries()
+    precondition(macd.count == sample.count)
+    for i in macd.indices {
+        precondition(abs(macd[i].dif - dif[i]) < 1e-10 && abs(macd[i].dea - dea[i]) < 1e-10)
+        precondition(abs(macd[i].hist - (dif[i] - dea[i]) * 2) < 1e-10)
+    }
+    let kdj = sample.kdjSeries()
+    precondition(kdj.count == sample.count - 8)
+    var k = 50.0, d = 50.0
+    for i in kdj.indices {
+        let window = sample[i...(i + 8)]
+        let lo = window.map(\.low).min()!, hi = window.map(\.high).max()!
+        let rsv = hi > lo ? (sample[i + 8].close - lo) / (hi - lo) * 100 : 50
+        k = (2 * k + rsv) / 3
+        d = (2 * d + k) / 3
+        precondition(abs(kdj[i].k - k) < 1e-10 && abs(kdj[i].d - d) < 1e-10)
+    }
+    for _ in 0..<2 {
+        precondition(PinyinHelper.matches(query: "zsyh", name: "招商银行"))
+        precondition(PinyinHelper.matches(query: "600036", name: "招商银行", code: "sh600036"))
+    }
+}
+
 func verifyQuant(_ sample: [OHLCVBar]) {
+    verifyChartData(sample)
     verifyLedgerCash()
     precondition(PinyinHelper.normalized(" ６００５１９．ＳＨ，银行  ") == "sh600519 银行")
     precondition(PinyinHelper.normalized("700.HK") == "hk00700")
