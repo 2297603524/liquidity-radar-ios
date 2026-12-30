@@ -47,9 +47,7 @@ struct OverviewView: View {
         .navigationTitle("观潮")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                RadarToolbarControls(activeSheet: $activeSheet)
-            }
+            RadarToolbarControls()
         }
         .task(id: hotDBVersion) {
             let reg = await Task.detached(priority: .utility) {

@@ -92,6 +92,7 @@ struct SyncSpinRing: View {
 /// 顶栏可上滑关闭的灵动悬浮 Toast 提示条
 struct SwipeableToastPill: View {
     @Environment(\.radarTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let message: String
     let onDismiss: () -> Void
     @State private var dragY: CGFloat = 0
@@ -102,14 +103,15 @@ struct SwipeableToastPill: View {
                 .font(.system(size: 13.5, weight: .bold))
                 .foregroundStyle(theme.rawGreen)
             Text(message)
-                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(theme.ink)
-                .lineLimit(1)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 15)
-        .padding(.vertical, 9.5)
-        .liquidGlassBubble(highlighted: true)
-        .shadow(color: Color.black.opacity(0.28), radius: 16, x: 0, y: 7)
+        .padding(.vertical, 11)
+        .radarFloatingGlass(in: Capsule())
+        .padding(.horizontal, 16)
         .offset(y: min(dragY, 10))
         .gesture(
             DragGesture(minimumDistance: 8)
@@ -120,7 +122,7 @@ struct SwipeableToastPill: View {
                     if v.translation.height < -24 {
                         onDismiss()
                     } else {
-                        withAnimation(RadarMotion.elastic) { dragY = 0 }
+                        withAnimation(reduceMotion ? nil : RadarMotion.elastic) { dragY = 0 }
                     }
                 }
         )

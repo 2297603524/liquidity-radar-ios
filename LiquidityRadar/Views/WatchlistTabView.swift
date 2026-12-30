@@ -286,9 +286,7 @@ struct WatchlistTabView: View {
         .navigationTitle("全市场自选")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                RadarToolbarControls(activeSheet: $activeSheet)
-            }
+            RadarToolbarControls()
         }
         .refreshable {
             await store.refreshAll(silent: false)

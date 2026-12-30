@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 1. 悬浮毛玻璃 5-Tab 底部导航 + 独立多级路由栈 + 严格区分 Bottom Sheet / Full-Screen Modal 容器
+// MARK: - 1. 悬浮玻璃 6-Tab 底部导航 + 独立多级路由栈 + 严格区分 Bottom Sheet / Full-Screen Modal 容器
 
 enum ActiveProSheet: String, Identifiable {
     case search, alerts, brief, compare, settings
@@ -255,88 +255,67 @@ private struct RootFloatingDockOverlay: View {
     @EnvironmentObject private var dockState: DockVisibilityState
     @Environment(\.radarTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @Namespace private var dockSelection
 
     private var dockHidden: Bool { routerDockState.shouldHideDock || dockState.isHidden }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            if !dockHidden {
-                LinearGradient(
-                    colors: [theme.bg.opacity(0.0), theme.bg.opacity(0.86), theme.bg],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 108)
-                .frame(maxWidth: .infinity)
-                .ignoresSafeArea(edges: .bottom)
-                .allowsHitTesting(false)
-            }
-
-            floatingGlassDock
-                .padding(.horizontal, 14)
-                .padding(.bottom, 6)
-                .offset(y: dockHidden ? 118 : 0)
-                .opacity(dockHidden ? 0 : 1)
-                .allowsHitTesting(!dockHidden)
-                .accessibilityHidden(dockHidden)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: dockHidden)
-        }
-    }
-
-    private var floatingGlassDock: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(RootTab.allCases) { tab in
                 let active = tabState.selectedTab == tab
                 Button {
-                    if tabState.selectedTab != tab {
+                    if active {
+                        RadarHaptics.light()
+                        router.popToRoot(tab: tab)
+                    } else {
                         RadarHaptics.selection()
                         dockState.reset()
                         router.selectedTab = tab
-                    } else {
-                        RadarHaptics.light()
-                        router.popToRoot(tab: tab)
                     }
                 } label: {
-                    VStack(spacing: 3.5) {
+                    VStack(spacing: 3) {
                         Image(systemName: tab.icon)
-                            .font(.system(size: 16.5, weight: active ? .bold : .medium))
+                            .font(.system(size: 19, weight: active ? .semibold : .medium))
+                            .frame(height: 22)
                         Text(tab.title)
-                            .font(.system(size: 10, weight: active ? .bold : .medium))
+                            .font(.caption2.weight(active ? .semibold : .medium))
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? theme.accent : theme.inkSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(active && contrast != .increased ? theme.accent : theme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 50)
                     .contentShape(Rectangle())
                     .background {
                         if active {
                             Capsule()
-                                .fill(theme.accent.opacity(theme.isDark ? 0.20 : 0.14))
-                                .overlay(
-                                    Capsule().strokeBorder(theme.accent.opacity(0.32), lineWidth: 0.8)
-                                )
+                                .fill(theme.ink.opacity(theme.isDark ? 0.13 : 0.075))
+                                .overlay {
+                                    if contrast == .increased {
+                                        Capsule().strokeBorder(theme.ink, lineWidth: 1)
+                                    }
+                                }
+                                .matchedGeometryEffect(id: "selection", in: dockSelection)
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ScalePressStyle())
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 6)
-        .background {
-            if reduceTransparency || contrast == .increased || theme.mode == .pureBlack || theme.mode == .alpine {
-                Capsule().fill(theme.card)
-                    .overlay(Capsule().strokeBorder(theme.ink.opacity(contrast == .increased ? 0.45 : 0.12), lineWidth: 1))
-                    .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
-            } else {
-                Capsule().fill(.regularMaterial)
-                    .overlay(Capsule().fill(theme.glassTint))
-                    .overlay(Capsule().strokeBorder(theme.glassRimMid, lineWidth: 1))
-            }
-        }
+        // 只让底栏内部的选中标记移动，切换页面不参与动画。
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.19), value: tabState.selectedTab)
+        .padding(5)
+        .radarFloatingGlass(in: Capsule())
+        .frame(maxWidth: 540)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
+        .offset(y: dockHidden ? 118 : 0)
+        .opacity(dockHidden ? 0 : 1)
+        .allowsHitTesting(!dockHidden)
+        .accessibilityHidden(dockHidden)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: dockHidden)
     }
 }
 
@@ -388,19 +367,14 @@ private struct RootAlertToastOverlay: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(theme.surfaceElevated)
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.rawRed.opacity(0.55), lineWidth: 1.0))
-                            .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
-                    )
+                    .radarFloatingGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
                     .padding(.horizontal, 14)
                 }
                 .buttonStyle(.plain)
                 .transition(.move(edge: .top).combined(with: .opacity))
             } else if let msg = overlay.toastMessage {
                 SwipeableToastPill(message: msg) {
-                    withAnimation(RadarMotion.snappy) { overlay.toastMessage = nil }
+                    withAnimation(reduceMotion ? nil : RadarMotion.snappy) { overlay.toastMessage = nil }
                 }
                 .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92)))
             }
@@ -435,85 +409,87 @@ private struct RootAutoUpdateObserver: View {
     }
 }
 
-// MARK: - 通用右上角液体玻璃气泡工具栏（全库秒搜 Modal + 预警红点 Modal + 设置/更新 Modal）
+// MARK: - 让系统管理主页面工具栏的材质、间距与按压反馈
 
-struct RadarToolbarControls: View {
+struct RadarToolbarControls: ToolbarContent {
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigationBarTrailing) {
+            RadarSearchControl()
+            RadarAlertsControl()
+            RadarSettingsControl()
+        }
+    }
+}
+
+private struct RadarSearchControl: View {
+    @EnvironmentObject private var router: AppRouter
+
+    var body: some View {
+        Button {
+            router.presentModal(.globalSearch)
+        } label: {
+            Label("全局搜索", systemImage: "magnifyingglass")
+        }
+    }
+}
+
+private struct RadarAlertsControl: View {
+    @EnvironmentObject private var store: MarketStore
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.radarTheme) private var theme
+
+    var body: some View {
+        let count = store.triggeredAlertCount
+        Button {
+            router.presentModal(.alertCenter)
+        } label: {
+            Image(systemName: count > 0 ? "bell.fill" : "bell")
+                .frame(width: 24, height: 24)
+                .overlay(alignment: .topTrailing) {
+                    if count > 0 {
+                        Text(count > 99 ? "99+" : String(count))
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3)
+                            .frame(minWidth: 14, minHeight: 14)
+                            .background(theme.rawRed, in: Capsule())
+                            .fixedSize()
+                            .offset(x: 5, y: -4)
+                    }
+                }
+        }
+        .accessibilityLabel("预警中心，已触发 \(count) 条")
+    }
+}
+
+private struct RadarSettingsControl: View {
     @EnvironmentObject private var store: MarketStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var updater: AppUpdateManager
     @Environment(\.radarTheme) private var theme
-    @Binding var activeSheet: ActiveProSheet?
 
-    private var alertHits: Int { store.triggeredAlertCount }
-    private var okCount: Int { store.channels.filter(\.ok).count }
+    private var statusColor: Color {
+        if updater.hasNewerAppVersion { return theme.rawRed }
+        if store.channels.isEmpty { return theme.accent }
+        return store.channels.contains(where: \.ok) ? theme.rawGreen : theme.rawRed
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button {
-                router.presentModal(.globalSearch)
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(theme.inkSecondary)
-                    .frame(width: 32, height: 32)
-                    .liquidGlassBubble()
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("全局搜索")
-
-            Button {
-                router.presentModal(.alertCenter)
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: alertHits > 0 ? "bell.badge.fill" : "bell")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(alertHits > 0 ? theme.rawRed : theme.inkSecondary)
-                        .frame(width: 32, height: 32)
-                        .liquidGlassBubble(highlighted: alertHits > 0)
-                    if alertHits > 0 {
-                        Text("\(alertHits)")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(theme.rawRed))
-                            .offset(x: 4, y: -3)
+        Button {
+            router.presentModal(.proSettings)
+        } label: {
+            if store.isSyncing {
+                ProgressView().controlSize(.small).frame(width: 24, height: 24)
+            } else {
+                Image(systemName: "slider.horizontal.3")
+                    .frame(width: 24, height: 24)
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle().fill(statusColor)
+                            .frame(width: 7, height: 7)
+                            .offset(x: 3, y: 1)
                     }
-                }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("预警中心，已触发 \(alertHits) 条")
-
-            Button {
-                router.presentModal(.proSettings)
-            } label: {
-                ZStack(alignment: .bottomTrailing) {
-                    if store.isSyncing {
-                        SyncSpinRing(size: 16)
-                            .frame(width: 32, height: 32)
-                            .liquidGlassBubble(highlighted: true)
-                    } else {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(theme.accent)
-                            .frame(width: 32, height: 32)
-                            .liquidGlassBubble()
-                        Circle()
-                            .fill(updater.hasNewerAppVersion ? theme.rawRed : (store.channels.isEmpty ? theme.accent : (okCount > 0 ? theme.rawGreen : theme.rawRed)))
-                            .frame(width: 7.5, height: 7.5)
-                            .overlay(Circle().strokeBorder(theme.bg, lineWidth: 1.5))
-                            .offset(x: 1, y: 1)
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(updater.hasNewerAppVersion ? "设置，有版本更新" : (store.isSyncing ? "设置，数据同步中" : "设置"))
         }
+        .accessibilityLabel(updater.hasNewerAppVersion ? "设置，有版本更新" : (store.isSyncing ? "设置，数据同步中" : "设置"))
     }
 }

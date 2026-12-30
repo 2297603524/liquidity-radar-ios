@@ -130,31 +130,17 @@ struct RadarThemeTokens: Equatable {
         let lightAlpha = 0.44 + glassOpacity * 0.52
         switch mode {
         case .obsidian:  return Color(red: 18/255, green: 23/255, blue: 36/255).opacity(darkAlpha)
-        case .pureBlack: return Color(red: 28/255, green: 28/255, blue: 30/255).opacity(max(0.92, darkAlpha)) // Apple Stocks #1C1C1E
+        case .pureBlack: return Color(red: 28/255, green: 28/255, blue: 30/255).opacity(darkAlpha) // Apple Stocks #1C1C1E
         case .midnight:  return Color(red: 14/255, green: 26/255, blue: 49/255).opacity(darkAlpha)
         case .emerald:   return Color(red: 12/255, green: 30/255, blue: 25/255).opacity(darkAlpha)
         case .ivory:     return Color(red: 255/255, green: 254/255, blue: 251/255).opacity(lightAlpha)
-        case .alpine:    return Color.white.opacity(max(0.94, lightAlpha)) // Apple Health #FFFFFF
+        case .alpine:    return Color.white.opacity(lightAlpha) // Apple Health #FFFFFF
         }
     }
 
     var glassListRow: Color {
         let a = isDark ? (0.03 + glassOpacity * 0.08) : (0.38 + glassOpacity * 0.50)
         return Color.white.opacity(a)
-    }
-
-    var glassSheenTop: Color {
-        let clarity = 1.15 - glassOpacity * 0.45
-        return isDark ? Color.white.opacity(0.11 * clarity) : Color.white.opacity(0.95)
-    }
-
-    var glassSpecularTop: Color {
-        let clarity = 1.2 - glassOpacity * 0.50
-        return isDark ? Color.white.opacity(0.10 * clarity) : Color.white.opacity(0.75 * clarity)
-    }
-
-    var glassInnerGlow: Color {
-        isDark ? accent.opacity(0.055 * (1.2 - glassOpacity * 0.4)) : accent.opacity(0.035)
     }
 
     var glassRimHighlight: Color {
@@ -463,12 +449,30 @@ private enum AmbientBackdropImageCache {
     }
 }
 
+private struct RadarSheetKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var radarOnSheet: Bool {
+        get { self[RadarSheetKey.self] }
+        set { self[RadarSheetKey.self] = newValue }
+    }
+}
+
 struct AmbientCanvasBackground: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.radarOnSheet) private var onSheet
     @Environment(\.radarTheme) private var theme
 
     var body: some View {
-        if theme.mode == .pureBlack || theme.mode == .alpine || reduceTransparency {
+        if reduceTransparency || contrast == .increased {
+            theme.bg.ignoresSafeArea()
+        } else if onSheet {
+            // 保留系统 Sheet 自带的材质和展开至全屏时的过渡。
+            theme.bg.opacity(0.12).ignoresSafeArea()
+        } else if theme.mode == .pureBlack || theme.mode == .alpine {
             theme.bg.ignoresSafeArea()
         } else {
             Image(uiImage: AmbientBackdropImageCache.image(for: theme))
@@ -479,6 +483,68 @@ struct AmbientCanvasBackground: View {
     }
 }
 
+/// 仅用于悬浮操作层。列表、图表和导航栏内部不额外采样背景。
+private struct RadarFloatingGlass<S: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var scale
+    @Environment(\.radarTheme) private var theme
+    let shape: S
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if reduceTransparency || contrast == .increased {
+            content.background {
+                shape.fill(theme.card)
+                    .overlay(shape.strokeBorder(theme.ink.opacity(contrast == .increased ? 0.52 : 0.18), lineWidth: 1))
+            }
+        } else {
+            translucent(content)
+        }
+    }
+
+    @ViewBuilder
+    private func translucent(_ content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(interactive && !reduceMotion), in: shape)
+        } else {
+            material(content)
+        }
+        #else
+        material(content)
+        #endif
+    }
+
+    private func material(_ content: Content) -> some View {
+        content.background {
+            shape.fill(.thinMaterial)
+                .overlay(shape.fill(theme.card.opacity(theme.isDark ? 0.16 : 0.10)))
+                .overlay(shape.strokeBorder(
+                    LinearGradient(colors: [theme.glassRimHighlight, theme.glassRimMid, theme.glassRimBottom],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1 / scale
+                ))
+                .shadow(color: .black.opacity(theme.isDark ? 0.22 : 0.10), radius: 10, y: 4)
+        }
+    }
+}
+
+struct LiquidGlassSheetBackdrop: ViewModifier {
+    func body(content: Content) -> some View {
+        let sheet = content.environment(\.radarOnSheet, true)
+        if #available(iOS 26.0, *) {
+            sheet
+        } else if #available(iOS 16.4, *) {
+            sheet.presentationBackground(.regularMaterial)
+        } else {
+            sheet
+        }
+    }
+}
+
+/// 内容面板只用颜色分组，避免在长列表中逐行叠加材质。
 struct RadarCardModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -487,100 +553,36 @@ struct RadarCardModifier: ViewModifier {
     var highlight: Bool = false
 
     func body(content: Content) -> some View {
-        let isAppleNative = (theme.mode == .pureBlack || theme.mode == .alpine)
-        let corner: CGFloat = isAppleNative ? (theme.compactDensity ? 14 : 16) : (theme.compactDensity ? 17 : 20)
-        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
-        let borderWidth: CGFloat = highlight ? 1.1 : (isAppleNative ? 0.5 : 0.85)
-        let effectivePad: CGFloat = (theme.compactDensity && padding > 6) ? max(8, padding * 0.78) : padding
-        if isAppleNative || reduceTransparency || contrast == .increased {
-            content.padding(effectivePad)
-                .background(shape.fill(theme.card))
-                .overlay(shape.strokeBorder(highlight ? theme.accent : theme.ink.opacity(contrast == .increased ? 0.42 : 0.09),
-                                            lineWidth: highlight || contrast == .increased ? 1 : 0.5))
-        } else if highlight {
-            content
-            .padding(effectivePad)
-            .background(
-                shape.fill(theme.glassTint)
-                    .overlay(
-                        shape.strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    theme.accent.opacity(theme.isDark ? 0.68 : 0.48),
-                                    theme.glassRimMid,
-                                    theme.accent.opacity(0.24)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: borderWidth
-                        )
-                    )
-            )
-        } else {
-            // 非高亮常规卡片改用单色锐利描边，消除长列表滚动时每张卡片的三段渐变离屏合成开销
-            content
-            .padding(effectivePad)
-            .background(
-                shape.fill(theme.glassTint)
-                    .overlay(shape.strokeBorder(theme.glassRimMid, lineWidth: borderWidth))
-            )
-        }
+        let shape = RoundedRectangle(cornerRadius: theme.compactDensity ? 16 : 21, style: .continuous)
+        let pad = theme.compactDensity && padding > 6 ? max(8, padding * 0.78) : padding
+        let solid = reduceTransparency || contrast == .increased
+        content.padding(pad)
+            .background(shape.fill(solid ? theme.card : theme.glassTint))
+            .overlay {
+                if contrast == .increased || highlight {
+                    shape.strokeBorder(contrast == .increased ? theme.ink.opacity(0.5) : theme.accent.opacity(0.36), lineWidth: 1)
+                } else if theme.isDark {
+                    shape.strokeBorder(theme.hairline.opacity(0.65), lineWidth: 0.5)
+                }
+            }
     }
 }
 
-/// 轻量化液态玻璃内嵌面板（0 离屏模糊过绘，丝滑 120Hz）
 struct LiquidGlassInsetModifier: ViewModifier {
     @Environment(\.radarTheme) private var theme
-    var cornerRadius: CGFloat = 13
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(
-                shape.fill(theme.cardSecondary)
-                    .overlay(shape.strokeBorder(theme.hairline, lineWidth: 0.75))
-            )
-    }
-}
-
-/// 液体玻璃胶囊/气泡背景修饰器（默认零离屏模糊，锁满 120Hz；仅悬浮浮岛可显式开启 useBlur）
-struct LiquidGlassBubbleModifier: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.radarTheme) private var theme
-    var highlighted: Bool = false
-    var cornerRadius: CGFloat = 999
-    var useBlur: Bool = false
+    var cornerRadius: CGFloat = 13
+    var highlighted = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content.background {
-            if reduceTransparency || contrast == .increased || theme.mode == .pureBlack || theme.mode == .alpine {
-                shape.fill(theme.card)
-                    .overlay(shape.fill(theme.accent.opacity(highlighted ? 0.12 : 0)))
-                    .overlay(shape.strokeBorder(highlighted ? theme.accent : theme.ink.opacity(contrast == .increased ? 0.44 : 0.12), lineWidth: contrast == .increased ? 1 : 0.5))
-            } else {
-                if useBlur { shape.fill(.ultraThinMaterial) }
-                shape.fill(highlighted ? theme.accent.opacity(theme.isDark ? 0.20 : 0.14) : theme.glassTint)
-                    .overlay(shape.strokeBorder(highlighted ? theme.accent.opacity(0.65) : theme.glassRimMid, lineWidth: 0.9))
-            }
-        }
-    }
-}
-
-struct LiquidGlassSheetBackdrop: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.radarTheme) private var theme
-    func body(content: Content) -> some View {
-        if #available(iOS 16.4, *) {
-            if reduceTransparency || theme.mode == .pureBlack || theme.mode == .alpine {
-                content.presentationBackground(theme.bg)
-            } else {
-                content.presentationBackground(.ultraThinMaterial)
-            }
-        } else {
-            content
+            shape.fill(highlighted ? theme.accent.opacity(theme.isDark ? 0.18 : 0.11) : theme.cardSecondary)
+                .overlay {
+                    if contrast == .increased {
+                        shape.strokeBorder(theme.ink.opacity(0.48), lineWidth: 1)
+                    }
+                }
         }
     }
 }
@@ -642,8 +644,12 @@ extension View {
         modifier(RadarCardModifier(padding: padding, highlight: highlight))
     }
 
-    func liquidGlassBubble(highlighted: Bool = false, cornerRadius: CGFloat = 999, useBlur: Bool = false) -> some View {
-        modifier(LiquidGlassBubbleModifier(highlighted: highlighted, cornerRadius: cornerRadius, useBlur: useBlur))
+    func radarFloatingGlass<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
+        modifier(RadarFloatingGlass(shape: shape, interactive: interactive))
+    }
+
+    func liquidGlassBubble(highlighted: Bool = false, cornerRadius: CGFloat = 999) -> some View {
+        modifier(LiquidGlassInsetModifier(cornerRadius: cornerRadius, highlighted: highlighted))
     }
 
     func liquidGlassInset(cornerRadius: CGFloat = 14) -> some View {
@@ -663,7 +669,7 @@ extension View {
     }
 }
 
-/// Apple iOS 原生手感分段胶囊条（仅胶囊自身滑移，绝不向父视图泄露 withAnimation 导致整页与图表弹簧卡顿）
+/// 短标签使用系统分段控件。长标题和大字号保留可换行的布局。
 struct FluidSegmentedBar<T: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.radarTheme) private var theme
@@ -671,8 +677,31 @@ struct FluidSegmentedBar<T: Hashable>: View {
     @Binding var selection: T
     @Namespace private var pillNS
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(spacing: 3) {
+        if (2...4).contains(options.count), options.allSatisfy({ $0.label.count <= 3 }), typeSize <= .xLarge {
+            Picker("切换分组", selection: Binding(
+                get: { selection },
+                set: { value in
+                    guard selection != value else { return }
+                    RadarHaptics.selection()
+                    selection = value
+                }
+            )) {
+                ForEach(options, id: \.value) { option in
+                    Text(option.label).tag(option.value)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+        } else {
+            wrappedSegments
+        }
+    }
+
+    private var wrappedSegments: some View {
+        HStack(spacing: 2) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
                 let active = selection == opt.value
                 Button {
@@ -683,7 +712,7 @@ struct FluidSegmentedBar<T: Hashable>: View {
                 } label: {
                     Text(opt.label)
                         .font(.footnote.weight(active ? .semibold : .regular))
-                        .foregroundStyle(active ? (theme.isDark ? theme.onAccent : theme.accent) : theme.inkSecondary)
+                        .foregroundStyle(active ? theme.ink : theme.inkSecondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 34)
@@ -692,13 +721,7 @@ struct FluidSegmentedBar<T: Hashable>: View {
                         .background {
                             if active {
                                 Capsule()
-                                    .fill(theme.isDark ? theme.accent : Color.white)
-                                    .overlay(
-                                        Capsule().strokeBorder(
-                                            theme.isDark ? Color.white.opacity(0.25) : theme.accent.opacity(0.18),
-                                            lineWidth: 0.7
-                                        )
-                                    )
+                                    .fill(theme.isDark ? Color.white.opacity(0.16) : Color.white)
                                     .matchedGeometryEffect(id: "fluidPill", in: pillNS)
                             }
                         }
@@ -708,12 +731,8 @@ struct FluidSegmentedBar<T: Hashable>: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
-        .padding(3.5)
-        .background(
-            Capsule()
-                .fill(theme.cardSecondary)
-                .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.75))
-        )
+        .padding(3)
+        .background(theme.cardSecondary, in: Capsule())
     }
 }
 

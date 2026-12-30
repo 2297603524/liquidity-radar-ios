@@ -1,25 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// 全局液态玻璃导航栏外观配置（所有 1/2/3/4 级页面顶部透明融合 + 滚动毛玻璃折射）
-@MainActor
-private func configureLiquidGlassNavigationChrome() {
-    let scrollEdge = UINavigationBarAppearance()
-    scrollEdge.configureWithTransparentBackground()
-    scrollEdge.shadowColor = .clear
-
-    let standard = UINavigationBarAppearance()
-    standard.configureWithDefaultBackground()
-    standard.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
-    standard.backgroundColor = .clear
-    standard.shadowColor = UIColor.white.withAlphaComponent(0.10)
-
-    let nav = UINavigationBar.appearance()
-    nav.scrollEdgeAppearance = scrollEdge
-    nav.standardAppearance = standard
-    nav.compactAppearance = standard
-}
-
 // GC-026: 移除常驻空转 120Hz CADisplayLink，由 Info.plist 的 CADisableMinimumFrameDurationOnPhone=true 原生支持 120Hz ProMotion，同时保留静态页面 LTPO 10–24Hz 节能降频
 
 @main
@@ -94,7 +75,6 @@ struct LiquidityRadarApp: App {
             .environmentObject(updater)
             .environmentObject(dockState)
             .onAppear {
-                configureLiquidGlassNavigationChrome()
                 if scenePhase == .active {
                     openPendingAlert()
                     store.startAlertWatchdog()

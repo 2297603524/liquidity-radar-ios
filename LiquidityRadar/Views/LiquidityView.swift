@@ -42,9 +42,7 @@ struct LiquidityView: View {
         .navigationTitle("流动性引擎")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                RadarToolbarControls(activeSheet: $activeSheet)
-            }
+            RadarToolbarControls()
         }
     }
 

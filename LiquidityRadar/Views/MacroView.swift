@@ -61,9 +61,7 @@ struct MacroView: View {
         .navigationTitle("宏观与投研")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                RadarToolbarControls(activeSheet: $activeSheet)
-            }
+            RadarToolbarControls()
         }
         .sheet(isPresented: $showEvaFilter) {
             evaFilterSheet

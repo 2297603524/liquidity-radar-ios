@@ -69,9 +69,7 @@ struct MarketsView: View {
         .navigationTitle("K线与跨资产")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                RadarToolbarControls(activeSheet: $activeSheet)
-            }
+            RadarToolbarControls()
         }
     }
 

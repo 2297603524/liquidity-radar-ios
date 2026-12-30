@@ -48,9 +48,7 @@ struct CapitalView: View {
         .navigationTitle("资金与筹码")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                RadarToolbarControls(activeSheet: $activeSheet)
-            }
+            RadarToolbarControls()
         }
     }
 

@@ -193,51 +193,77 @@ struct GlobalSearchSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var searchHeader: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 6) { searchControls }
+        } else {
+            searchControls
+        }
+        #else
+        searchControls
+        #endif
+    }
+
+    private var searchControls: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("代码、拼音或关键词", text: $query)
+                    .font(.body)
+                    .foregroundStyle(theme.ink)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .focused($isSearchFocused)
+                    .onSubmit {
+                        if let first = results.first { openEntry(first) }
+                    }
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                        isSearchFocused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清空搜索词")
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, query.isEmpty ? 16 : 2)
+            .frame(minHeight: 48)
+            .radarFloatingGlass(in: Capsule())
+
+            Button {
+                isSearchFocused = false
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
+                    .radarFloatingGlass(in: Circle(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("取消搜索")
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // 顶部秒弹键盘搜索框（非 .searchable，iOS 16/17/18 100% 自动聚焦弹出输入法）
-                HStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(theme.accent)
-                        TextField("代码、拼音或组合词，如 银行 低波", text: $query)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(theme.ink)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .submitLabel(.search)
-                            .focused($isSearchFocused)
-                            .onSubmit {
-                                if let first = results.first { openEntry(first) }
-                            }
-                        if !query.isEmpty {
-                            Button {
-                                query = ""
-                                isSearchFocused = true
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(theme.inkMuted)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .liquidGlassInset(cornerRadius: 14)
-
-                    Button("取消") {
-                        isSearchFocused = false
-                        dismiss()
-                    }
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(theme.accent)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                searchHeader
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
 
                 // 分类筛选条（含实时命中计数）
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -252,19 +278,18 @@ struct GlobalSearchSheet: View {
                             } label: {
                                 Text(titleText)
                                     .font(.system(size: 12, weight: active ? .bold : .medium))
-                                    .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
+                                    .foregroundStyle(active ? theme.ink : theme.inkSecondary)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
+                                    .background(active ? theme.ink.opacity(0.11) : Color.clear, in: Capsule())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                 }
-
-                Divider().overlay(theme.hairline)
 
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 14) {
@@ -2105,56 +2130,24 @@ struct ProSettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                // 1. Apple Liquid Glass 液态玻璃透明度实时调节
                 Section {
-                    VStack(alignment: .leading, spacing: 12) {
-                        // 实时预览卡（叠在炫彩环境光底上直观感受通透折射）
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [theme.accent.opacity(0.65), theme.blue.opacity(0.60), theme.purple.opacity(0.55)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Apple Liquid Glass 实时预览")
-                                        .font(.system(size: 13.5, weight: .bold))
-                                        .foregroundStyle(theme.ink)
-                                    Text("不透明度 \(Int((glassOpacity * 100).rounded()))% · 菲涅尔镜面折射高光")
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(theme.inkSecondary)
-                                }
-                                Spacer()
-                                Text("120Hz")
-                                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                    .foregroundStyle(theme.accent)
-                                    .padding(.horizontal, 8).padding(.vertical, 4)
-                                    .liquidGlassBubble(highlighted: true)
-                            }
-                            .radarCard(padding: 13, highlight: true)
-                            .padding(10)
-                        }
-                        .frame(height: 86)
-
-                        HStack {
-                            Text("极透水晶").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                            Slider(value: $glassOpacity, in: 0.22...0.95, step: 0.01)
-                                .tint(theme.accent)
-                            Text("凝脂磨砂").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
-                        }
-
+                    VStack(spacing: 14) {
+                        appearancePreview
+                        Slider(value: $glassOpacity, in: 0.22...0.95, step: 0.01)
+                            .tint(theme.accent)
+                            .accessibilityLabel("内容面板浓度")
+                            .accessibilityValue(glassOpacity.formatted(.percent.precision(.fractionLength(0))))
                         HStack(spacing: 8) {
-                            glassPresetBtn("极透 35%", 0.35)
-                            glassPresetBtn("标准液态 68%", 0.68)
-                            glassPresetBtn("磨砂质感 88%", 0.88)
+                            glassPresetBtn("轻透", 0.35)
+                            glassPresetBtn("标准", 0.68)
+                            glassPresetBtn("浓厚", 0.88)
                         }
                     }
                     .padding(.vertical, 4)
                 } header: {
-                    Text("Apple Liquid Glass 液态玻璃透明度")
+                    Text("玻璃与内容面板")
+                } footer: {
+                    Text("滑杆调整卡片和列表的底色浓度。导航栏和悬浮控件的材质随系统版本及辅助功能设置变化。")
                 }
                 .listRowBackground(theme.glassListRow)
 
@@ -2476,20 +2469,49 @@ struct ProSettingsSheet: View {
         .buttonStyle(.plain)
     }
 
+    private var appearancePreview: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("面板浓度")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.inkSecondary)
+                Text(glassOpacity, format: .percent.precision(.fractionLength(0)))
+                    .font(.title2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.ink)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .radarCard(padding: 14)
+            Image(systemName: "waveform.path.ecg")
+                .font(.title2.weight(.medium))
+                .foregroundStyle(theme.ink)
+                .frame(width: 54, height: 54)
+                .radarFloatingGlass(in: Circle())
+        }
+        .padding(12)
+        .background(
+            LinearGradient(colors: [theme.accent.opacity(0.40), theme.bg, theme.blue.opacity(0.50)],
+                           startPoint: .bottomLeading, endPoint: .topTrailing),
+            in: RoundedRectangle(cornerRadius: 28, style: .continuous)
+        )
+        .accessibilityHidden(true)
+    }
+
     private func glassPresetBtn(_ title: String, _ val: Double) -> some View {
         let active = abs(glassOpacity - val) < 0.04
         return Button {
             RadarHaptics.selection()
-            withAnimation(RadarMotion.micro) { glassOpacity = val }
+            glassOpacity = val
         } label: {
             Text(title)
-                .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                .font(.subheadline.weight(active ? .semibold : .regular))
                 .foregroundStyle(active ? theme.onAccent : theme.inkSecondary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 9).fill(active ? theme.accent : theme.cardSecondary))
+                .frame(minHeight: 44)
+                .background(Capsule().fill(active ? theme.accent : theme.cardSecondary))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private var importBackupSheet: some View {

@@ -32,10 +32,18 @@ concurrency:
 
 jobs:
   build-ipa:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Require iOS 26 SDK for native Liquid Glass
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iPhoneOS SDK $sdk"
+          test "${sdk%%.*}" -ge 26
 
       - name: Prepare database and XcodeGen in parallel
         shell: bash
@@ -203,7 +211,7 @@ jobs:
         with:
           tag_name: v13.2.${{ github.run_number }}
           name: "观潮 v13.2.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
-          body: "观潮 v13.2.${{ github.run_number }} · 全面Bug修复与性能优化：修复国家队视图编译错误与云端日更合并阻断问题（改为按各模块真实数据日期比较）；升级 ~3MB 云端快照专用超时会话与离线库热更 EdgeOne 镜像兜底；移除更新中心主线程同步 SQLite 查询；修复个股详情页切股状态残留、持仓账本北京时间与调低股数盈亏缩放，缓存高频 NumberFormatter 并并发化龙虎榜/大宗请求。未签名，覆盖安装前请导出备份。"
+          body: "观潮 v13.2.${{ github.run_number }} · 液态玻璃改版。iOS 26 使用原生玻璃材质，旧系统保留轻薄材质。调整六个主页的导航栏、悬浮底栏、搜索与弹窗，优化卡片层次和辅助功能。IPA 未签名，覆盖安装前请导出持仓、预警和自选备份。"
           fail_on_unmatched_files: true
           files: |
             titan_universe.db.gz
@@ -227,10 +235,10 @@ jobs:
           iso = os.environ["ISO_DATE"]
           sz = int(os.environ["IPA_SIZE"])
           desc = (
-              f"观潮 v{ver} · 全面Bug修复与性能优化\n"
-              "1. 修复国家队 ETF 视图编译问题与首帧空闪烁，修复云端日更合并被本地时间覆盖阻断的 Bug，新增 3MB 快照专用超时会话。\n"
-              "2. 离线库热更新新增 EdgeOne 国内加速镜像兜底（保留精确字节数与 SHA-256 校验），移除更新中心主线程同步 SQLite 查询。\n"
-              "3. 修复个股详情页切换标的残留、持仓账本北京时间与调低股数当日盈亏缩放，并发化龙虎榜/大宗交易请求并优化高频格式化。\n"
+              f"观潮 v{ver} · 液态玻璃改版\n"
+              "1. iOS 26 使用原生液态玻璃，旧系统保留轻薄材质，支持降低透明度与增强对比度。\n"
+              "2. 六个主页使用系统工具栏，更新悬浮底栏、搜索框、弹窗和预警提示。\n"
+              "3. 简化卡片边框和分段控件，设置页可预览并调整内容面板底色。\n"
               "4. 覆盖安装前请先在 App 内导出持仓、预警和自选备份。"
           )
           source = {
@@ -294,3 +302,47 @@ jobs:
             git pull --rebase --autostash origin main
             git push origin HEAD:main
           fi
+
+      - name: Refresh jsDelivr and check released IPA mirror
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, time, urllib.request
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          expected = json.loads(Path("appstore.json").read_bytes())["apps"][0]
+          def check(label, url, kind):
+              for attempt in range(4):
+                  try:
+                      headers = {"User-Agent": "GuanChao-Release"}
+                      if kind == "ipa":
+                          headers["Range"] = "bytes=0-15"
+                      with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15) as r:
+                          if kind == "ipa":
+                              if r.status not in (200, 206) or r.read(4) != b"PK\x03\x04":
+                                  raise ValueError("invalid IPA header")
+                              print(label, r.status, "ZIP OK", r.headers.get("Content-Range"))
+                          elif kind == "source":
+                              app = json.load(r)["apps"][0]
+                              if any(app[k] != expected[k] for k in ("version", "size", "downloadURL", "bundleIdentifier")):
+                                  raise ValueError("outdated source")
+                              print(label, r.status, app["version"], app["size"])
+                          else:
+                              print(label, r.status)
+                      return True
+                  except Exception as e:
+                      print(label, type(e).__name__, attempt + 1, flush=True)
+                      if attempt < 3:
+                          time.sleep(5)
+              return False
+
+          results = [check("purge " + path, f"https://purge.jsdelivr.net/gh/{repo}@main/{path}", "purge")
+                     for path in ("appstore.json", "db_manifest.json", "LiquidityRadar/Resources/baseline.json")]
+          results.append(check("RAW", f"https://raw.githubusercontent.com/{repo}/main/appstore.json", "source"))
+          results.append(check("CDN", f"https://cdn.jsdelivr.net/gh/{repo}@main/appstore.json", "source"))
+          results.append(check("EdgeOne", expected["downloadURL"], "ipa"))
+          if not all(results):
+              raise SystemExit("Check distribution manually")
+          PYEOF
