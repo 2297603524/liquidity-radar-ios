@@ -1536,6 +1536,34 @@ enum PlanCalendar {
 // Only for positive market prices. Never apply to rates, spreads, flows or earnings.
 enum MarketPriceGuard {
     static let mainlandIndices: Set<String> = ["sh000300", "sh000001", "sh000510", "bj899050", "sz399006", "sh000688", "sh000698", "sz399303", "sh000016", "sz399001", "sh000905", "sh000852", "sh000922", "sh000993", "sz399417", "sz399967", "sz399997", "sh000932", "sz399989", "sh000991", "sz399975"]
+    // The batch endpoint uses usNDX; the historical endpoint uses us.NDX.
+    static func quoteKey(_ symbol: String) -> String {
+        switch symbol.lowercased() {
+        case "us.ndx": return "usNDX"
+        case "us.inx": return "usINX"
+        case "us.dji": return "usDJI"
+        default: return symbol
+        }
+    }
+
+    static func matchesQuote(_ key: String, response: String) -> Bool {
+        let expected = String(key.dropFirst(2)).lowercased()
+        guard !expected.isEmpty else { return false }
+        let actual = response.lowercased()
+        if actual == expected { return true }
+        guard key.lowercased().hasPrefix("us") else { return false }
+        if ["ndx", "inx", "dji"].contains(expected) { return actual == "." + expected }
+        return ["oq", "n", "a"].contains { actual == expected + "." + $0 }
+    }
+
+    static func coherent(price: Double, previous: Double, change: Double, id: String) -> Bool {
+        guard price.isFinite, price > 0, previous.isFinite, previous >= 0,
+              change.isFinite, change > -100 else { return false }
+        if isIndex(id) && (previous == 0 || !accepts(price, relativeTo: previous, id: id)) { return false }
+        if previous == 0 { return true }
+        return abs((price / previous - 1) * 100 - change) <= 0.15
+    }
+
     static let indexQuotes = ["NDX":"nasdaq", "SPX":"usINX", "DJIA":"usDJI", "HSI":"hkHSI", "000300":"hs300"]
     static let core: [String: WritableKeyPath<MarketsPack, SeriesPack>] = [
         "nasdaq": \.nasdaq, "hs300": \.hs300, "gold": \.gold, "silver": \.silver,
@@ -1544,7 +1572,7 @@ enum MarketPriceGuard {
     ]
 
     static func isIndex(_ id: String) -> Bool {
-        ["nasdaq", "hs300", "usINX", "usDJI", "hkHSI", "hkHSTECH"].contains(id)
+        ["nasdaq", "hs300", "usndx", "usinx", "usdji", "hkhsi", "hkhstech"].contains(quoteKey(id).lowercased())
             || mainlandIndices.contains(id)
     }
 

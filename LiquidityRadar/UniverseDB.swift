@@ -203,6 +203,20 @@ final class UniverseDB {
     private func applyReadOnlyPragmas(to ptr: OpaquePointer?) {
         guard let ptr = ptr else { return }
         sqlite3_exec(ptr, "PRAGMA mmap_size = 67108864; PRAGMA cache_size = -16384; PRAGMA temp_store = MEMORY;", nil, nil, nil)
+        // Normalize conflicting snapshot changes before filtering and sorting, never edit the source.
+        sqlite3_exec(ptr, """
+        CREATE TEMP VIEW checked_stocks AS
+        SELECT symbol,code,name,price,
+               CASE WHEN prev_close>0 AND abs(pct-(price/prev_close-1)*100)>0.05
+                    THEN round((price/prev_close-1)*100,2) ELSE pct END AS pct,
+               open,high,low,prev_close,volume,amount_yi,turnover,pe,pb,mktcap_yi,nmc_yi
+        FROM main.stocks_cn
+        """, nil, nil, nil)
+        sqlite3_exec(ptr, """
+        CREATE TEMP VIEW checked_quant AS
+        SELECT f.code,f.symbol,f.name,f.industry,coalesce(s.price,f.price) AS price,coalesce(s.pct,f.pct) AS pct,f.mktcap_yi,f.pe,f.pb,f.ma20,f.ma60,f.ma250,f.ret5d,f.ret20d,f.ret60d,f.ret1y,f.rsi14,f.macd_hist,f.dd52w,f.vol_ratio_5d,f.ann_vol,f.sharpe,f.trend_state,f.roe_3y_avg,f.profit_accel,f.peg,f.div_years,f.ocf_to_profit,f.upside_pct,f.risk_flags,f.risk_summary,f.tech_score,f.fund_score,f.val_score,f.growth_score,f.chip_score,f.safety_score,f.composite_score,f.strategy_tags
+        FROM main.a_share_quant_factors f LEFT JOIN checked_stocks s ON s.symbol=f.symbol
+        """, nil, nil, nil)
     }
 
     private var hotDBURL: URL {
@@ -423,7 +437,7 @@ final class UniverseDB {
         func lookupBySymbol(_ sym: String) -> (Double, Double)? {
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare_v2(db, "SELECT price, pct FROM stocks_cn WHERE symbol = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { return nil }
+            guard sqlite3_prepare_v2(db, "SELECT price, pct FROM checked_stocks AS stocks_cn WHERE symbol = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { return nil }
             sqlite3_bind_text(stmt, 1, sym, -1, transient)
             if sqlite3_step(stmt) == SQLITE_ROW {
                 let p = sqlite3_column_double(stmt, 0)
@@ -443,7 +457,7 @@ final class UniverseDB {
         }
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, "SELECT price, pct FROM stocks_cn WHERE code = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { return nil }
+        guard sqlite3_prepare_v2(db, "SELECT price, pct FROM checked_stocks AS stocks_cn WHERE code = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { return nil }
         sqlite3_bind_text(stmt, 1, raw, -1, transient)
         if sqlite3_step(stmt) == SQLITE_ROW {
             let p = sqlite3_column_double(stmt, 0)
@@ -520,7 +534,7 @@ final class UniverseDB {
         case .turnoverDesc: orderBy = "turnover DESC"
         }
 
-        let sql = "SELECT symbol,code,name,price,pct,open,high,low,prev_close,volume,amount_yi,turnover,pe,pb,mktcap_yi,nmc_yi FROM stocks_cn WHERE \(clauses.joined(separator: " AND ")) ORDER BY \(orderBy) LIMIT \(limit)"
+        let sql = "SELECT symbol,code,name,price,pct,open,high,low,prev_close,volume,amount_yi,turnover,pe,pb,mktcap_yi,nmc_yi FROM checked_stocks AS stocks_cn WHERE \(clauses.joined(separator: " AND ")) ORDER BY \(orderBy) LIMIT \(limit)"
         var stmt: OpaquePointer?
         var out: [CNStockItem] = []
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
@@ -629,7 +643,7 @@ final class UniverseDB {
     func fetchKlineBars(symbol: String, limit: Int = 2500) -> [OHLCVBar] {
         lock.lock(); defer { lock.unlock() }
         guard let db = db else { return [] }
-        let sql = "SELECT dt, open, high, low, close, volume FROM (SELECT dt, open, high, low, close, volume FROM kline_daily WHERE symbol = ? AND low > 0 AND high >= low AND open >= low AND open <= high AND close >= low AND close <= high ORDER BY dt DESC LIMIT ?) ORDER BY dt ASC"
+        let sql = "SELECT dt, open, high, low, close, volume FROM (SELECT dt, open, high, low, close, volume FROM kline_daily WHERE symbol = ? AND volume >= 0 AND dt <= date('now','+8 hours') AND low > 0 AND high >= low AND open >= low AND open <= high AND close >= low AND close <= high ORDER BY dt DESC LIMIT ?) ORDER BY dt ASC"
         var stmt: OpaquePointer?
         var out: [OHLCVBar] = []
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {

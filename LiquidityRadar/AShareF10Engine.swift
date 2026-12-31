@@ -571,7 +571,7 @@ extension UniverseDB {
                 let sym = colText(stmt, 5)
                 out.append(DividendEvent(
                     code: clean, symbol: sym.isEmpty ? symbolOrCode : sym, name: nm,
-                    reportDate: rd, noticeDate: "", recordDate: "", exDate: ex, payDate: ex,
+                    reportDate: rd, noticeDate: "", recordDate: "", exDate: ex, payDate: "",
                     progress: prog, planText: plan, pretaxCashPer10: nil, isETF: false, source: "离线库"
                 ))
             }
@@ -589,7 +589,7 @@ extension UniverseDB {
                 let plan = colText(stmt, 4)
                 out.append(DividendEvent(
                     code: clean, symbol: symbolOrCode, name: "",
-                    reportDate: rd, noticeDate: nd, recordDate: "", exDate: ex, payDate: ex,
+                    reportDate: rd, noticeDate: nd, recordDate: "", exDate: ex, payDate: "",
                     progress: prog, planText: plan, pretaxCashPer10: nil, isETF: false, source: "离线库"
                 ))
             }
@@ -1054,7 +1054,7 @@ enum AShareF10Engine {
                   let plan = r["IMPL_PLAN_PROFILE"] as? String, !plan.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             if !seen.insert(code).inserted { continue }
             let rd = String(((r["REPORT_DATE"] as? String) ?? "").prefix(10))
-            let ex = String(((r["EX_DIVIDEND_DATE"] as? String) ?? (r["PLAN_NOTICE_DATE"] as? String) ?? "").prefix(10))
+            let ex = String(((r["EX_DIVIDEND_DATE"] as? String) ?? "").prefix(10))
             out.append(AShareDividendItem(
                 id: "\(code)_\(rd)", symbol: cnSymbol(code), code: code, name: name,
                 reportDate: rd, exDate: ex, progress: (r["ASSIGN_PROGRESS"] as? String) ?? "", planText: String(plan.prefix(80))
@@ -1084,7 +1084,7 @@ enum AShareF10Engine {
             let quoted = batch.map { "\"\($0)\"" }.joined(separator: ",")
             let filterRaw = "(SECURITY_CODE in (\(quoted)))"
             guard let encodedFilter = filterRaw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { continue }
-            let url = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET&columns=SECURITY_CODE,SECURITY_NAME_ABBR,REPORT_DATE,PLAN_NOTICE_DATE,NOTICE_DATE,EQUITY_RECORD_DATE,EX_DIVIDEND_DATE,ASSIGN_PROGRESS,IMPL_PLAN_PROFILE,PRETAX_BONUS_RMB&filter=\(encodedFilter)&pageSize=200&sortColumns=EX_DIVIDEND_DATE,REPORT_DATE&sortTypes=-1,-1"
+            let url = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET&columns=ALL&filter=\(encodedFilter)&pageSize=200&sortColumns=EX_DIVIDEND_DATE,REPORT_DATE&sortTypes=-1,-1"
             guard let root = await fetchJSON(url, referer: "https://data.eastmoney.com/"),
                   let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] else { continue }
             for r in rows {
@@ -1092,6 +1092,9 @@ enum AShareF10Engine {
                 let name = (r["SECURITY_NAME_ABBR"] as? String) ?? ""
                 let rd = String(((r["REPORT_DATE"] as? String) ?? "").prefix(10))
                 let nd = String(((r["NOTICE_DATE"] as? String) ?? (r["PLAN_NOTICE_DATE"] as? String) ?? "").prefix(10))
+                let payment = ["CASH_DIVIDEND_DATE", "CASH_DIVIDEND_PAYMENT_DATE", "DIVIDEND_PAY_DATE"]
+                    .compactMap { r[$0] as? String }.map { String($0.prefix(10)) }
+                    .first(where: LedgerCashEntry.validDay) ?? ""
                 let recDate = String(((r["EQUITY_RECORD_DATE"] as? String) ?? "").prefix(10))
                 let exDate = String(((r["EX_DIVIDEND_DATE"] as? String) ?? "").prefix(10))
                 let prog = (r["ASSIGN_PROGRESS"] as? String) ?? ""
@@ -1101,7 +1104,7 @@ enum AShareF10Engine {
                 guard !plan.isEmpty || pretaxOpt != nil else { continue }
                 all.append(DividendEvent(
                     code: code, symbol: cnSymbol(code), name: name,
-                    reportDate: rd, noticeDate: nd, recordDate: recDate, exDate: exDate, payDate: exDate,
+                    reportDate: rd, noticeDate: nd, recordDate: recDate, exDate: exDate, payDate: payment,
                     progress: prog, planText: plan.isEmpty ? "10派\(String(format: "%.4f", pretaxVal))元(含税)" : String(plan.prefix(80)),
                     pretaxCashPer10: pretaxOpt, isETF: false, source: "东财实时"
                 ))
@@ -1234,7 +1237,7 @@ enum AShareF10Engine {
             return DividendEvent(
                 code: code, symbol: item.symbol, name: item.name,
                 reportDate: item.reportDate, noticeDate: "", recordDate: "",
-                exDate: ex, payDate: ex, progress: item.progress, planText: item.planText,
+                exDate: ex, payDate: "", progress: item.progress, planText: item.planText,
                 pretaxCashPer10: nil, isETF: false, source: "榜单实时"
             )
         }
@@ -1264,7 +1267,7 @@ enum AShareF10Engine {
             return DividendEvent(
                 code: code, symbol: item.symbol, name: item.name,
                 reportDate: item.reportDate, noticeDate: "", recordDate: "",
-                exDate: ex, payDate: ex, progress: item.progress, planText: item.planText,
+                exDate: ex, payDate: "", progress: item.progress, planText: item.planText,
                 pretaxCashPer10: nil, isETF: false, source: "榜单实时"
             )
         }

@@ -92,6 +92,38 @@ private func verifyLedgerCash() {
     precondition(okEval.matches.count == 1 && okEval.matches[0].payoutCents == 20860)
     if case .readyToPost = okEval.matches[0].status {} else { fatalError("Expected readyToPost") }
 
+    guard let scheduled = okEval.matches.first?.entry else { fatalError("Missing scheduled credit") }
+    let scheduledAccount = LedgerAccount(entries: [scheduled], dismissedKeys: ["600036|2027-02-03"])
+    guard let restored = try? JSONDecoder().decode(LedgerAccount.self, from: JSONEncoder().encode(scheduledAccount)) else { fatalError("Backup failed") }
+    precondition(restored.dismissedKeys == scheduledAccount.dismissedKeys)
+    precondition(restored.entries.first?.entitlementDay == ev.recordDate)
+    precondition(LedgerCashEntry.shareText(0.125) == "0.125" && LedgerCashEntry.shareText(100) == "100")
+    precondition(!LedgerAccount(entries: [scheduled, scheduled]).valid(on: "2027-01-05"))
+    for (day, revoke) in [("2027-01-04", true), ("2027-01-05", false)] {
+        let sale = AutoDividendCalculator.evaluate(positions: [], account: restored, events: [], today: day, taxRatePct: 0, dismissedKeys: [])
+        precondition(sale.stalePendingIds == (revoke ? [scheduled.id] : []))
+    }
+    func plan(_ pay: String, _ progress: String) -> DividendEvent {
+        DividendEvent(code: ev.code, symbol: ev.symbol, name: ev.name,
+                      reportDate: ev.reportDate, noticeDate: ev.noticeDate, recordDate: ev.recordDate,
+                      exDate: ev.exDate, payDate: pay, progress: progress,
+                      planText: ev.planText, pretaxCashPer10: ev.pretaxCashPer10, isETF: false, source: ev.source)
+    }
+    precondition(!plan("", "实施").isActionable && !plan("2027-01-03", "实施").isActionable)
+    precondition(!DividendPlanParser.isActionableProgress("取消", isETF: true))
+    let later = plan("2027-01-08", "实施")
+    let pending = AutoDividendCalculator.evaluate(positions: [pos], account: LedgerAccount(), events: [later], today: "2027-01-03", taxRatePct: 0, dismissedKeys: [])
+    guard let futureEntry = pending.matches.first?.entry else { fatalError("Missing pending credit") }
+    let sold = AutoDividendCalculator.evaluate(positions: [], account: LedgerAccount(entries: [futureEntry]), events: [], today: "2027-01-06", taxRatePct: 0, dismissedKeys: [])
+    precondition(sold.stalePendingIds.isEmpty)
+    for pair in [[ev, plan("", "取消")], [plan("", "取消"), ev]] {
+        precondition(!AutoDividendCalculator.deduplicateEvents(pair).contains { $0.isActionable })
+    }
+
+    let canceled = AutoDividendCalculator.evaluate(positions: [pos], account: scheduledAccount,
+        events: [plan(ev.payDate, "取消")], today: "2026-12-31", taxRatePct: 0, dismissedKeys: [])
+    precondition(canceled.stalePendingIds == [scheduled.id])
+
     // 3. Buy after recordDate -> calculate using shares at recordDate (100, not 200)
     var afterTradeBook = LedgerAccount()
     afterTradeBook.trades = [PortfolioTradeRecord(date: "2027-01-05 10:00:00", symbol: "sh600036", name: "招商银行", market: "CN", isBuy: true, shares: 100, price: 41, feeCny: 0, fxRate: 1, realizedPnlCny: 0)]
@@ -105,6 +137,9 @@ private func verifyLedgerCash() {
     if case .updatePending(let eid, let oldC) = updEval.matches.first?.status {
         precondition(eid == "auto-1" && oldC == 10430 && updEval.matches[0].payoutCents == 20860)
     } else { fatalError("Expected updatePending") }
+
+    let migrated = AutoDividendCalculator.evaluate(positions: [pos], account: updBook, events: [later], today: "2027-01-06", taxRatePct: 0, dismissedKeys: [])
+    if case .alreadyRecorded = migrated.matches.first?.status {} else { fatalError("Duplicate legacy credit") }
 
     // 5. Cleared before exDate -> stalePendingIds
     let staleEval = AutoDividendCalculator.evaluate(positions: [], account: updBook, events: [ev], today: "2026-12-30", taxRatePct: 0, dismissedKeys: [])
@@ -403,6 +438,14 @@ func verifyDriverAttribution(baseline: V5Snapshot) {
 
 func verifyMarketPrices(_ baseline: V5Snapshot) {
     let guardrail = MarketPriceGuard.self
+    precondition(guardrail.quoteKey("us.NDX") == "usNDX")
+    precondition(guardrail.matchesQuote("usNDX", response: ".NDX"))
+    precondition(!guardrail.matchesQuote("usNDX", response: "NDX.OQ"))
+    precondition(guardrail.matchesQuote("usMSFT", response: "MSFT.OQ"))
+    precondition(!guardrail.matchesQuote("sh600036", response: "600000"))
+    precondition(!guardrail.coherent(price: 10, previous: 25000, change: -99.96, id: "us.NDX"))
+    precondition(!guardrail.coherent(price: 4.24, previous: 4.94, change: 10.13, id: "sz002528"))
+    precondition(guardrail.coherent(price: 101, previous: 100, change: 1, id: "sh600036"))
     for id in ["hs300","nasdaq","usINX","usDJI","hkHSI","hkHSTECH"] + Array(MarketPriceGuard.mainlandIndices) {
         precondition(!guardrail.accepts(10, relativeTo: 25000, id: id))
         precondition(!guardrail.accepts(2500000, relativeTo: 25000, id: id))
@@ -425,6 +468,10 @@ func verifyMarketPrices(_ baseline: V5Snapshot) {
         broken.markets.quotes[i].pct = -99.96
     }
     MarketPriceGuard.repair(&broken, against: baseline)
+    for (_, rows) in broken.ohlcv ?? [:] {
+        precondition(rows.allSatisfy { $0.low > 0 && $0.low <= min($0.open, $0.close)
+            && $0.high >= max($0.open, $0.close) && $0.volume >= 0 })
+    }
     precondition(broken.markets.nasdaq.series.last?.value == last.close)
     precondition(broken.markets.extraSeries?["nasdaq"] == nil)
     precondition(broken.ohlcv?["nasdaq"]?.last?.close == last.close)

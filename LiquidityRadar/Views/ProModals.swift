@@ -24,7 +24,11 @@ struct GlobalSearchSheet: View {
 
     @State private var query: String = ""
     @State private var selectedCategory: OmniSearchCategory = .all
-    @State private var results: [OmniSearchEntry] = []
+    @State private var resolvedQuery = ""
+    @State private var resolvedCategory: OmniSearchCategory = .all
+    @State private var resolvedEntries: [OmniSearchEntry] = []
+    private var searchReady: Bool { resolvedQuery == qTrim && resolvedCategory == selectedCategory }
+    private var results: [OmniSearchEntry] { searchReady ? resolvedEntries : [] }
     @State private var categoryCounts: [OmniSearchCategory: Int] = [:]
     @State private var searchHistory: [String] = []
     @State private var recentViewed: [RecentViewedTarget] = []
@@ -272,7 +276,7 @@ struct GlobalSearchSheet: View {
                     HStack(spacing: 6) {
                         ForEach(OmniSearchCategory.allCases) { cat in
                             let active = selectedCategory == cat
-                            let cnt = categoryCounts[cat] ?? 0
+                            let cnt = resolvedQuery == qTrim ? (categoryCounts[cat] ?? 0) : 0
                             let titleText = (!qTrim.isEmpty && cnt > 0) ? "\(cat.rawValue) \(cnt)" : cat.rawValue
                             Button {
                                 RadarHaptics.selection()
@@ -297,8 +301,8 @@ struct GlobalSearchSheet: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if qTrim.isEmpty {
                             emptyQueryDiscoveryView
-                        } else if isIndexing && results.isEmpty {
-                            RadarLoadingSkeletonView(rows: 4, message: "正在构建 8,700+ 全市场拼音索引…")
+                        } else if !searchReady || (isIndexing && results.isEmpty) {
+                            RadarLoadingSkeletonView(rows: 4, message: "正在搜索全市场…")
                         } else if results.isEmpty {
                             RadarEmptyStateView(
                                 icon: "magnifyingglass",
@@ -356,7 +360,8 @@ struct GlobalSearchSheet: View {
                 let cat = selectedCategory
                 guard !rawQ.isEmpty else {
                     isIndexing = false
-                    results = []
+                    resolvedQuery = ""
+                resolvedEntries = []
                     categoryCounts = [:]
                     return
                 }
@@ -370,7 +375,10 @@ struct GlobalSearchSheet: View {
                 let pack = await withTaskCancellationHandler(operation: { await worker.value },
                                                              onCancel: { worker.cancel() })
                 guard !Task.isCancelled else { return }
-                results = pack.entries
+                guard qTrim == rawQ, selectedCategory == cat else { return }
+            resolvedEntries = pack.entries
+            resolvedCategory = cat
+            resolvedQuery = rawQ
                 categoryCounts = pack.counts
                 isIndexing = false
                 let liveTargets = pack.entries.prefix(20).compactMap { entry -> (String, String)? in

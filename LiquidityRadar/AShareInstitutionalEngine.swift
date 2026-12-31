@@ -43,6 +43,8 @@ struct DBQualityAudit {
     let invalidCashflowRows: Int
     let marginLatestDate: String
     let remediatedAt: String
+    var conflictingPrices: Int = 0
+    var scanComplete: Bool = false
 }
 
 struct AShareOrgSurveyItem: Identifiable, Hashable, Codable {
@@ -682,7 +684,7 @@ extension UniverseDB {
         lock.lock(); defer { lock.unlock() }
         guard let db = db else { return nil }
         let code = cleanCode6(symbolOrCode)
-        let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM a_share_quant_factors WHERE code = ? LIMIT 1"
+        let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM checked_quant WHERE code = ? LIMIT 1"
         var stmt: OpaquePointer?
         var out: AShareQuantFactorItem? = nil
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
@@ -727,7 +729,7 @@ extension UniverseDB {
         default:         orderBy = "composite_score DESC, mktcap_yi DESC"
         }
 
-        let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM a_share_quant_factors WHERE \(clauses.joined(separator: " AND ")) ORDER BY \(orderBy) LIMIT \(limit)"
+        let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM checked_quant WHERE \(clauses.joined(separator: " AND ")) ORDER BY \(orderBy) LIMIT \(limit)"
         var stmt: OpaquePointer?
         var out: [AShareQuantFactorItem] = []
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
@@ -941,7 +943,7 @@ extension UniverseDB {
             case "mktcap":   orderBy = "mktcap_yi DESC"
             default:         orderBy = "composite_score DESC, mktcap_yi DESC"
             }
-            let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM a_share_quant_factors WHERE price > 0 AND industry IN (\(placeholders)) ORDER BY \(orderBy) LIMIT \(max(1, min(200, limit)))"
+            let sql = "SELECT code,symbol,name,industry,price,pct,mktcap_yi,pe,pb,ma20,ma60,ma250,ret5d,ret20d,ret60d,ret1y,rsi14,macd_hist,dd52w,vol_ratio_5d,ann_vol,sharpe,trend_state,roe_3y_avg,profit_accel,peg,div_years,ocf_to_profit,upside_pct,risk_flags,risk_summary,tech_score,fund_score,val_score,growth_score,chip_score,safety_score,composite_score,strategy_tags FROM checked_quant WHERE price > 0 AND industry IN (\(placeholders)) ORDER BY \(orderBy) LIMIT \(max(1, min(200, limit)))"
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
             var out: [AShareQuantFactorItem] = []
@@ -1068,10 +1070,11 @@ extension UniverseDB {
         }
         defer { sqlite3_close(conn) }
 
+        var scanComplete = true
         func scalarInt(_ sql: String) -> Int {
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare_v2(conn, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
+            guard sqlite3_prepare_v2(conn, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { scanComplete = false; return 0 }
             return Int(sqlite3_column_int(stmt, 0))
         }
         func scalarText(_ sql: String) -> String {
@@ -1080,13 +1083,14 @@ extension UniverseDB {
             guard sqlite3_prepare_v2(conn, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return "" }
             return colText(stmt, 0)
         }
-        let today = FastDateFmt.ymd()
+        let today = FastDateFmt.ymdShanghai()
         let totalCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds")
         let validCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds WHERE conv_price > 0.01 AND conv_value > 0.01 AND double_low < 900")
         let expiredCB = scalarInt("SELECT COUNT(*) FROM a_share_cbonds WHERE expire_date != '' AND expire_date < '\(today)'")
         let totalInst = scalarInt("SELECT COUNT(*) FROM a_share_inst_holdings")
         let fabInst = scalarInt("SELECT COUNT(*) FROM a_share_inst_holdings WHERE ABS(float_ratio_pct - 8.5) < 0.001")
-        let anomKline = scalarInt("SELECT COUNT(*) FROM kline_daily WHERE open < low OR open > high OR close < low OR close > high OR low <= 0 OR high < low")
+        let anomKline = scalarInt("SELECT COUNT(*) FROM kline_daily WHERE open < low OR open > high OR close < low OR close > high OR low <= 0 OR high < low OR volume < 0 OR dt > date('now','+8 hours')")
+        let conflicts = scalarInt("SELECT COUNT(*) FROM stocks_cn WHERE prev_close>0 AND abs(pct-(price/prev_close-1)*100)>0.05")
         let riskUncov = scalarInt("SELECT COUNT(*) FROM a_share_quant_factors WHERE risk_summary = '' OR risk_summary LIKE '%未覆盖%' OR risk_summary LIKE '%待补充%' OR risk_summary LIKE '%待核查%'")
         let totalQuant = scalarInt("SELECT COUNT(*) FROM a_share_quant_factors")
         let badCF = scalarInt("SELECT COUNT(*) FROM a_share_cashflow_quality WHERE (ocf_per_share < 0 AND ABS(ocf_to_profit - 120) < 0.1) OR (ocf_per_share = 0 AND ABS(ocf_to_profit + 40) < 0.1)")
@@ -1096,10 +1100,11 @@ extension UniverseDB {
             totalCBonds: totalCB, validCBonds: validCB, expiredCBonds: expiredCB,
             totalInstRows: totalInst, fabricatedInstRows: fabInst, anomalousKlineBars: anomKline,
             riskCoveredStocks: max(0, totalQuant - riskUncov), riskUncoveredStocks: riskUncov,
-            invalidCashflowRows: badCF, marginLatestDate: marginDt, remediatedAt: remAt
+            invalidCashflowRows: badCF, marginLatestDate: marginDt, remediatedAt: remAt,
+            conflictingPrices: conflicts, scanComplete: scanComplete && totalQuant > 0
         )
         lock.lock()
-        if currentDatabasePath == dbPath {
+        if currentDatabasePath == dbPath && result.scanComplete {
             cachedQualityAudit = result
         }
         lock.unlock()

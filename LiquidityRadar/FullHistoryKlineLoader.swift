@@ -268,7 +268,7 @@ final class FullHistoryKlineLoader {
         var map: [String: OHLCVBar] = [:]
         map.reserveCapacity(max(a.count, b.count))
         func valid(_ b: OHLCVBar) -> Bool {
-            b.low > 0 && b.high.isFinite && b.open >= b.low && b.open <= b.high
+            b.volume.isFinite && b.volume >= 0 && b.low > 0 && b.high.isFinite && b.open >= b.low && b.open <= b.high
                 && b.close >= b.low && b.close <= b.high
         }
         for item in a where valid(item) { map[item.dateStr] = item }

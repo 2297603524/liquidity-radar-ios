@@ -169,7 +169,17 @@ def main():
                     ok += 1
                     buf.extend(bars)
                     last = bars[-1]
-                    prev_c = bars[-2][5] if len(bars) >= 2 and bars[-2][5] > 0 else last[2]
+                    # A one-bar response contains today's open, not yesterday's close.
+                    if len(bars) > 1:
+                        prev_c = bars[-2][5]
+                    else:
+                        prior_row = cur.execute("""SELECT close FROM kline_daily
+                            WHERE symbol=? AND dt<? AND low>0 AND low<=min(open,close)
+                              AND high>=max(open,close) AND volume>=0 ORDER BY dt DESC LIMIT 1""",
+                            (last[0], last[1])).fetchone()
+                        if not prior_row:
+                            continue
+                        prev_c = prior_row[0]
                     pct = round((last[5] / prev_c - 1.0) * 100.0, 2) if prev_c > 0 else 0.0
                     if last[0] in fund_set:
                         fund_px_updates.append((last[5], pct, last[0]))

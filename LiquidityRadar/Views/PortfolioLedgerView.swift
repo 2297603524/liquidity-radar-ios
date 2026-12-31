@@ -97,19 +97,15 @@ final class PortfolioLedgerStore: ObservableObject {
     }
 
     func dismissedDividendKeys() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: dismissedDividendsKey) ?? [])
+        account.dismissedKeys ?? Set(UserDefaults.standard.stringArray(forKey: dismissedDividendsKey) ?? [])
     }
 
     private func markDividendDismissed(_ dividendKey: String) {
-        var keys = dismissedDividendKeys()
-        keys.insert(dividendKey)
-        UserDefaults.standard.set(Array(keys), forKey: dismissedDividendsKey)
+        account.dismissedKeys = dismissedDividendKeys().union([dividendKey])
     }
 
     private func clearDividendDismissed(_ dividendKey: String) {
-        var keys = dismissedDividendKeys()
-        guard keys.remove(dividendKey) != nil else { return }
-        UserDefaults.standard.set(Array(keys), forKey: dismissedDividendsKey)
+        account.dismissedKeys = dismissedDividendKeys().subtracting([dividendKey])
     }
 
     func refreshDay() {
@@ -135,11 +131,8 @@ final class PortfolioLedgerStore: ObservableObject {
         guard [.deposit, .withdrawal, .dividend].contains(entry.kind) else { return fail("请在持仓中记录交易") }
         if let error = account.problem(with: entry, today: Self.todayStr()) { return fail(error) }
         account.entries.append(entry)
-        guard save() else { return false }
-        if entry.kind == .dividend {
-            clearDividendDismissed(entry.dividendKey)
-        }
-        return true
+        if entry.kind == .dividend { clearDividendDismissed(entry.dividendKey) }
+        return save()
     }
 
     func cancelDividend(id: String) -> Bool {
@@ -148,14 +141,13 @@ final class PortfolioLedgerStore: ObservableObject {
         }) else { return fail("仅可取消尚未到账的分红") }
         let removedKey = account.entries[index].dividendKey
         account.entries.remove(at: index)
-        guard save() else { return false }
         markDividendDismissed(removedKey)
-        return true
+        return save()
     }
 
     func revokeAutoDividend(id: String) -> Bool {
         guard let index = account.entries.firstIndex(where: {
-            $0.id == id && $0.kind == .dividend && $0.note.hasPrefix(AutoDividendCalculator.autoNotePrefix)
+            $0.id == id && $0.isAutomaticDividend
         }) else { return fail("仅可撤销自动同步的分红记录") }
         let target = account.entries[index]
         var testAccount = account
@@ -164,9 +156,8 @@ final class PortfolioLedgerStore: ObservableObject {
             return fail("该笔分红资金已使用，无法撤销")
         }
         account.entries.remove(at: index)
-        guard save() else { return false }
         markDividendDismissed(target.dividendKey)
-        return true
+        return save()
     }
 
     @discardableResult
@@ -205,7 +196,8 @@ final class PortfolioLedgerStore: ObservableObject {
                     day: newEntry.day,
                     cents: newEntry.cents,
                     symbol: newEntry.symbol,
-                    note: newEntry.note
+                    note: newEntry.note, entitlementDay: newEntry.entitlementDay,
+                    automatic: true, throughRecordDay: newEntry.throughRecordDay
                 )
                 updated += 1
             case .readyToPost:
@@ -221,11 +213,8 @@ final class PortfolioLedgerStore: ObservableObject {
         }
 
         if added + updated + removed > 0 {
-            if save() {
-                for key in clearedKeys {
-                    clearDividendDismissed(key)
-                }
-            } else {
+            for key in clearedKeys { clearDividendDismissed(key) }
+            if !save() {
                 added = 0
                 updated = 0
                 removed = 0
@@ -244,16 +233,17 @@ final class PortfolioLedgerStore: ObservableObject {
         return AutoDividendSyncResult(added: added, updated: updated, removed: removed, matchedCount: latestDividendMatches.count)
     }
 
+    private var dividendRequest = 0
+
     func syncDividendsFromData(
         boardDividends: [AShareDividendItem],
         taxRatePct: Double,
         ignoreDismissed: Bool = false
     ) async -> AutoDividendSyncResult {
-        guard !isSyncingDividends else {
-            return AutoDividendSyncResult(added: 0, updated: 0, removed: 0, matchedCount: latestDividendMatches.count)
-        }
+        dividendRequest &+= 1
+        let request = dividendRequest
         isSyncingDividends = true
-        defer { isSyncingDividends = false }
+        defer { if request == dividendRequest { isSyncingDividends = false } }
 
         let currentPositions = positions
         if currentPositions.isEmpty {
@@ -263,6 +253,9 @@ final class PortfolioLedgerStore: ObservableObject {
             for: currentPositions,
             boardDividends: boardDividends
         )
+        guard !Task.isCancelled, request == dividendRequest, positions == currentPositions else {
+            return AutoDividendSyncResult(added: 0, updated: 0, removed: 0, matchedCount: latestDividendMatches.count)
+        }
         return applyAutoDividends(events: events, taxRatePct: taxRatePct, ignoreDismissed: ignoreDismissed)
     }
 
@@ -299,6 +292,7 @@ final class PortfolioLedgerStore: ObservableObject {
         if let vault, let snapshot = vault.ledgerAccount {
             positions = vault.positions
             account = snapshot
+            if account.dismissedKeys == nil { account.dismissedKeys = dismissedDividendKeys() }
             checkpoint()
             return
         }
@@ -324,6 +318,7 @@ final class PortfolioLedgerStore: ObservableObject {
             return fail("账本未能写入，已撤销本次修改。请检查存储空间和备份。")
         }
         failure = ""
+        if let keys = account.dismissedKeys { UserDefaults.standard.set(Array(keys), forKey: dismissedDividendsKey) }
         checkpoint()
         if let data = try? JSONEncoder().encode(positions) {
             UserDefaults.standard.set(data, forKey: key)
@@ -337,7 +332,12 @@ final class PortfolioLedgerStore: ObservableObject {
     func replaceAll(_ newPositions: [PortfolioPosition], account snapshot: LedgerAccount? = nil) -> Bool {
         positions = newPositions
         if let snapshot { account = snapshot }
-        return save()
+        guard save() else { return false }
+        dividendRequest &+= 1
+        isSyncingDividends = false
+        latestDividendMatches = []
+        lastDividendSyncAt = ""
+        return true
     }
 
     func quickAdd(symbol: String, name: String, market: String, cost: Double, shares: Double, note: String = "",
@@ -348,11 +348,11 @@ final class PortfolioLedgerStore: ObservableObject {
             guard !positions.contains(where: { $0.symbol.caseInsensitiveCompare(symbol) == .orderedSame })
             else { return fail("已存在该持仓，请在调仓中修改期初数据") }
             positions.insert(PortfolioPosition(symbol: symbol, name: name, market: market, shares: shares,
-                costPrice: cost, note: note, updatedAt: UserDataVault.isoNow(), entryFxRate: fxRate), at: 0)
+                costPrice: cost, note: note, updatedAt: FastDateFmt.ymdHmsShanghai(), openedDate: Self.todayStr(), entryFxRate: fxRate), at: 0)
             return save()
         }
-        let now = UserDataVault.isoNow()
-        let today = Self.todayStr()
+        let now = FastDateFmt.ymdHmsShanghai()
+        let today = String(now.prefix(10))
         let useFx = fxRate
         guard settle(symbol: symbol, name: name, isBuy: true, shares: shares, price: cost,
                      fee: feeCny, rate: useFx, day: today) else { return false }
@@ -414,8 +414,8 @@ final class PortfolioLedgerStore: ObservableObject {
     func adjustPosition(id: String, isBuy: Bool, deltaShares: Double, tradePrice: Double, feeCny: Double = 0, fxRate: Double = 1.0) -> Bool {
         guard let idx = positions.firstIndex(where: { $0.id == id }), deltaShares > 0 else { return fail("请核对持仓和交易数量") }
         let old = positions[idx]
-        let now = UserDataVault.isoNow()
-        let today = Self.todayStr()
+        let now = FastDateFmt.ymdHmsShanghai()
+        let today = String(now.prefix(10))
         guard isBuy || deltaShares <= old.shares else { return fail("卖出数量超过当前持仓") }
         let useFx = fxRate
         guard settle(symbol: old.symbol, name: old.name, isBuy: isBuy, shares: deltaShares, price: tradePrice,
@@ -457,6 +457,15 @@ final class PortfolioLedgerStore: ObservableObject {
             let rem = old.shares - soldShares
             if rem <= 0 {
                 positions.remove(at: idx)
+                // Settle eligibility with the sale even when the automatic refresh is disabled.
+                if let code = DividendPlanParser.normalizedCNCode(old.symbol),
+                   !positions.contains(where: { DividendPlanParser.normalizedCNCode($0.symbol) == code }) {
+                    account.entries.removeAll { entry in
+                        guard entry.isAutomaticDividend, entry.day > today, let cutoff = entry.entitlementDay,
+                              DividendPlanParser.normalizedCNCode(entry.symbol) == code else { return false }
+                        return today < cutoff || (today == cutoff && entry.throughRecordDay == true)
+                    }
+                }
             } else {
                 positions[idx].shares = rem
                 // 按比例扣减当日买入份额，防止减仓后当日盈亏失真
@@ -553,11 +562,11 @@ struct PortfolioLedgerView: View {
             let pts = store.series(for: s.id)
             if let px = pts.last?.value, px > 0 {
                 let pc = pts.count >= 2 ? pts[pts.count - 2].value : px
-                return (px, pts.dayPct ?? 0, pc, .live)
+                return (px, pts.dayPct ?? 0, pc, pts.last?.dateStr == ledger.valueDay ? .live : .offline)
             }
         }
         if let cached = dbPriceCache[pos.symbol], cached.price > 0 {
-            let pc = cached.pct != 0 ? (cached.price / (1.0 + cached.pct / 100.0)) : cached.price
+            let pc = cached.pct > -100 && cached.pct != 0 ? (cached.price / (1.0 + cached.pct / 100.0)) : cached.price
             return (cached.price, cached.pct, pc, .offline)
         }
         // 缺失行情时严禁伪装成现价盈利/持平，显式标记 missing
@@ -579,8 +588,8 @@ struct PortfolioLedgerView: View {
         return nil
     }
 
-    private func syncHeldDividends(notify: Bool) async {
-        guard autoDividendEnabled else { return }
+    private func syncHeldDividends(notify: Bool, requested: Bool = true) async {
+        guard requested, autoDividendEnabled else { return }
         let res = await ledger.syncDividendsFromData(
             boardDividends: store.boards[4]?.rowsDividends ?? [],
             taxRatePct: dividendTaxRate
@@ -595,11 +604,11 @@ struct PortfolioLedgerView: View {
         }
     }
 
-    private func refreshAllHoldings(force: Bool) async {
+    private func refreshAllHoldings(force: Bool, includeDividends: Bool = true) async {
         isRefreshingLive = true
         async let dbTask: Void = reloadDBPrices()
         async let hkdTask = fetchRealHkdCnyRate()
-        async let divTask: Void = syncHeldDividends(notify: true)
+        async let divTask: Void = syncHeldDividends(notify: true, requested: includeDividends)
         let targets = ledger.positions.map { ($0.symbol, $0.market) }
         if !targets.isEmpty {
             await store.refreshLiveBatchQuotes(symbols: targets, force: force)
@@ -920,9 +929,9 @@ struct PortfolioLedgerView: View {
                 .liquidGlassSheetBackdrop()
         }
         .marketTask(id: ledger.positions.map(\.symbol)) {
-            await refreshAllHoldings(force: true)
+            await refreshAllHoldings(force: true, includeDividends: false)
         }
-        .task(id: ledger.positions.map { "\($0.symbol):\($0.shares)" }.joined(separator: ",") + "|\(autoDividendEnabled)|\(dividendTaxRate)") {
+        .marketTask(id: ledger.positions.map { "\($0.symbol):\($0.shares)" }.joined(separator: ",") + "|\(autoDividendEnabled)|\(dividendTaxRate)") {
             await syncHeldDividends(notify: true)
         }
     }
@@ -962,7 +971,7 @@ struct PortfolioLedgerView: View {
                                     Text(tr.note).font(.system(size: 9.5)).foregroundStyle(theme.inkSecondary)
                                 }
                             }
-                            Text("\(Fmt.num(tr.shares, digits: 0))股 @ \(Fmt.num(tr.price, digits: 3)) · 汇率 \(Fmt.num(tr.fxRate, digits: 3)) · 费 ¥\(Fmt.num(tr.feeCny, digits: 1))")
+                            Text("\(LedgerCashEntry.shareText(tr.shares))股 @ \(Fmt.num(tr.price, digits: 3)) · 汇率 \(Fmt.num(tr.fxRate, digits: 3)) · 费 ¥\(Fmt.num(tr.feeCny, digits: 2))")
                                 .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
                         Spacer()
@@ -997,7 +1006,7 @@ struct PortfolioLedgerView: View {
                 Button {
                     router.push(.universeStockDetail(
                         symbol: row.pos.symbol, title: row.pos.name,
-                        subtitle: "\(row.pos.market) · 持仓 \(Fmt.num(row.pos.shares, digits: 0)) 股 · 成本 \(row.currency)\(Fmt.num(row.pos.costPrice, digits: digits))",
+                        subtitle: "\(row.pos.market) · 持仓 \(LedgerCashEntry.shareText(row.pos.shares)) 股 · 成本 \(row.currency)\(Fmt.num(row.pos.costPrice, digits: digits))",
                         market: row.pos.market, currency: row.currency, price: row.quoteState == .missing ? 0 : row.px, pct: row.pct
                     ))
                 } label: {
@@ -1011,7 +1020,7 @@ struct PortfolioLedgerView: View {
                             Text("仓位 \(Fmt.num(weightPct, digits: 1))%")
                                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         }
-                        Text("\(row.pos.symbol) · \(Fmt.num(row.pos.shares, digits: 0))股 · 成本 \(row.currency)\(Fmt.num(row.pos.costPrice, digits: digits)) → \(row.quoteState == .missing ? "暂无行情" : "\(row.currency)\(Fmt.num(row.px, digits: digits))")")
+                        Text("\(row.pos.symbol) · \(LedgerCashEntry.shareText(row.pos.shares))股 · 成本 \(row.currency)\(Fmt.num(row.pos.costPrice, digits: digits)) → \(row.quoteState == .missing ? "暂无行情" : "\(row.currency)\(Fmt.num(row.px, digits: digits))")")
                             .font(.system(size: 10.8, design: .monospaced)).foregroundStyle(theme.inkMuted)
                     }
                     .contentShape(Rectangle())

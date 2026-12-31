@@ -101,7 +101,8 @@ struct AccountSheet: View {
     @State private var pendingRevoke: LedgerCashEntry?
     @State private var events: [DividendEvent] = []
     @State private var isLoadingEvents = false
-    @State private var skipNextAutoFill = false
+    @State private var selectedPlan = false
+    @State private var suggestedAmount = ""
     @State private var syncHint = ""
     @State private var submitted = false
     @AppStorage("lr.account.autoDividend") private var autoDividendEnabled = true
@@ -129,17 +130,46 @@ struct AccountSheet: View {
         return cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 
+    private func selectSymbol(_ next: String) {
+        if PinyinHelper.normalized(next).uppercased() != code {
+            input = ""
+            note = ""
+            error = ""
+            payment = Date()
+            selectedPlan = false
+            suggestedAmount = ""
+            events = []
+        }
+        symbol = next
+    }
+
     private func applyEventToForm(_ ev: DividendEvent, sharesOverride: Double? = nil) {
-        if let dt = shanghaiDate(from: ev.effectivePayDay) {
-            payment = dt
+        guard ev.isActionable, let dt = shanghaiDate(from: ev.payDate) else { return }
+        selectedPlan = true
+        payment = dt
+        error = ""
+        note = String("按方案核对 · \(ev.planText) · \(ev.source)".prefix(160))
+        input = ""
+        var eligible = sharesOverride ?? 0
+        if sharesOverride == nil, let position = heldPosition {
+            let start = AutoDividendCalculator.effectiveStartDay(for: position, today: ledger.valueDay)
+            let canUse = LedgerCashEntry.validDay(ev.recordDate) ? start <= ev.recordDate : start < ev.exDate
+            if canUse {
+                eligible = AutoDividendCalculator.eligibleShares(for: position, recordDay: ev.recordDate,
+                    exDay: ev.exDate, trades: ledger.trades)
+            }
         }
-        note = String("自动按数据 · \(ev.planText) · \(ev.source)".prefix(160))
-        let useShares = sharesOverride ?? heldPosition?.shares ?? 0
-        if useShares > 0,
-           let cps = ev.cashPerShare,
-           let cents = AutoDividendCalculator.payoutCents(shares: useShares, cashPerShare: cps, taxRatePct: dividendTaxRate, isETF: ev.isETF) {
-            input = String(format: "%.2f", Double(cents) / 100.0)
+        if eligible > 0, let cps = ev.cashPerShare,
+           let cents = AutoDividendCalculator.payoutCents(shares: eligible, cashPerShare: cps,
+                                                          taxRatePct: dividendTaxRate, isETF: ev.isETF) {
+            input = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), Double(cents) / 100)
         }
+        suggestedAmount = input
+    }
+
+    private func isRecorded(_ status: AutoDividendMatch.Status) -> Bool {
+        if case .alreadyRecorded = status { return true }
+        return false
     }
 
     private func matchStatusLabel(_ status: AutoDividendMatch.Status) -> (String, Color) {
@@ -227,6 +257,12 @@ struct AccountSheet: View {
                 Text("参考税后 (10%)").tag(10.0)
                 Text("短期扣税 (20%)").tag(20.0)
             }
+            .onChange(of: dividendTaxRate) { _ in
+                guard selectedPlan, !suggestedAmount.isEmpty, input == suggestedAmount else { return }
+                input = ""
+                suggestedAmount = ""
+                error = "税率已变，请重新选择分红方案或填写实际到账金额。"
+            }
             Button {
                 Task {
                     let res = await ledger.syncDividendsFromData(
@@ -271,12 +307,10 @@ struct AccountSheet: View {
                         Text("\(match.event.planText) · \(money(match.payoutCents))")
                             .font(.caption).foregroundStyle(theme.inkSecondary)
                         Spacer()
-                        if case .alreadyRecorded = match.status {
-                        } else {
+                        if !isRecorded(match.status), match.entry != nil, match.eligibleShares > 0 {
                             Button("填入") {
-                                skipNextAutoFill = true
-                                symbol = match.positionSymbol
-                                applyEventToForm(match.event, sharesOverride: match.eligibleShares > 0 ? match.eligibleShares : nil)
+                                selectSymbol(match.positionSymbol)
+                                applyEventToForm(match.event, sharesOverride: match.eligibleShares)
                             }
                             .font(.caption.bold())
                             .buttonStyle(.borderless)
@@ -287,25 +321,25 @@ struct AccountSheet: View {
         } header: {
             Text("自动分红同步")
         } footer: {
-            Text("A 股派息日通常全额入账（卖出时按持股期补扣红利税）；场内 ETF 免税。港美股暂需手动补录。")
+            Text("仅对已实施、有明确到账日且能核对持股的方案自动记账。金额按所选口径估算，请与券商流水核对。")
         }
 
         Section {
             if !ledger.positions.isEmpty {
                 Menu {
                     ForEach(ledger.positions) { p in
-                        Button("\(p.name) · \(p.symbol)") { symbol = p.symbol }
+                        Button("\(p.name) · \(p.symbol)") { selectSymbol(p.symbol) }
                     }
                 } label: { Label("从现有持仓选择", systemImage: "briefcase") }
             }
-            TextField("证券代码（已卖出也可填写）", text: $symbol)
+            TextField("证券代码（已卖出也可填写）", text: Binding(get: { symbol }, set: selectSymbol))
                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
             DatePicker("到账日（上海）", selection: $payment, displayedComponents: .date)
                 .environment(\.timeZone, TimeZone(identifier: "Asia/Shanghai") ?? .current)
         } header: {
             Text("单笔查看 / 补录")
         } footer: {
-            Text("选择代码后会自动拉取最新现金分红并填入日期与预计金额，您也可手动微调。同一代码同日合并登记。")
+            Text("未确认到账日的方案仅供参考。手动补录请填写实际到账日和税后金额，同一代码同日合并登记。")
         }
 
         Section {
@@ -317,10 +351,6 @@ struct AccountSheet: View {
             }
             ForEach(Array(events.prefix(5))) { item in
                 let cps = item.cashPerShare
-                let estCents: Int64? = {
-                    guard let sh = heldPosition?.shares, sh > 0, let cps else { return nil }
-                    return AutoDividendCalculator.payoutCents(shares: sh, cashPerShare: cps, taxRatePct: dividendTaxRate, isETF: item.isETF)
-                }()
                 Button {
                     applyEventToForm(item)
                 } label: {
@@ -328,27 +358,29 @@ struct AccountSheet: View {
                         HStack {
                             Text(item.planText).font(.subheadline.bold()).foregroundStyle(theme.ink)
                             Spacer()
-                            if let estCents {
-                                Text(money(estCents)).font(.caption.bold().monospacedDigit()).foregroundStyle(theme.accent)
+                            if let cps {
+                                Text("每份 ¥" + Fmt.num(cps, digits: 4)).font(.caption.bold().monospacedDigit()).foregroundStyle(theme.accent)
                             }
                         }
-                        Text("\(item.progress) · 登记 \(item.recordDate.isEmpty ? "—" : item.recordDate) · 除权 \(item.exDate.isEmpty ? "—" : item.exDate) · 到账 \(item.effectivePayDay.isEmpty ? "—" : item.effectivePayDay) · \(item.source)")
+                        Text("\(item.progress) · 登记 \(item.recordDate.isEmpty ? "—" : item.recordDate) · 除权 \(item.exDate.isEmpty ? "—" : item.exDate) · 到账 \(item.effectivePayDay.isEmpty ? "待核实" : item.effectivePayDay) · \(item.source)")
                             .font(.caption).foregroundStyle(theme.inkSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain)
+                .disabled(!item.isActionable)
             }
             if !isLoadingEvents && events.isEmpty {
                 Text(code.isEmpty ? "选择代码自动读取分红方案并填充" : "暂无匹配方案，可按券商流水登记。")
                     .foregroundStyle(theme.inkSecondary)
             }
-        } header: { Text("分红方案（点选自动填入）") }
+        } header: { Text("分红方案 · 可核实的方案可点选") }
           footer: { Text("A 股合并东财实时、榜单与离线双表；场内 ETF 拉取天天基金实时分红。") }
             .marketTask(id: "\(code)|\(dividendTaxRate)") {
                 isLoadingEvents = false
                 events = []
                 let key = code
+                let initialPayment = payment
                 guard let normCode = DividendPlanParser.normalizedCNCode(key) else { return }
                 isLoadingEvents = true
                 let isETF = (heldPosition?.market == "ETF") || normCode.hasPrefix("5") || normCode.hasPrefix("15") || normCode.hasPrefix("16")
@@ -366,9 +398,9 @@ struct AccountSheet: View {
                 }
                 isLoadingEvents = false
                 events = rows
-                if skipNextAutoFill {
-                    skipNextAutoFill = false
-                } else if let latest = rows.first(where: { $0.isActionable }) ?? rows.first(where: { $0.cashPerShare != nil && !$0.effectivePayDay.isEmpty }) {
+                // A late response must never overwrite the user's amount or date.
+                if !selectedPlan, input.isEmpty, note.isEmpty, payment == initialPayment,
+                   let latest = rows.first(where: { $0.isActionable }) {
                     applyEventToForm(latest)
                 }
             }
@@ -378,7 +410,7 @@ struct AccountSheet: View {
         guard !submitted, let signed else { return }
         let kind: LedgerCashEntry.Kind = action == .deposit ? .deposit : (action == .withdrawal ? .withdrawal : .dividend)
         let entry = LedgerCashEntry(kind: kind, day: kind == .dividend ? day : PortfolioLedgerStore.todayStr(),
-                                    cents: signed, symbol: kind == .dividend ? code : "", note: String(note.prefix(160)))
+                                    cents: signed, symbol: kind == .dividend ? code : "", note: String(note.prefix(160)), automatic: false)
         guard ledger.record(entry) else { error = ledger.failure; return }
         submitted = true
         RadarHaptics.medium()
@@ -407,7 +439,7 @@ struct AccountSheet: View {
                         .font(.caption).foregroundStyle(theme.inkSecondary)
                     if row.kind == .dividend && row.day > ledger.valueDay {
                         Button("待到账 · 取消预约") { pendingCancel = row }.buttonStyle(.borderless)
-                    } else if row.kind == .dividend && row.note.hasPrefix(AutoDividendCalculator.autoNotePrefix) {
+                    } else if row.isAutomaticDividend {
                         Button("撤销自动分红", role: .destructive) { pendingRevoke = row }.buttonStyle(.borderless)
                     }
                 }

@@ -19,7 +19,7 @@ SELECT s.symbol,k.dt,k.close,k.high,k.low,k.volume
 FROM src.stocks_cn s CROSS JOIN src.kline_daily k
 WHERE k.symbol=s.symbol AND k.dt IN (
     SELECT dt FROM src.kline_daily WHERE symbol=s.symbol
-    AND dt<=date('now','+8 hours') AND close>0 AND high>=close AND low>0 AND low<=close
+    AND dt<=date('now','+8 hours') AND low>0 AND high>=max(open,close) AND low<=min(open,close) AND volume>=0
     ORDER BY dt DESC LIMIT 21
 );
 DROP TABLE IF EXISTS stock_window;
@@ -48,4 +48,4 @@ LEFT JOIN src.a_share_filing_history r ON r.code=s.code AND r.report_date=(
     SELECT MAX(report_date) FROM src.a_share_filing_history WHERE code=s.code
     AND report_date<=e.last_day AND available_date BETWEEN report_date AND e.last_day);
 DELETE FROM source_version;
-INSERT INTO source_version SELECT v FROM src.meta WHERE k='generated_at';
+INSERT INTO source_version SELECT v || ':ohlc2' FROM src.meta WHERE k='generated_at';

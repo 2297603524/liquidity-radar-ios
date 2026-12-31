@@ -36,7 +36,20 @@ struct LedgerCashEntry: Codable, Identifiable, Hashable {
     var symbol = ""
     var note = ""
 
+    // Optional metadata keeps old v14 backups readable.
+    var entitlementDay: String? = nil
+    var automatic: Bool? = nil
+    var throughRecordDay: Bool? = nil
+    var isAutomaticDividend: Bool {
+        kind == .dividend && (automatic ?? note.hasPrefix(AutoDividendCalculator.autoNotePrefix))
+    }
+
     static let maximum: Int64 = 100_000_000_000_000
+    static func shareText(_ shares: Double) -> String {
+        String(format: "%.8f", locale: Locale(identifier: "en_US_POSIX"), shares)
+            .replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
+    }
+
     static func amount(_ input: String) -> Int64? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count <= 16, text.range(of: #"^[0-9]+(\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,
@@ -92,6 +105,7 @@ struct LedgerCashSummary {
 
 struct LedgerAccount: Codable {
     var entries: [LedgerCashEntry] = []
+    var dismissedKeys: Set<String>? = nil
     var trades: [PortfolioTradeRecord] = []
 
     func summary(on day: String) -> LedgerCashSummary {
@@ -112,7 +126,8 @@ struct LedgerAccount: Codable {
     }
 
     func problem(with item: LedgerCashEntry, today: String) -> String? {
-        guard LedgerCashEntry.validDay(item.day), item.kind == .dividend || item.day == today,
+        guard !item.id.isEmpty, !entries.contains(where: { $0.id == item.id }),
+              LedgerCashEntry.validDay(item.day), item.kind == .dividend || item.day == today,
               (-LedgerCashEntry.maximum...LedgerCashEntry.maximum).contains(item.cents), item.cents != 0,
               (item.cents < 0) == (item.kind == .buy || item.kind == .withdrawal) else { return "金额或日期无效" }
         if item.kind == .dividend {
@@ -138,6 +153,9 @@ struct LedgerAccount: Codable {
                   (e.cents < 0) == (e.kind == .withdrawal || e.kind == .buy),
                   e.kind == .dividend || e.day <= today,
                   days.contains(e.day) || LedgerCashEntry.validDay(e.day) else { return false }
+            if let cutoff = e.entitlementDay {
+                guard e.kind == .dividend, LedgerCashEntry.validDay(cutoff), cutoff <= e.day else { return false }
+            }
             days.insert(e.day)
             if e.kind == .dividend || e.kind == .buy || e.kind == .sell {
                 guard !PinyinHelper.normalized(e.symbol).isEmpty else { return false }
@@ -152,7 +170,9 @@ struct LedgerAccount: Codable {
             if balance < 0 { return false }
         }
         return Set(trades.map(\.id)).count == trades.count && trades.allSatisfy {
-            !$0.id.isEmpty && !$0.symbol.isEmpty && $0.shares > 0 && $0.price > 0 && $0.feeCny >= 0 && $0.fxRate > 0
+            !$0.id.isEmpty && !$0.symbol.isEmpty && $0.shares > 0 && $0.shares <= 1e12 &&
+            $0.price > 0 && $0.price <= 1e12 && (0...1e12).contains($0.feeCny) && $0.fxRate > 0 &&
+            $0.fxRate <= 1e12 && LedgerCashEntry.validDay(String($0.date.prefix(10))) && String($0.date.prefix(10)) <= today
         }
     }
 }
@@ -176,7 +196,6 @@ struct DividendEvent: Identifiable, Hashable {
 
     var effectivePayDay: String {
         if LedgerCashEntry.validDay(payDate) { return payDate }
-        if LedgerCashEntry.validDay(exDate) { return exDate }
         return ""
     }
 
@@ -188,9 +207,19 @@ struct DividendEvent: Identifiable, Hashable {
         DividendPlanParser.parseCashPerShare(planText: planText, pretaxPer10: pretaxCashPer10, isETF: isETF)
     }
 
+    var canceled: Bool {
+        ["取消", "否决", "未通过", "停止", "不分配", "不派"].contains {
+            progress.contains($0) || planText.contains($0)
+        }
+    }
+
     var isActionable: Bool {
-        LedgerCashEntry.validDay(effectivePayDay) &&
-        cashPerShare != nil &&
+        guard !canceled, LedgerCashEntry.validDay(payDate) else { return false }
+        let hasRecord = LedgerCashEntry.validDay(recordDate)
+        let hasEx = LedgerCashEntry.validDay(exDate)
+        guard hasRecord || hasEx, !hasRecord || recordDate <= payDate,
+              !hasEx || exDate <= payDate, !(hasRecord && hasEx) || recordDate <= exDate else { return false }
+        return cashPerShare != nil &&
         DividendPlanParser.isActionableProgress(progress, isETF: isETF)
     }
 }
@@ -223,13 +252,13 @@ enum DividendPlanParser {
     }
 
     static func isActionableProgress(_ progress: String, isETF: Bool) -> Bool {
-        if isETF { return true }
-        let blocked = ["取消", "否决", "未通过", "停止", "不分配", "不派"]
+        let blocked = ["取消", "否决", "未通过", "停止", "不分配", "不派", "预披露", "预案", "未实施", "暂缓"]
         if blocked.contains(where: { progress.contains($0) }) { return false }
-        return progress.contains("实施") || progress.contains("派息")
+        return isETF || progress.contains("实施") || progress.contains("派息")
     }
 
     static func parseCashPerShare(planText: String, pretaxPer10: Double? = nil, isETF: Bool = false) -> Double? {
+        if ["美元", "港元", "港币", "取消", "不派", "不分配"].contains(where: { planText.contains($0) }) { return nil }
         if let p10 = pretaxPer10, p10 > 0, p10.isFinite {
             return p10 / 10.0
         }
@@ -354,7 +383,7 @@ enum AutoDividendCalculator {
     }
 
     static func payoutCents(shares: Double, cashPerShare: Double, taxRatePct: Double, isETF: Bool) -> Int64? {
-        guard shares > 0, cashPerShare > 0, shares.isFinite, cashPerShare.isFinite, shares <= 1e12, cashPerShare <= 1e12 else {
+        guard taxRatePct.isFinite, shares > 0, cashPerShare > 0, shares.isFinite, cashPerShare.isFinite, shares <= 1e12, cashPerShare <= 1e12 else {
             return nil
         }
         let effectiveTax = isETF ? 0.0 : min(max(taxRatePct, 0), 50)
@@ -385,11 +414,19 @@ enum AutoDividendCalculator {
         var bestByKey: [String: DividendEvent] = [:]
         for event in events {
             let pay = event.effectivePayDay
-            let key = pay.isEmpty ? "\(event.code)|\(event.reportDate)|\(event.noticeDate)" : "\(event.code)|\(pay)"
+            let key = LedgerCashEntry.validDay(event.exDate) ? "\(event.code)|ex|\(event.exDate)"
+                : (pay.isEmpty ? "\(event.code)|\(event.reportDate)|\(event.noticeDate)" : "\(event.code)|\(pay)")
             if let existing = bestByKey[key] {
                 let pNew = sourcePriority(event.source)
                 let pOld = sourcePriority(existing.source)
-                if pNew > pOld {
+                let canceled = ["暂缓", "未实施"]
+                let newBlocked = event.canceled || canceled.contains { event.progress.contains($0) || event.planText.contains($0) }
+                let oldBlocked = existing.canceled || canceled.contains { existing.progress.contains($0) || existing.planText.contains($0) }
+                if newBlocked != oldBlocked {
+                    if pNew > pOld || (newBlocked && pNew == pOld) { bestByKey[key] = event }
+                } else if event.isActionable != existing.isActionable {
+                    if event.isActionable { bestByKey[key] = event }
+                } else if pNew > pOld {
                     bestByKey[key] = event
                 } else if pNew == pOld {
                     let newScore = (LedgerCashEntry.validDay(event.recordDate) ? 2 : 0) + (event.pretaxCashPer10 != nil ? 1 : 0)
@@ -434,7 +471,7 @@ enum AutoDividendCalculator {
 
         var heldCodes = Set<String>()
         var matches: [AutoDividendMatch] = []
-        var evaluatedSharesByKey: [String: (eligible: Double, cutoffExDay: String)] = [:]
+        var evaluatedSharesByKey: [String: Double] = [:]
 
         for pos in positions {
             guard DividendPlanParser.isSupportedCNOrETF(market: pos.market, symbol: pos.symbol),
@@ -447,7 +484,7 @@ enum AutoDividendCalculator {
             for ev in codeEvents {
                 guard ev.isActionable, let cps = ev.cashPerShare else { continue }
                 let hasValidRecord = LedgerCashEntry.validDay(ev.recordDate)
-                let cutoffExDay = LedgerCashEntry.validDay(ev.exDate) ? ev.exDate : ev.effectivePayDay
+                let cutoffExDay = LedgerCashEntry.validDay(ev.exDate) ? ev.exDate : ev.recordDate
                 let dateEligible: Bool
                 if hasValidRecord {
                     dateEligible = startDay <= ev.recordDate
@@ -457,7 +494,7 @@ enum AutoDividendCalculator {
 
                 let eligShares = eligibleShares(for: pos, recordDay: ev.recordDate, exDay: ev.exDate, trades: account.trades)
                 let key = "\(code)|\(ev.effectivePayDay)"
-                evaluatedSharesByKey[key] = (dateEligible ? eligShares : 0, cutoffExDay)
+                evaluatedSharesByKey[key] = dateEligible ? eligShares : 0
 
                 if !dateEligible {
                     let refCents = payoutCents(shares: pos.shares, cashPerShare: cps, taxRatePct: taxRatePct, isETF: ev.isETF) ?? 0
@@ -501,16 +538,21 @@ enum AutoDividendCalculator {
                     day: ev.effectivePayDay,
                     cents: cents,
                     symbol: normSymbol,
-                    note: makeAutoNote(event: ev, shares: eligShares, taxRatePct: taxRatePct)
+                    note: makeAutoNote(event: ev, shares: eligShares, taxRatePct: taxRatePct),
+                    entitlementDay: hasValidRecord ? ev.recordDate : ev.exDate, automatic: true, throughRecordDay: hasValidRecord
                 )
 
                 let status: AutoDividendMatch.Status
                 if let existing = existingByKey[entry.dividendKey] {
-                    if existing.day > today && existing.note.hasPrefix(autoNotePrefix) && today < cutoffExDay && existing.cents != cents {
+                    if existing.day > today && existing.isAutomaticDividend && (hasValidRecord ? today <= ev.recordDate : today < cutoffExDay) && existing.cents != cents {
                         status = .updatePending(existingId: existing.id, oldCents: existing.cents)
                     } else {
                         status = .alreadyRecorded(existingId: existing.id)
                     }
+                } else if let legacy = existingByKey["\(code)|\(ev.exDate)"],
+                          legacy.automatic == nil, legacy.isAutomaticDividend {
+                    // Older ledgers sometimes used ex-date as payout date. Never silently credit twice.
+                    status = .alreadyRecorded(existingId: legacy.id)
                 } else if dismissedKeys.contains(entry.dividendKey) {
                     status = .dismissed
                 } else {
@@ -532,14 +574,29 @@ enum AutoDividendCalculator {
         }
 
         var stalePendingIds: [String] = []
-        for existing in account.entries where existing.kind == .dividend && existing.day > today && existing.note.hasPrefix(autoNotePrefix) {
+        for existing in account.entries where existing.kind == .dividend && existing.day > today && existing.isAutomaticDividend {
             guard let code = DividendPlanParser.normalizedCNCode(existing.symbol) else { continue }
+            // Only confirmed cancellation of a matching future automatic entry can remove it.
+            if eventsByCode[code]?.contains(where: {
+                $0.canceled && $0.effectivePayDay == existing.day && sourcePriority($0.source) >= 2
+            }) == true {
+                stalePendingIds.append(existing.id)
+                continue
+            }
+            // A sale after the record date does not forfeit a pending payout.
+            let known = eventsByCode[code]?.first { $0.effectivePayDay == existing.day && $0.isActionable }
+            let cutoff = existing.entitlementDay ?? known.map {
+                LedgerCashEntry.validDay($0.recordDate) ? $0.recordDate : $0.exDate
+            }
+            guard let cutoff, LedgerCashEntry.validDay(cutoff) else { continue }
+            let inclusive = existing.throughRecordDay ?? (known?.recordDate == cutoff)
+            guard today < cutoff || (today == cutoff && inclusive) else { continue }
             if !heldCodes.contains(code) {
                 stalePendingIds.append(existing.id)
                 continue
             }
             let key = existing.dividendKey
-            if let info = evaluatedSharesByKey[key], today < info.cutoffExDay, info.eligible <= 0 {
+            if let eligible = evaluatedSharesByKey[key], eligible <= 0 {
                 stalePendingIds.append(existing.id)
             }
         }
@@ -795,7 +852,7 @@ final class UserDataVault {
                   !payload.universalWatchlist.isEmpty || !payload.positions.isEmpty || !payload.alerts.isEmpty || !payload.dcaPlans.isEmpty ||
                     payload.ledgerAccount != nil || !payload.searchHistory.isEmpty || !payload.watchlistIds.isEmpty || !payload.executions.isEmpty || payload.monthlyDCALimit != nil || payload.themeRaw != nil ||
                     payload.intlColors != nil || payload.glassOpacity != nil,
-                  payload.positions.allSatisfy({ !$0.symbol.isEmpty && $0.shares > 0 && $0.costPrice >= 0 }),
+                  payload.positions.allSatisfy({ !$0.symbol.isEmpty && $0.shares > 0 && $0.shares <= 1e12 && (0...1e12).contains($0.costPrice) && (0...1e12).contains($0.entryFxRate) }),
                   payload.universalWatchlist.allSatisfy({ !$0.key.isEmpty }),
                   payload.alerts.allSatisfy({ !$0.assetId.isEmpty }),
                   Set(payload.positions.map(\.id)).count == payload.positions.count,

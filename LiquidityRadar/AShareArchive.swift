@@ -87,7 +87,7 @@ actor AShareArchive {
         defer { _ = run("DETACH DATABASE src") }
         let version = scalar("SELECT v FROM src.meta WHERE k='generated_at'")
         guard !version.isEmpty else { return false }
-        if version == scalar("SELECT version FROM source_version") { return true }
+        if version + ":ohlc2" == scalar("SELECT version FROM source_version") { return true }
         guard let url = Bundle.main.url(forResource: "AShareWindow", withExtension: "txt"),
               let sql = try? String(contentsOf: url, encoding: .utf8), run("BEGIN") else { return false }
         guard run(sql), scalar("SELECT COUNT(*) FROM stock_window") == scalar("SELECT COUNT(*) FROM src.stocks_cn"),
@@ -109,7 +109,7 @@ actor AShareArchive {
         defer { sqlite3_finalize(s) }
         guard sqlite3_prepare_v2(connection, sql, -1, &s, nil) == SQLITE_OK, run("BEGIN") else { return false }
         for (symbol, q) in values {
-            guard q.price.isFinite, q.price > 0, q.pct.isFinite, q.updatedAt.timeIntervalSinceNow <= 120 else { continue }
+            guard MarketPriceGuard.coherent(price: q.price, previous: q.prevClose, change: q.pct, id: symbol), q.updatedAt.timeIntervalSinceNow <= 120 else { continue }
             sqlite3_reset(s)
             sqlite3_bind_text(s, 1, symbol, -1, transient)
             sqlite3_bind_text(s, 2, q.shanghaiDay, -1, transient)
@@ -191,8 +191,11 @@ actor AShareArchive {
         sqlite3_bind_text(stmt, 1, symbol, -1, transient)
         var rows: [LiveQuotePatch] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            rows.append(LiveQuotePatch(price: sqlite3_column_double(stmt,1), pct: sqlite3_column_double(stmt,2),
-                prevClose: sqlite3_column_double(stmt,3), updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt,0))))
+            let quote = LiveQuotePatch(price: sqlite3_column_double(stmt,1), pct: sqlite3_column_double(stmt,2),
+                prevClose: sqlite3_column_double(stmt,3), updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt,0)))
+            if quote.updatedAt.timeIntervalSinceNow <= 120 && MarketPriceGuard.coherent(price: quote.price, previous: quote.prevClose, change: quote.pct, id: symbol) {
+                rows.append(quote)
+            }
         }
         return rows
     }
@@ -220,7 +223,10 @@ actor AShareArchive {
                 report: text(s,10), available: text(s,11), growth: number(12))
             result.day = max(result.day, day)
             if let stamp = number(13), let price = number(14), let pct = number(15) {
-                result.quotes[symbol] = LiveQuotePatch(price: price, pct: pct, prevClose: number(16) ?? 0, updatedAt: Date(timeIntervalSince1970: stamp))
+                let quote = LiveQuotePatch(price: price, pct: pct, prevClose: number(16) ?? 0, updatedAt: Date(timeIntervalSince1970: stamp))
+                guard quote.shanghaiDay == text(s,17), quote.updatedAt.timeIntervalSinceNow <= 120,
+                      MarketPriceGuard.coherent(price: price, previous: quote.prevClose, change: pct, id: symbol) else { continue }
+                result.quotes[symbol] = quote
                 let tradeDay = text(s,17)
                 if tradeDay > result.sourceDay {
                     result.sourceDay = tradeDay

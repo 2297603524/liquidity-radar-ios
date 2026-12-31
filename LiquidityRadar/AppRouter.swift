@@ -178,6 +178,7 @@ final class AppRouter: ObservableObject {
     var selectedTab: RootTab {
         get { tabState.selectedTab }
         set {
+            cancelPendingNavigation()
             if tabState.selectedTab != newValue {
                 tabState.selectedTab = newValue
             }
@@ -212,11 +213,17 @@ final class AppRouter: ObservableObject {
 
     var activeSheet: AppBottomSheet? {
         get { sheetState.activeSheet }
-        set { sheetState.activeSheet = newValue }
+        set {
+            if newValue != nil { cancelPendingNavigation() }
+            sheetState.activeSheet = newValue
+        }
     }
     var activeModal: AppFullModal? {
         get { sheetState.activeModal }
-        set { sheetState.activeModal = newValue }
+        set {
+            if newValue != nil { cancelPendingNavigation() }
+            sheetState.activeModal = newValue
+        }
     }
 
     func pathStore(for tab: RootTab) -> RouterNavPathStore {
@@ -254,7 +261,13 @@ final class AppRouter: ObservableObject {
         )
     }
 
+    private func cancelPendingNavigation() {
+        pendingRouteAfterDismiss = nil
+        pendingDismissToken &+= 1
+    }
+
     func push(_ route: AppRoute) {
+        cancelPendingNavigation()
         RadarHaptics.light()
         pathStore(for: selectedTab).path.append(route)
         syncDockHidden()
@@ -276,8 +289,11 @@ final class AppRouter: ObservableObject {
             if hadOverlay {
                 dismissOverlaysAndPush(route)
             } else {
+                let token = pendingDismissToken
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                    self?.push(route)
+                    guard let self, self.pendingDismissToken == token, self.selectedTab == tab,
+                          self.activeSheet == nil, self.activeModal == nil else { return }
+                    self.push(route)
                 }
             }
         } else {
@@ -310,6 +326,7 @@ final class AppRouter: ObservableObject {
 
     func popToRoot(tab: RootTab? = nil) {
         let target = tab ?? selectedTab
+        if target == selectedTab { cancelPendingNavigation() }
         let store = pathStore(for: target)
         if !store.path.isEmpty {
             store.path = NavigationPath()

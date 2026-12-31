@@ -35,15 +35,24 @@ struct WatchlistTabView: View {
     @Binding var activeSheet: ActiveProSheet?
 
     @State private var selectedFilter: String = "全部"
-    @State private var sortMode: Int = 0 // 0=自定义顺序, 1=涨幅↓, 2=跌幅↑, 3=按类别
+    @State private var watchQuery = ""
+    @AppStorage("watchlist.sort") private var sortMode: Int = 0 // 0=自定义顺序, 1=涨幅↓, 2=跌幅↑, 3=按类别
     @State private var showAddSheet: Bool = false
     @State private var isEditingOrder: Bool = false
     @State private var quantScores: [String: (score: Int, riskFlags: Int, industry: String, riskSummary: String)] = [:]
 
     private let filterTabs: [String] = ["全部", "A股", "ETF", "估值", "宏观", "全球", "板块"]
 
+    private var keyword: String { watchQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var filteredItems: [UniversalWatchItem] {
-        let base = selectedFilter == "全部" ? store.universalWatchlist : store.universalWatchlist.filter { $0.kind.shortLabel == selectedFilter }
+        let term = keyword
+        let base = store.universalWatchlist.filter { item in
+            guard selectedFilter == "全部" || item.kind.shortLabel == selectedFilter else { return false }
+            return term.isEmpty || [item.title, item.key, item.extraCode, item.subtitle].contains {
+                $0.localizedCaseInsensitiveContains(term)
+            }
+        }
         switch sortMode {
         case 1, 2:
             // 每只标的只解析一次涨跌幅。无数据项始终置后，相同涨幅沿用自选顺序。
@@ -216,7 +225,7 @@ struct WatchlistTabView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.up.arrow.down")
-                            Text(["默认排序", "涨幅优先", "跌幅优先", "分类排序"][sortMode])
+                            Text(["默认排序", "涨幅优先", "跌幅优先", "分类排序"][(0...3).contains(sortMode) ? sortMode : 0])
                         }
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(theme.inkSecondary)
@@ -253,17 +262,36 @@ struct WatchlistTabView: View {
                     .buttonStyle(ScalePressStyle())
                 }
 
-                // 自选列表主体
                 let rows = filteredItems
+                if !store.universalWatchlist.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                        TextField("筛选自选名称或代码", text: $watchQuery)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Text("\(rows.count) 项").monospacedDigit()
+                        if !watchQuery.isEmpty {
+                            Button { watchQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill").frame(width: 36, height: 40)
+                            }.accessibilityLabel("清空筛选")
+                        }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(theme.inkSecondary)
+                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(theme.cardSecondary))
+                }
                 if rows.isEmpty {
                     RadarEmptyStateView(
                         icon: "star.slash",
-                        title: selectedFilter == "全部" ? "自选池暂无标的" : "该分类下暂无自选",
+                        title: !keyword.isEmpty ? "未找到匹配的自选" : (selectedFilter == "全部" ? "自选池暂无标的" : "该分类下暂无自选"),
                         message: "按名称、拼音或代码搜索 A 股、ETF、估值指数、宏观指标、全球资产与行业。",
                         primaryTitle: "搜索添加自选标的",
                         primaryAction: { showAddSheet = true },
-                        secondaryTitle: selectedFilter == "全部" ? "恢复 12 项旗舰推荐" : nil,
-                        secondaryAction: selectedFilter == "全部" ? { store.restoreDefaultWatchlist() } : nil
+                        secondaryTitle: !keyword.isEmpty ? "清空筛选" : (selectedFilter == "全部" ? "恢复 12 项旗舰推荐" : nil),
+                        secondaryAction: (!keyword.isEmpty || selectedFilter == "全部") ? {
+                            if !keyword.isEmpty { watchQuery = "" } else { store.restoreDefaultWatchlist() }
+                        } : nil
                     )
                 } else {
                     LazyVStack(spacing: 0) {
@@ -416,7 +444,7 @@ struct WatchlistTabView: View {
                                     .background(Capsule().fill(theme.cardSecondary))
                             }
                         }
-                        Text(rowSubtitle(item, code6: code6))
+                        Text(quoteStamp(item) + rowSubtitle(item, code6: code6))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(theme.inkMuted)
                             .lineLimit(1)
@@ -467,6 +495,17 @@ struct WatchlistTabView: View {
                     Label("查看详情", systemImage: "chart.xyaxis.line")
                 }
             }
+        }
+    }
+
+    private func quoteStamp(_ item: UniversalWatchItem) -> String {
+        switch item.kind {
+        case .stock, .etf, .global:
+            if let quote = store.liveQuote(for: item.key) { return quote.shanghaiDay + " · " }
+            return dbPriceCache[item.id] == nil ? "" : "离线 · "
+        case .catalog:
+            return store.series(for: item.key).last.map { $0.dateStr + " · " } ?? ""
+        default: return ""
         }
     }
 

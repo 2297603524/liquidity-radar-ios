@@ -835,7 +835,8 @@ final class MarketStore: ObservableObject {
             if let eva = data?.eva,
                let item = eva.items.first(where: { $0.code.caseInsensitiveCompare(code) == .orderedSame }) {
                 let rep = ValuationDCAEngine.analyze(item: item, snapshot: data)
-                return (rep.temperature, item.pePct, rep.temperature, alertQuantCache[sym], nil, latestMarketBreadthMA20, QuoteClock.usable(eva.date, days: 7) && (item.pe > 0 || item.pb > 0), "估值温度", eva.date)
+                let observed = item.peAsOf.flatMap { $0.isEmpty ? nil : $0 } ?? eva.date
+                return (rep.temperature, item.pePct, rep.temperature, alertQuantCache[sym], nil, latestMarketBreadthMA20, QuoteClock.usable(observed, days: 7) && (item.pe > 0 || item.pb > 0), "估值温度", observed)
             }
             return (nil, nil, nil, nil, nil, latestMarketBreadthMA20, false, "估值缺失", "—")
         }
@@ -856,7 +857,7 @@ final class MarketStore: ObservableObject {
             return (nil, nil, nil, qScore, nil, latestMarketBreadthMA20, false, "待加载", "—")
         }
 
-        if let live = liveQuoteMap[sym], alert.market != "FUT", alert.market != "CRYPTO" {
+        if let live = currentQuote(for: sym), alert.market != "FUT", alert.market != "CRYPTO" {
             let age = now.timeIntervalSince(live.updatedAt)
             let delayed = alert.market == "US" || alert.market == "HK" || sym.hasPrefix("hk") || sym.hasPrefix("us") || sym == "nasdaq"
             let isFresh = age >= -120 && age <= (delayed ? 1200 : 300)
@@ -1191,6 +1192,7 @@ final class MarketStore: ObservableObject {
         accepted.reserveCapacity(merged.count)
         for (key, quote) in merged {
             if let current = next[key], current.updatedAt > quote.updatedAt { continue }
+            if let window = archive.windows[key], quote.shanghaiDay < window.day { continue }
             accepted[key] = quote
             if next[key] != quote {
                 next[key] = quote
@@ -1211,6 +1213,7 @@ final class MarketStore: ObservableObject {
         previous: [String: LiveQuotePatch], session: URLSession) async -> [String: LiveQuotePatch] {
         let now = Date()
         var txToOrig: [String: Set<String>] = [:]
+        var allKeys: [String] = []
         for (sym, mkt) in symbols {
             if Task.isCancelled { return [:] }
             if !force, let hit = previous[sym], now.timeIntervalSince(hit.updatedAt) < 30 { continue }
@@ -1218,11 +1221,11 @@ final class MarketStore: ObservableObject {
             if mkt == "US" && Self.catalogById[sym] == nil {
                 let ticker = sym.hasPrefix("us") ? String(sym.dropFirst(2)) : sym
                 guard !ticker.isEmpty, ticker.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else { continue }
-                tx = "us" + ticker.uppercased()
+                tx = MarketPriceGuard.quoteKey("us" + ticker.uppercased())
             } else if mkt == "HK" && sym.allSatisfy(\.isNumber) && (1...5).contains(sym.count) {
                 tx = "hk" + String(repeating: "0", count: 5 - sym.count) + sym
             } else if let mapped = FullHistoryKlineLoader.tencentSymbol(forCatalogId: sym) {
-                tx = mapped.sym
+                tx = MarketPriceGuard.quoteKey(mapped.sym)
             } else if (mkt == "CN" || mkt == "ETF") && sym.count == 6 && sym.allSatisfy(\.isNumber) {
                 let pfx = (sym.hasPrefix("6") || sym.hasPrefix("5")) ? "sh" : ((sym.hasPrefix("4") || sym.hasPrefix("8") || sym.hasPrefix("92")) ? "bj" : "sz")
                 tx = pfx + sym
@@ -1230,11 +1233,11 @@ final class MarketStore: ObservableObject {
                 tx = nil
             }
             if let t = tx, t.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) {
+                if txToOrig[t] == nil { allKeys.append(t) }
                 txToOrig[t, default: []].insert(sym)
             }
         }
         guard !txToOrig.isEmpty else { return [:] }
-        let allKeys = Array(txToOrig.keys)
         let batchSize = 50
         var batches: [[String]] = []
         var idx = 0
@@ -1258,7 +1261,7 @@ final class MarketStore: ObservableObject {
                     pending -= 1
                     if partial.isEmpty { emptyBatches += 1 }
                     out.merge(partial) { _, new in new }
-                    if emptyBatches >= 6 && out.isEmpty { break }
+                    if (emptyBatches >= 6 && out.isEmpty) || Date() >= deadline || Task.isCancelled { break }
                 }
                 pending += 1
                 group.addTask {
@@ -1280,14 +1283,14 @@ final class MarketStore: ObservableObject {
                                 let prevClose = Double(cols[4]) ?? 0
                                 let fallbackPct: Double? = prevClose > 0 ? (px / prevClose - 1.0) * 100.0 : nil
                                 let responseCode = String(cols[2]).lowercased()
-                                let expected = String(key.dropFirst(2))
-                                let sameSymbol = responseCode == expected || (key.hasPrefix("us") && responseCode.hasPrefix(expected + "."))
-                                guard sameSymbol, prevClose.isFinite, prevClose >= 0,
+                                let sameSymbol = MarketPriceGuard.matchesQuote(key, response: responseCode)
+                    guard sameSymbol, prevClose.isFinite, prevClose >= 0,
                                       let pctRaw = Double(cols[32]) ?? fallbackPct,
                                       (pctRaw * 100).isFinite,
                                       let stamp = QuoteClock.parse(String(cols[30]), us: key.hasPrefix("us")),
                                       stamp.timeIntervalSinceNow <= 120 else { continue }
                                 for orig in mapCopy[key] ?? [] {
+                            guard MarketPriceGuard.coherent(price: px, previous: prevClose, change: pctRaw, id: orig) else { continue }
                                     local[orig] = LiveQuotePatch(
                                         price: px,
                                         pct: (pctRaw * 100).rounded() / 100,
@@ -1595,9 +1598,11 @@ final class MarketStore: ObservableObject {
             return (shares, fundIDs, requests)
         }.value
         let shares = targets.0
-        var requests = targets.2
+        // Send visible holdings, enabled alerts and watchlist first, even on a slow connection.
+        var requests = PortfolioLedgerStore.shared.positions.map { ($0.symbol, $0.market) }
         requests += universalWatchlist.map { ($0.key, $0.market) }
         requests += alerts.filter(\.enabled).map { ($0.symbol.isEmpty ? $0.assetId : $0.symbol, $0.market) }
+        requests += targets.2
         let results = await requestBatchQuotes(symbols: requests, force: true, evaluateAlerts: false)
         let windows = archive.windows
         let accepted = await Task.detached(priority: .utility) {
@@ -2240,7 +2245,8 @@ final class MarketStore: ObservableObject {
                 let s = String(line)
                 for item in txKeys where s.contains(item.key) {
                     let cols = s.split(separator: "~", omittingEmptySubsequences: false)
-                    if cols.count > 32, let px = Double(cols[3]), let prev = Double(cols[4]), prev > 0,
+                    if cols.count > 32, MarketPriceGuard.matchesQuote(String(item.key.dropFirst(2).dropLast()), response: String(cols[2])),
+                       let px = Double(cols[3]), let prev = Double(cols[4]), prev > 0,
                        let pct = Double(cols[32]), abs((px / prev - 1) * 100 - pct) < 0.15,
                        MarketPriceGuard.accepts(px, relativeTo: prev, id: MarketPriceGuard.indexQuotes[item.code] ?? item.code) {
                         updates[item.code] = ((px * 100).rounded() / 100, (pct * 100).rounded() / 100)
@@ -2301,15 +2307,17 @@ final class MarketStore: ObservableObject {
             var turnover = 0.0
             var tradingDays = Set<String>()
             var idxRows: [BreadthIndexRow] = []
-            for line in txt.split(separator: "\n") {
+            for line in txt.split(whereSeparator: { $0.isNewline || $0 == ";" }) {
                 let s = String(line)
                 for m in meta where s.contains(m.key) {
                     let cols = s.split(separator: "~", omittingEmptySubsequences: false)
-                    if cols.count > 37, let px = Double(cols[3]), let pct = Double(cols[32]),
+                    if cols.count > 37, String(cols[2]) == m.code,
+                       let px = Double(cols[3]), let pct = Double(cols[32]), let previous = Double(cols[4]),
+                       MarketPriceGuard.coherent(price: px, previous: previous, change: pct, id: String(m.key.dropFirst(2).dropLast())),
                        let stamp = QuoteClock.parse(String(cols[30])), stamp.timeIntervalSinceNow <= 120 {
                         tradingDays.insert(FastDateFmt.ymdShanghai(stamp))
                         idxRows.append(BreadthIndexRow(code: m.code, name: m.name, price: px, pct: pct))
-                        if (m.code == "000001" || m.code == "399001"), let amtWan = Double(cols[37]) {
+                        if (m.code == "000001" || m.code == "399001"), let amtWan = Double(cols[37]), amtWan.isFinite, amtWan >= 0 {
                             turnover += amtWan / 10000.0
                         }
                     }

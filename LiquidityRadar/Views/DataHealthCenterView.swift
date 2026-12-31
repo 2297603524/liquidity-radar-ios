@@ -52,7 +52,7 @@ struct DataHealthCenterView: View {
                             HStack(spacing: 6) {
                                 if store.isSyncing { ProgressView().tint(theme.onAccent).scaleEffect(0.8) }
                                 else { Image(systemName: "bolt.fill") }
-                                Text(store.isSyncing ? "全量并发同步中…" : "一键全量闪电刷新")
+                                Text(store.isSyncing ? "正在更新…" : "刷新全部数据")
                                     .font(.system(size: 13.5, weight: .bold))
                             }
                             .foregroundStyle(theme.onAccent)
@@ -66,7 +66,7 @@ struct DataHealthCenterView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "arrow.triangle.2.circlepath")
-                                Text("刷盘口叠加").font(.system(size: 13, weight: .bold))
+                                Text("更新报价").font(.system(size: 13, weight: .bold))
                             }
                             .foregroundStyle(theme.ink)
                             .padding(.horizontal, 14).padding(.vertical, 11)
@@ -76,9 +76,11 @@ struct DataHealthCenterView: View {
                 }.radarCard(highlight: true)
 
                 // 真实数据质量审计卡（区别于连通状态）
-                if let qa = qualityAudit {
+                if let qa = qualityAudit, !qa.scanComplete {
+                    Text("离线库检查未完成，请刷新后重试。").font(.subheadline).foregroundStyle(theme.orange)
+                } else if let qa = qualityAudit {
                     VStack(alignment: .leading, spacing: 9) {
-                        SectionHeaderRow(title: "离线库数据质量真实体检", trailing: qa.remediatedAt.isEmpty ? "实时扫描" : "校准 \(qa.remediatedAt)")
+                        SectionHeaderRow(title: "离线数据检查", trailing: qa.remediatedAt.isEmpty ? "实时扫描" : "校准 \(qa.remediatedAt)")
                         qualityRow(
                             "可转债有效转股条款",
                             qa.validCBonds > 0 ? "\(qa.validCBonds)/\(qa.totalCBonds) 有效" : "离线缺转股价(\(qa.totalCBonds)只已隔离)",
@@ -88,9 +90,9 @@ struct DataHealthCenterView: View {
                         Divider().overlay(theme.hairline)
                         qualityRow(
                             "机构/北向重仓口径",
-                            qa.fabricatedInstRows == 0 ? "\(qa.totalInstRows) 条均真实披露" : "发现 \(qa.fabricatedInstRows) 条估算值",
+                            qa.fabricatedInstRows == 0 ? "\(qa.totalInstRows) 条未命中估算特征" : "发现 \(qa.fabricatedInstRows) 条待核实",
                             ok: qa.fabricatedInstRows == 0,
-                            note: "已移除市值×8%/固定8.5%估算项，独立展示北向持仓与研报覆盖"
+                            note: "筛查占流通股比例固定为 8.5% 的记录，披露情况仍需查阅原始报告。"
                         )
                         Divider().overlay(theme.hairline)
                         qualityRow(
@@ -103,15 +105,22 @@ struct DataHealthCenterView: View {
                         qualityRow(
                             "风险排雷四表覆盖率",
                             "已查 \(qa.riskCoveredStocks) · 未覆盖 \(qa.riskUncoveredStocks)",
-                            ok: true,
-                            note: "四表未覆盖个股已明确标注「待核查」，绝不误判为全绿无雷"
+                            ok: qa.riskUncoveredStocks == 0,
+                            note: "未覆盖的个股需另行核查，缺少风险数据不代表没有风险。"
                         )
                         Divider().overlay(theme.hairline)
                         qualityRow(
                             "历史 K 线 OHLC 异常拦截",
-                            qa.anomalousKlineBars == 0 ? "0 条异常" : "隔离 \(qa.anomalousKlineBars) 条高低价越界",
-                            ok: true,
-                            note: "读取与合并层已强制过滤 open/close 超出 [low, high] 的异常记录"
+                            qa.anomalousKlineBars == 0 ? "0 条异常" : "隔离 \(qa.anomalousKlineBars) 条异常",
+                            ok: qa.anomalousKlineBars == 0,
+                            note: "图表过滤高低价越界、负成交量和未来日期，原始记录保留。"
+                        )
+                        Divider().overlay(theme.hairline)
+                        qualityRow(
+                            "个股涨跌幅核对",
+                            qa.conflictingPrices == 0 ? "未发现差异" : "\(qa.conflictingPrices) 只需核实",
+                            ok: qa.conflictingPrices == 0,
+                            note: "与现价、昨收相差超过 0.05 个百分点时，离线榜单按库内价格重算。除权、复牌个股请核对交易所行情。"
                         )
                         Divider().overlay(theme.hairline)
                         qualityRow(
@@ -127,7 +136,7 @@ struct DataHealthCenterView: View {
                 if let d = store.data {
                     let fgSum = d.fearGreed.components.reduce(0.0) { $0 + $1.score * ($1.weight / 100.0) }
                     VStack(alignment: .leading, spacing: 9) {
-                        SectionHeaderRow(title: "各金融数据集独立日期审计", trailing: "拒绝单一时间掩盖")
+                        SectionHeaderRow(title: "各金融数据集独立日期审计", trailing: "按指标更新")
                         auditRow("恐贪指数（5因子加权复算）", "总分 \(Fmt.num(d.fearGreed.score, digits: 1)) / 复算 \(Fmt.num(fgSum, digits: 1))", d.fearGreed.label) { router.presentSheet(.drillDown(.fearGreed)) }
                         Divider().overlay(theme.hairline)
                         auditRow("GLI / CLI 流动性引擎", d.liquidityV2.gli.date, "端侧四维正交模型") { router.switchTabAndPush(.liquidity) }

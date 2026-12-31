@@ -9,7 +9,7 @@ struct OverviewView: View {
     @Binding var activeSheet: ActiveProSheet?
     @Binding var selectedTab: Int
 
-    @State private var boardTab: Int = 0 // 0=我的自选, 1=核心宏观, 2=估值洼地
+    @AppStorage("overview.boardTab") private var boardTab: Int = 0 // 0=我的自选, 1=核心宏观, 2=估值洼地
     @State private var watchOfflinePrices: [String: (price: Double, pct: Double)] = [:]
     @State private var latestRegime: AShareMarketRegimeDay? = nil
     @State private var hotDBVersion: String = ""
@@ -20,7 +20,7 @@ struct OverviewView: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         OverviewUpdateBanner()
-                        marketStatusRow
+                        TimelineView(.periodic(from: .now, by: 60)) { _ in marketStatusRow }
                         macroHeroCard(d)
                         OverviewDcaRegimeStrip(snapshot: d, latestRegime: latestRegime)
                         unifiedLaunchpadCard
@@ -118,7 +118,7 @@ struct OverviewView: View {
             Button { router.push(.dataHealthCenter) } label: {
                 HStack(spacing: 4) {
                     Circle().fill(syncColor).frame(width: 5.5, height: 5.5)
-                    Text(store.lastSyncText)
+                    Text(store.isSyncing ? "更新中…" : store.lastSyncText)
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(theme.inkMuted)
                     Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .semibold)).foregroundStyle(theme.inkMuted)
@@ -358,7 +358,7 @@ struct OverviewView: View {
                     }
                 } else if boardTab == 1 {
                     Button { router.push(.globalQuotesBoard(initialRegion: "全部")) } label: {
-                        Text("全球15盘口 ›").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.accent)
+                        Text("全球 \(d.markets.quotes.count) 盘 ›").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.accent)
                     }
                 } else {
                     Button { router.switchTabAndPush(.macro) } label: {
@@ -467,7 +467,7 @@ struct OverviewView: View {
                             .background(Capsule().fill(theme.accent.opacity(0.14)))
                         Text(item.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
                     }
-                    Text(item.subtitle.isEmpty ? item.key : item.subtitle)
+                    Text((live.map { $0.shanghaiDay + " · " } ?? (off != nil ? "离线 · " : "")) + (item.subtitle.isEmpty ? item.key : item.subtitle))
                         .font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
                 }
                 Spacer(minLength: 4)
@@ -516,14 +516,14 @@ struct OverviewView: View {
 
     private func appleStockRow(asset: AssetDestination) -> some View {
         let s = store.series(for: asset.id)
-        let pct = s.dayPct
+        let pct = asset.unit == "%" ? s.dayDelta : s.dayPct
         let dir = (pct ?? 0) > 0 ? 1 : ((pct ?? 0) < 0 ? -1 : 0)
         let col = theme.semanticColor(asset.accentHex)
         return Button { router.push(.assetDetail(id: asset.id)) } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2.5) {
                     Text(asset.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
-                    Text(String((s.last?.dateStr ?? "").suffix(5)) + " · " + asset.subtitle)
+                    Text((s.last?.dateStr ?? "暂无数据") + " · " + asset.subtitle)
                         .font(.system(size: 11)).foregroundStyle(theme.inkMuted).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -537,7 +537,7 @@ struct OverviewView: View {
                         .font(.system(size: 14, weight: .bold, design: .monospaced))
                         .monospacedDigit().foregroundStyle(theme.ink)
                     DeltaPill(
-                        text: asset.unit == "%" ? Fmt.signed(s.dayDelta, digits: 2) : (pct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—"),
+                        text: asset.unit == "%" ? Fmt.signed(s.dayDelta.map { $0 * 100 }, digits: 1, suffix: " bp") : (pct.map { Fmt.signed($0, digits: 2, suffix: "%") } ?? "—"),
                         direction: dir
                     )
                 }
