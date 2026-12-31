@@ -216,7 +216,7 @@ jobs:
         with:
           tag_name: v13.2.${{ github.run_number }}
           name: "观潮 v13.2.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
-          body: "观潮 v13.2.${{ github.run_number }} · 修复纳斯达克 100 历史序列与异常跳水，校验跨市场价格、K 线与缓存。IPA 未签名，覆盖安装前请先导出备份。"
+          body: "观潮 v13.2.${{ github.run_number }} · 修复搜索/弹窗跳转详情页名称空白与 iOS 26 工具栏按钮裁剪，详情页顶部卡片补全名称并改用稳定导航栏标题。IPA 未签名，覆盖安装前请先导出备份。"
           fail_on_unmatched_files: true
           files: |
             titan_universe.db.gz
@@ -240,10 +240,10 @@ jobs:
           iso = os.environ["ISO_DATE"]
           sz = int(os.environ["IPA_SIZE"])
           desc = (
-              f"观潮 v{ver} · 行情一致性修复\n"
-              "1. 纳斯达克 100 使用 NDX 历史收盘价，修正旧缓存。\n"
-              "2. 校验指数、外汇和商品行情，异常报价回退至已验证数据。\n"
-              "3. 修复美股指数日线请求，隔离历史图表旧缓存。\n"
+              f"观潮 v{ver} · 详情页名称与工具栏修复\n"
+              "1. 修复从搜索/弹窗关闭后立即跳转详情页时名称空白的问题。\n"
+              "2. 个股/ETF/资产/估值/板块详情页顶部卡片直接显示名称，并采用稳定内联导航标题。\n"
+              "3. 修复 iOS 26 液态玻璃工具栏按钮分组，恢复详情页右上角预警铃铛按钮。\n"
               "4. 覆盖安装前请先导出持仓、预警与自选备份。"
           )
           source = {

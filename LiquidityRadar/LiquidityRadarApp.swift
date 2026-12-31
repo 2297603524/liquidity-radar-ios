@@ -50,8 +50,6 @@ struct LiquidityRadarApp: App {
             } else if destination.market == "EVA" {
                 router.dismissOverlaysAndPush(.valuationDetail(code: destination.assetId.isEmpty ? destination.target : destination.assetId))
             } else {
-                router.activeSheet = nil
-                router.activeModal = nil
                 router.openSmartAsset(id: destination.target)
             }
         }

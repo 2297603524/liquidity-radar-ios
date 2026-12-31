@@ -27,7 +27,8 @@ struct RootTabView: View {
             followSystem: $followSystem,
             preferredLightRaw: $preferredLightRaw,
             preferredDarkRaw: $preferredDarkRaw,
-            compactDensity: $compactDensity
+            compactDensity: $compactDensity,
+            onOverlayDismiss: { router.flushPendingRouteAfterDismiss() }
         ) {
             ZStack(alignment: .bottom) {
                 // 6 个主 Tab 各自隔离观察自己的 RouterNavPathStore，
@@ -69,6 +70,7 @@ private struct RootSheetHost<Content: View>: View {
     @Binding var preferredLightRaw: String
     @Binding var preferredDarkRaw: String
     @Binding var compactDensity: Bool
+    let onOverlayDismiss: () -> Void
     let content: Content
 
     init(
@@ -80,6 +82,7 @@ private struct RootSheetHost<Content: View>: View {
         preferredLightRaw: Binding<String>,
         preferredDarkRaw: Binding<String>,
         compactDensity: Binding<Bool>,
+        onOverlayDismiss: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
         self.sheetState = sheetState
@@ -90,13 +93,14 @@ private struct RootSheetHost<Content: View>: View {
         self._preferredLightRaw = preferredLightRaw
         self._preferredDarkRaw = preferredDarkRaw
         self._compactDensity = compactDensity
+        self.onOverlayDismiss = onOverlayDismiss
         self.content = content()
     }
 
     var body: some View {
         content
             // 容器形态 2：统一可下滑 + 左边缘滑返回 Sheet（单状态枚举，彻底兼容 iOS 16）
-            .sheet(item: $sheetState.activeSheet) { sheet in
+            .sheet(item: $sheetState.activeSheet, onDismiss: onOverlayDismiss) { sheet in
                 Group {
                     switch sheet {
                     case .drillDown(let target):
@@ -144,7 +148,7 @@ private struct RootSheetHost<Content: View>: View {
                 }
             }
             // 容器形态 3：沉浸式全屏 K 线看盘（支持左滑返回 + 顶部下拉关闭）
-            .fullScreenCover(item: $sheetState.activeModal) { modal in
+            .fullScreenCover(item: $sheetState.activeModal, onDismiss: onOverlayDismiss) { modal in
                 Group {
                     switch modal {
                     case .fullscreenChart(let aid):
@@ -351,8 +355,6 @@ private struct RootAlertToastOverlay: View {
                     if mkt == "EVA" && !aid.isEmpty {
                         router.dismissOverlaysAndPush(.valuationDetail(code: aid))
                     } else {
-                        router.activeSheet = nil
-                        router.activeModal = nil
                         router.openSmartAsset(id: target)
                     }
                 } label: {

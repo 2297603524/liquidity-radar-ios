@@ -19,6 +19,11 @@ struct ValuationTemperatureHeroCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Text(report.item.name)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(theme.ink)
+                .lineLimit(2)
+
             // 顶部元数据标签行
             HStack(spacing: 6) {
                 Text(report.item.code)

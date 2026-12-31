@@ -91,6 +91,7 @@ struct GlobalSearchSheet: View {
     }
 
     private func openRecent(_ item: RecentViewedTarget) {
+        isSearchFocused = false
         RadarHaptics.light()
         switch OmniSearchKind(rawValue: item.kindRaw) ?? .stock {
         case .catalog:
@@ -151,6 +152,7 @@ struct GlobalSearchSheet: View {
     }
 
     private func openEntry(_ entry: OmniSearchEntry) {
+        isSearchFocused = false
         recordHistory(qTrim.isEmpty ? entry.name : qTrim)
         recordRecentViewed(entry)
         RadarHaptics.light()

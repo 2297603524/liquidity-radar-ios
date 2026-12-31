@@ -207,6 +207,8 @@ struct SectorDetailView: View {
                         }
                     }
 
+                    Text(sectorName).font(.system(size: 19, weight: .bold)).foregroundStyle(theme.ink).lineLimit(2)
+
                     if let r = r {
                         let col = r.netYi >= 0 ? theme.upRed : theme.downGreen
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -369,7 +371,7 @@ struct SectorDetailView: View {
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(sectorName)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .marketTask(id: memberSort) {
             let name = sectorName
             let sort = memberSort

@@ -161,7 +161,10 @@ struct AssetDetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text(dest.subtitle).font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.inkMuted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(dest.title).font(.system(size: 17, weight: .bold)).foregroundStyle(theme.ink).lineLimit(2)
+                            Text(dest.subtitle).font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.inkMuted)
+                        }
                         Spacer()
                         if let pct = series.dayPct {
                             let dir = pct > 0 ? 1 : (pct < 0 ? -1 : 0)
@@ -304,16 +307,15 @@ struct AssetDetailView: View {
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(dest.title)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .hidesFloatingDock(hidesDock)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                HStack(spacing: 12) {
-                    Button {
-                        RadarHaptics.light(); store.toggleWatchlist(dest.id)
-                    } label: { Image(systemName: isWatched ? "star.fill" : "star").foregroundStyle(isWatched ? theme.accent : theme.inkSecondary) }
-                    ShareLink(item: shareSummary) { Image(systemName: "square.and.arrow.up").foregroundStyle(theme.inkSecondary) }
-                }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button {
+                    RadarHaptics.light(); store.toggleWatchlist(dest.id)
+                } label: { Image(systemName: isWatched ? "star.fill" : "star").foregroundStyle(isWatched ? theme.accent : theme.inkSecondary) }
+                .accessibilityLabel(isWatched ? "移出自选" : "加入自选")
+                ShareLink(item: shareSummary) { Image(systemName: "square.and.arrow.up").foregroundStyle(theme.inkSecondary) }
             }
         }
         .marketTask(id: dest.id) {
@@ -438,6 +440,7 @@ struct EtfDetailView: View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
+                    Text(fund.name).font(.system(size: 18, weight: .bold)).foregroundStyle(theme.ink).lineLimit(2)
                     HStack {
                         Text("\(fund.code) · \(fund.cat)").font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(theme.inkMuted)
                         Spacer()
@@ -538,7 +541,7 @@ struct EtfDetailView: View {
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(fund.name)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .hidesFloatingDock(hidesDock)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -772,7 +775,7 @@ struct ValuationDetailView: View {
         }
         .background(AmbientCanvasBackground())
         .navigationTitle(item.name)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .hidesFloatingDock(hidesDock)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {

@@ -172,6 +172,9 @@ final class AppRouter: ObservableObject {
     let pathMarketsStore = RouterNavPathStore()
     let pathMacroStore = RouterNavPathStore()
 
+    private var pendingRouteAfterDismiss: AppRoute? = nil
+    private var pendingDismissToken: Int = 0
+
     var selectedTab: RootTab {
         get { tabState.selectedTab }
         set {
@@ -257,31 +260,51 @@ final class AppRouter: ObservableObject {
         syncDockHidden()
     }
 
+    func flushPendingRouteAfterDismiss() {
+        guard activeSheet == nil && activeModal == nil, let route = pendingRouteAfterDismiss else { return }
+        pendingRouteAfterDismiss = nil
+        pendingDismissToken &+= 1
+        push(route)
+    }
+
     /// 跨 Tab 直达多级页面（自动关闭当前弹窗/抽屉，切 Tab 后流畅推入目标页）
     func switchTabAndPush(_ tab: RootTab, _ route: AppRoute? = nil) {
-        activeSheet = nil
-        activeModal = nil
+        let hadOverlay = (activeSheet != nil || activeModal != nil)
         RadarHaptics.selection()
         selectedTab = tab
         if let route = route {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                self.push(route)
+            if hadOverlay {
+                dismissOverlaysAndPush(route)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.push(route)
+                }
             }
+        } else {
+            pendingRouteAfterDismiss = nil
+            pendingDismissToken &+= 1
+            activeSheet = nil
+            activeModal = nil
         }
     }
 
-    /// 关闭全屏弹窗或底部抽屉，并在当前 Tab 栈顶推入目标页面
+    /// 关闭全屏弹窗或底部抽屉，待系统 onDismiss 完成后在当前 Tab 栈顶推入目标页面
     func dismissOverlaysAndPush(_ route: AppRoute) {
-        let hadModal = (activeModal != nil)
-        let hadSheet = (activeSheet != nil)
-        activeSheet = nil
-        activeModal = nil
-        guard hadModal || hadSheet else {
+        let hadOverlay = (activeSheet != nil || activeModal != nil)
+        guard hadOverlay else {
+            pendingRouteAfterDismiss = nil
+            pendingDismissToken &+= 1
             push(route)
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (hadModal ? 0.18 : 0.08)) {
-            self.push(route)
+        pendingRouteAfterDismiss = route
+        pendingDismissToken &+= 1
+        let token = pendingDismissToken
+        activeSheet = nil
+        activeModal = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, self.pendingDismissToken == token else { return }
+            self.flushPendingRouteAfterDismiss()
         }
     }
 
@@ -320,7 +343,7 @@ final class AppRouter: ObservableObject {
     /// 根据资产 ID 智能路由（优先匹配 61 宏观/宽基，其次异步匹配 SQLite 全球旗舰/A股/场内ETF，绝不阻塞主线程）
     func openSmartAsset(id: String) {
         if MarketStore.catalogById[id] != nil {
-            push(.assetDetail(id: id))
+            dismissOverlaysAndPush(.assetDetail(id: id))
             return
         }
         let targetId = id
@@ -345,7 +368,7 @@ final class AppRouter: ObservableObject {
                 }
                 return .stockScreener(initialMode: 0, initialPreset: "成交活跃")
             }.value
-            self.push(route)
+            self.dismissOverlaysAndPush(route)
         }
     }
 }

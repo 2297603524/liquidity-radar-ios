@@ -722,6 +722,26 @@ struct UniverseStockDetailView: View {
         return isPrefix && market != "ETF" && market != "FUT"
     }
 
+    private var displayTitle: String {
+        title.isEmpty ? symbol : title
+    }
+
+    private var detailWatchItem: UniversalWatchItem {
+        let kind: WatchAssetKind = isCNStock ? .stock : (market == "ETF" ? .etf : .global)
+        let cleanCode = symbol.lowercased()
+            .replacingOccurrences(of: "sh", with: "")
+            .replacingOccurrences(of: "sz", with: "")
+            .replacingOccurrences(of: "bj", with: "")
+        return UniversalWatchItem(
+            kind: kind, key: symbol, title: displayTitle, subtitle: subtitle,
+            market: market, currency: currency, extraCode: cleanCode
+        )
+    }
+
+    private var detailShareText: String {
+        "【观潮】\(displayTitle) (\(symbol)) \(currency)\(Fmt.num(livePrice, digits: livePrice < 10 ? 3 : 2)) \(Fmt.signed(livePct, digits: 2, suffix: "%"))"
+    }
+
     @State private var detailRevision = 0
     @State private var loadedSymbol = ""
     @State private var recentQuotes: [LiveQuotePatch] = []
@@ -820,6 +840,10 @@ struct UniverseStockDetailView: View {
                 // 顶部价格与实时状态条
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 3) {
+                        Text(displayTitle)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(2)
                         HStack(spacing: 6) {
                             Text("\(currency)\(Fmt.num(livePrice, digits: livePrice < 10 ? 3 : 2))")
                                 .font(.system(size: 26, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
@@ -989,26 +1013,20 @@ struct UniverseStockDetailView: View {
             await reloadDetail()
         }
         .background(AmbientCanvasBackground())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle(displayTitle)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                let kind: WatchAssetKind = isCNStock ? .stock : (market == "ETF" ? .etf : .global)
-                let cleanCode = symbol.lowercased().replacingOccurrences(of: "sh", with: "").replacingOccurrences(of: "sz", with: "").replacingOccurrences(of: "bj", with: "")
-                HStack(spacing: 12) {
-                    Button {
-                        RadarHaptics.light()
-                        router.presentSheet(.createAlert(assetId: symbol))
-                    } label: {
-                        Image(systemName: "bell.badge.plus").foregroundStyle(theme.inkSecondary)
-                    }
-                    UniversalWatchStarButton(item: UniversalWatchItem(
-                        kind: kind, key: symbol, title: title, subtitle: subtitle,
-                        market: market, currency: currency, extraCode: cleanCode
-                    ))
-                    ShareLink(item: "【观潮】\(title) (\(symbol)) \(currency)\(Fmt.num(livePrice, digits: livePrice < 10 ? 3 : 2)) \(Fmt.signed(livePct, digits: 2, suffix: "%"))") {
-                        Image(systemName: "square.and.arrow.up").foregroundStyle(theme.inkSecondary)
-                    }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button {
+                    RadarHaptics.light()
+                    router.presentSheet(.createAlert(assetId: symbol))
+                } label: {
+                    Image(systemName: "bell.badge.plus").foregroundStyle(theme.inkSecondary)
+                }
+                .accessibilityLabel("设置预警")
+                UniversalWatchStarButton(item: detailWatchItem)
+                ShareLink(item: detailShareText) {
+                    Image(systemName: "square.and.arrow.up").foregroundStyle(theme.inkSecondary)
                 }
             }
         }
