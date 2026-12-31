@@ -399,3 +399,37 @@ func verifyDriverAttribution(baseline: V5Snapshot) {
     let unknownRep = AssetDriverEngine.analyze(codeOrId: "UNKNOWN_GLOBAL", name: "未知海外资产", snapshot: baseline)
     precondition(unknownRep.categoryLabel == "跨市场宏观指标")
 }
+
+
+func verifyMarketPrices(_ baseline: V5Snapshot) {
+    let guardrail = MarketPriceGuard.self
+    for id in ["hs300","nasdaq","usINX","usDJI","hkHSI","hkHSTECH"] + Array(MarketPriceGuard.mainlandIndices) {
+        precondition(!guardrail.accepts(10, relativeTo: 25000, id: id))
+        precondition(!guardrail.accepts(2500000, relativeTo: 25000, id: id))
+        precondition(guardrail.accepts(22000, relativeTo: 25000, id: id))
+    }
+    precondition(!guardrail.isIndex("sh600519"))
+    precondition(guardrail.accepts(6.66, relativeTo: 6.68, id: "usdcnh"))
+    precondition(!guardrail.accepts(666, relativeTo: 6.68, id: "usdcnh"))
+    let ndx = baseline.markets.nasdaq.series
+    let reference = Dictionary(ndx.map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, last in last })
+    guard let bars = baseline.ohlcv?["nasdaq"], let last = bars.last else { fatalError("NDX missing") }
+    precondition(bars.allSatisfy { reference[$0.dateStr] == $0.close })
+    var broken = baseline
+    let bad = TimePoint(dateStr: last.dateStr, value: 10)
+    broken.markets.nasdaq.series = [bad]
+    broken.markets.extraSeries?["nasdaq"] = SeriesPack(updated: last.dateStr, series: [bad])
+    broken.ohlcv?["nasdaq"] = [OHLCVBar(dateStr: last.dateStr, open: 10, high: 10, low: 10, close: 10, volume: 0)]
+    if let i = broken.markets.quotes.firstIndex(where: { $0.code == "NDX" }) {
+        broken.markets.quotes[i].price = 10
+        broken.markets.quotes[i].pct = -99.96
+    }
+    MarketPriceGuard.repair(&broken, against: baseline)
+    precondition(broken.markets.nasdaq.series.last?.value == last.close)
+    precondition(broken.markets.extraSeries?["nasdaq"] == nil)
+    precondition(broken.ohlcv?["nasdaq"]?.last?.close == last.close)
+    precondition(broken.markets.quotes.first(where: { $0.code == "NDX" })?.price == last.close)
+    precondition(broken.markets.nasdaq.series.dayPct == ndx.dayPct)
+    let invalid = OHLCVBar(dateStr: "2026-01-02", open: 20000, high: 20, low: 19, close: 20000, volume: 1)
+    precondition(guardrail.bars([invalid], id: "nasdaq", prior: [], today: "2026-01-02").isEmpty)
+}

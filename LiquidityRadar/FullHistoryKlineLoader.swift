@@ -142,7 +142,9 @@ final class FullHistoryKlineLoader {
 
     func loadFullHistory(symbol: String, market: String, existingBars: [OHLCVBar]) async -> FullKlineBundle {
         let low = symbol.lowercased()
-        let cacheKey = "v2-" + low
+        let indexID = ["us.ndx":"nasdaq", "us.inx":"usINX", "us.dji":"usDJI", "hkhsi":"hkHSI", "hkhstech":"hkHSTECH"][low]
+            ?? (MarketPriceGuard.mainlandIndices.contains(low) ? low : nil)
+        let cacheKey = (indexID == nil ? "v2-" : "v3-index-") + low
         if let hit = cached(cacheKey) ?? loadDiskCache(key: cacheKey) {
             remember(cacheKey, hit)
             if existingBars.isEmpty { return hit }
@@ -175,6 +177,11 @@ final class FullHistoryKlineLoader {
                     startYear: max(1990, min(firstYear, year)), endYear: year)
                 if !daily.isEmpty { break }
             }
+        }
+        if let id = indexID {
+            let today = FastDateFmt.ymdShanghai()
+            daily = MarketPriceGuard.bars(daily, id: id, prior: existingBars, today: today)
+            monthly = MarketPriceGuard.bars(monthly, id: id, prior: [], today: today)
         }
         let seed = FullKlineBundle(daily: [], weekly: [], monthly: monthly)
         let live = Self.combined(daily, with: seed)

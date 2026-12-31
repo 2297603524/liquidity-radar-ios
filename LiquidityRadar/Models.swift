@@ -1531,3 +1531,108 @@ enum PlanCalendar {
         return weights.map { $0 * net }
     }
 }
+
+
+// Only for positive market prices. Never apply to rates, spreads, flows or earnings.
+enum MarketPriceGuard {
+    static let mainlandIndices: Set<String> = ["sh000300", "sh000001", "sh000510", "bj899050", "sz399006", "sh000688", "sh000698", "sz399303", "sh000016", "sz399001", "sh000905", "sh000852", "sh000922", "sh000993", "sz399417", "sz399967", "sz399997", "sh000932", "sz399989", "sh000991", "sz399975"]
+    static let indexQuotes = ["NDX":"nasdaq", "SPX":"usINX", "DJIA":"usDJI", "HSI":"hkHSI", "000300":"hs300"]
+    static let core: [String: WritableKeyPath<MarketsPack, SeriesPack>] = [
+        "nasdaq": \.nasdaq, "hs300": \.hs300, "gold": \.gold, "silver": \.silver,
+        "copper": \.copper, "oil": \.oil, "dxy": \.dxy, "usdcnh": \.usdcnh,
+        "jpy": \.jpy, "btc": \.btc, "vix": \.vix, "hyg": \.hyg, "tlt": \.tlt
+    ]
+
+    static func isIndex(_ id: String) -> Bool {
+        ["nasdaq", "hs300", "usINX", "usDJI", "hkHSI", "hkHSTECH"].contains(id)
+            || mainlandIndices.contains(id)
+    }
+
+    static func accepts(_ value: Double, relativeTo prior: Double?, id: String) -> Bool {
+        guard value.isFinite, value > 0 else { return false }
+        if isIndex(id) && value < 100 { return false }
+        guard let prior, prior > 0 else { return true }
+        let ratio = value / prior
+        if isIndex(id) { return (0.65...1.35).contains(ratio) }
+        if ["usdcnh","dxy","jpy","eurusd","audusd","gbpusd"].contains(id) {
+            return (0.7...1.3).contains(ratio)
+        }
+        return (0.33...3.0).contains(ratio)
+    }
+
+    static func bars(_ input: [OHLCVBar], id: String, prior: [OHLCVBar], today: String) -> [OHLCVBar] {
+        let refs = Dictionary(prior.map { ($0.dateStr, $0.close) }, uniquingKeysWith: { _, last in last })
+        var result: [OHLCVBar] = []
+        for row in FullHistoryKlineLoader.mergeBars([], input) {
+            guard row.dateStr.count == 10, row.dateStr <= today, row.volume.isFinite, row.volume >= 0 else { continue }
+            let last = prior.last.flatMap { $0.dateStr < row.dateStr ? $0.close : nil }
+            let anchor = refs[row.dateStr] ?? result.last?.close ?? last
+            guard accepts(row.close, relativeTo: anchor, id: id),
+                  accepts(row.open, relativeTo: row.close, id: id),
+                  accepts(row.low, relativeTo: row.close, id: id),
+                  accepts(row.high, relativeTo: row.close, id: id) else { continue }
+            if isIndex(id), let ref = refs[row.dateStr], row.dateStr < today,
+               abs(row.close / ref - 1) > 0.02 { continue }
+            result.append(row)
+        }
+        return result
+    }
+
+    static func repair(_ snap: inout V5Snapshot, against base: V5Snapshot?) {
+        let today = FastDateFmt.ymdShanghai()
+        let ids = Set(core.keys).union(snap.markets.extraSeries?.keys.map { $0 } ?? [])
+        for id in ids {
+            func pack(_ markets: MarketsPack) -> SeriesPack? {
+                if let path = core[id] { return markets[keyPath: path] }
+                return markets.extraSeries?[id]
+            }
+            guard var current = pack(snap.markets) else { continue }
+            let reference = base.flatMap { pack($0.markets) }?.series ?? []
+            let previous = base?.ohlcv?[id] ?? []
+            let raw = snap.ohlcv?[id] ?? []
+            let valid = bars(raw, id: id, prior: previous, today: today)
+            let combined = FullHistoryKlineLoader.mergeBars(previous, valid)
+            if !raw.isEmpty || !previous.isEmpty { snap.ohlcv?[id] = Array(combined.suffix(550)) }
+            var values = Dictionary(reference.map { ($0.dateStr, $0.value) }, uniquingKeysWith: { _, v in v })
+            for point in current.series where point.dateStr <= today && point.dateStr.count == 10 {
+                if id == "nasdaq", let end = reference.last?.dateStr, point.dateStr <= end { continue }
+                if isIndex(id), let ref = values[point.dateStr], point.dateStr < today,
+                   abs(point.value / ref - 1) > 0.02 { continue }
+                if accepts(point.value, relativeTo: values[point.dateStr], id: id) {
+                    values[point.dateStr] = point.value
+                }
+            }
+            if isIndex(id) {
+                for row in combined { values[row.dateStr] = row.close }
+            }
+            var clean: [TimePoint] = []
+            for day in values.keys.sorted() {
+                guard let value = values[day], accepts(value, relativeTo: clean.last?.value, id: id) else { continue }
+                clean.append(TimePoint(dateStr: day, value: value))
+            }
+            current.series = Array(clean.suffix(max(1500, current.series.count)))
+            current.updated = clean.last?.dateStr ?? ""
+            if let path = core[id] {
+                snap.markets[keyPath: path] = current
+                snap.markets.extraSeries?.removeValue(forKey: id)
+            } else { snap.markets.extraSeries?[id] = current }
+        }
+        let old = base?.markets.quotes ?? []
+        snap.markets.quotes = snap.markets.quotes.compactMap { row in
+            let fallback = old.first { $0.code == row.code }
+            let id = indexQuotes[row.code] ?? row.code
+            let points = core[id].map { snap.markets[keyPath: $0].series } ?? snap.markets.extraSeries?[id]?.series
+            let anchor = points?.last?.value ?? fallback?.price
+            if !accepts(row.price, relativeTo: anchor, id: id) || !row.pct.isFinite || abs(row.pct) > 65 {
+                if let points, let latest = points.last, let pct = points.dayPct {
+                    var fixed = row
+                    fixed.price = latest.value
+                    fixed.pct = pct
+                    return fixed
+                }
+                return fallback
+            }
+            return row
+        }
+    }
+}

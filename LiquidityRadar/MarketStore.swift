@@ -129,7 +129,7 @@ final class MarketStore: ObservableObject {
     private let universalWatchlistKey = "lr.v11.universal.watchlist"
     private let alertsKey = "lr.v5.price.alerts"
     private let lastSyncEpochKey = "lr.v8.lastSyncEpoch"
-    private let lastMergedBuildKey = "lr.v13.lastMergedBuild"
+    private let lastMergedBuildKey = "lr.v14.checkedMarketBuild"
     private let syncPolicyKey = "lr.v5.syncPolicy"
     private let deliveredAlertsKey = "lr.v11.deliveredAlerts"
     private var initialLoadTask: Task<Void, Never>? = nil
@@ -252,6 +252,7 @@ final class MarketStore: ObservableObject {
                 .flatMap { try? JSONDecoder().decode(V5Snapshot.self, from: $0) }
 
             if var c = cached, skipBundledIfCachedValid {
+                MarketPriceGuard.repair(&c, against: nil)
                 Self.sanitizeAndMergeEva(&c.eva, fallback: nil)
                 _ = ValuationDCAEngine.analyzeAll(eva: c.eva, snapshot: c)
                 return (c, false)
@@ -280,7 +281,9 @@ final class MarketStore: ObservableObject {
                 merged = (bundled != nil)
             }
 
-            if let snap = resolved {
+            if var snap = resolved {
+                MarketPriceGuard.repair(&snap, against: bundled)
+                resolved = snap
                 _ = ValuationDCAEngine.analyzeAll(eva: snap.eva, snapshot: snap)
             }
             return (resolved, merged)
@@ -1679,7 +1682,7 @@ final class MarketStore: ObservableObject {
             group.addTask { await self.fetchSinaFx(sort: "10b_eur", name: "欧元/美元 EUR", symbol: "fx_seurusd", key: "eurusd") }
             group.addTask { await self.fetchSinaFx(sort: "10c_gbp", name: "英镑/美元 GBP", symbol: "fx_sgbpusd", key: "gbpusd") }
             group.addTask { await self.fetchSinaFx(sort: "10d_aud", name: "澳元/美元 AUD", symbol: "fx_saudusd", key: "audusd") }
-            group.addTask { await self.fetchTencentHs300AndIndices() }
+            group.addTask { await self.fetchTencentHs300AndIndices(previous: base?.ohlcv ?? [:]) }
             group.addTask { await self.fetchGlobalQuotes() }
             group.addTask { await self.fetchAShareBreadth() }
             group.addTask { await self.fetchTitanSectorAndStockFlow() }
@@ -1707,6 +1710,7 @@ final class MarketStore: ObservableObject {
             return (statuses, workingCopy)
         }
 
+        MarketPriceGuard.repair(&copy, against: base)
         // generatedAt 仅表示快照的源时间。拉取时间单独存储。
 
         // 端侧实时重算衍生指标（金银比、铜金比、中美利差、沪深300 ERP）
@@ -2143,7 +2147,7 @@ final class MarketStore: ObservableObject {
         }
     }
 
-    private nonisolated func fetchTencentHs300AndIndices() async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
+    private nonisolated func fetchTencentHs300AndIndices(previous: [String: [OHLCVBar]]) async -> (ChannelStatus, ((inout V5Snapshot) -> Void)?) {
         let t0 = Date()
         // GC-015: 覆盖全部 27 支核心宽基与行业主题指数（含北证50/中证A500/科创100/国证2000/10大行业/港美核心指数）
         let pairs: [(id: String, code: String)] = [
@@ -2163,7 +2167,8 @@ final class MarketStore: ObservableObject {
         await withTaskGroup(of: (String, [OHLCVBar]).self) { g in
             for (aid, code) in pairs {
                 g.addTask {
-                    guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(code),day,,,120,qfq") else { return (aid, []) }
+                    let endpoint = code.hasPrefix("us.") ? "usfqkline" : "fqkline"
+                    guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/\(endpoint)/get?param=\(code),day,,,120,qfq") else { return (aid, []) }
                     guard let (bytes, _) = try? await self.fastSession.data(from: url),
                           let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                           let node = (root["data"] as? [String: Any])?[code] as? [String: Any],
@@ -2175,7 +2180,7 @@ final class MarketStore: ObservableObject {
                         let v = r.count > 5 ? (Double("\(r[5])") ?? 0) : 0
                         return OHLCVBar(dateStr: String(ds.prefix(10)), open: o, high: h, low: l, close: c, volume: v)
                     }
-                    return (aid, bars)
+                    return (aid, MarketPriceGuard.bars(bars, id: aid, prior: previous[aid] ?? [], today: FastDateFmt.ymdShanghai()))
                 }
             }
             for await (aid, bars) in g {
@@ -2231,11 +2236,13 @@ final class MarketStore: ObservableObject {
                 ("v_sh000300=", "000300"), ("v_hkHSI=", "HSI"),
                 ("v_usDJI=", "DJIA"), ("v_usINX=", "SPX"), ("v_usNDX=", "NDX")
             ]
-            for line in txStr.split(separator: "\n") {
+            for line in txStr.split(separator: ";") {
                 let s = String(line)
                 for item in txKeys where s.contains(item.key) {
                     let cols = s.split(separator: "~", omittingEmptySubsequences: false)
-                    if cols.count > 32, let px = Double(cols[3]), let pct = Double(cols[32]), px > 0 {
+                    if cols.count > 32, let px = Double(cols[3]), let prev = Double(cols[4]), prev > 0,
+                       let pct = Double(cols[32]), abs((px / prev - 1) * 100 - pct) < 0.15,
+                       MarketPriceGuard.accepts(px, relativeTo: prev, id: MarketPriceGuard.indexQuotes[item.code] ?? item.code) {
                         updates[item.code] = ((px * 100).rounded() / 100, (pct * 100).rounded() / 100)
                     }
                 }

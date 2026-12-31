@@ -156,6 +156,7 @@ jobs:
           let validV13 = try vault.parseImportJSON("{\"schemaVersion\":13,\"dcaPlans\":[{\"code\":\"SH000300\",\"name\":\"沪深300\",\"baseMonthlyAmount\":2000}]}").get()
           precondition(validV13.dcaPlans.count == 1)
           verifyQuant(bars)
+          verifyMarketPrices(baseline)
           verifyDriverAttribution(baseline: baseline)
           print("PASS baseline, drivers(61+57), pinyin(polyphone), alerts(v13), dcaPlans, backup(v13), K-line, DCA and 11 strategies")
           SWIFT
@@ -215,7 +216,7 @@ jobs:
         with:
           tag_name: v13.2.${{ github.run_number }}
           name: "观潮 v13.2.${{ github.run_number }} APEX PRO 全市场机构量化与定投终端"
-          body: "观潮 v13.2.${{ github.run_number }} · 优化标签切换、自选列表、全局搜索和 A 股筛选。图表指标改为后台计算，改善长按查值与周期切换。IPA 未签名，覆盖安装前请先导出备份。"
+          body: "观潮 v13.2.${{ github.run_number }} · 修复纳斯达克 100 历史序列与异常跳水，校验跨市场价格、K 线与缓存。IPA 未签名，覆盖安装前请先导出备份。"
           fail_on_unmatched_files: true
           files: |
             titan_universe.db.gz
@@ -239,10 +240,10 @@ jobs:
           iso = os.environ["ISO_DATE"]
           sz = int(os.environ["IPA_SIZE"])
           desc = (
-              f"观潮 v{ver} · 图表与列表流畅度优化\n"
-              "1. K 线和对比图在后台计算，优化周期切换和长按查值。\n"
-              "2. 切换标签时保留浏览位置，调整自选顺序时减少重复加载。\n"
-              "3. 优化拼音搜索、连续输入和 A 股批量筛选，减少行情刷新对滚动的影响。\n"
+              f"观潮 v{ver} · 行情一致性修复\n"
+              "1. 纳斯达克 100 使用 NDX 历史收盘价，修正旧缓存。\n"
+              "2. 校验指数、外汇和商品行情，异常报价回退至已验证数据。\n"
+              "3. 修复美股指数日线请求，隔离历史图表旧缓存。\n"
               "4. 覆盖安装前请先导出持仓、预警与自选备份。"
           )
           source = {
