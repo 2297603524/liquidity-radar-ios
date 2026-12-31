@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "13.2.78",
-      "versionDate": "2026-12-30T21:17:27+08:00",
-      "versionDescription": "观潮 v13.2.78 · 图表与列表流畅度优化\n1. K 线和对比图在后台计算，优化周期切换和长按查值。\n2. 切换标签时保留浏览位置，调整自选顺序时减少重复加载。\n3. 优化拼音搜索、连续输入和 A 股批量筛选，减少行情刷新对滚动的影响。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
+      "version": "13.2.79",
+      "versionDate": "2026-12-31T09:45:59+08:00",
+      "versionDescription": "观潮 v13.2.79 · 行情一致性修复\n1. 纳斯达克 100 使用 NDX 历史收盘价，修正旧缓存。\n2. 校验指数、外汇和商品行情，异常报价回退至已验证数据。\n3. 修复美股指数日线请求，隔离历史图表旧缓存。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.78/GuanChao-v13.2.78.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.79/GuanChao-v13.2.79.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 137716733,
+      "size": 137728061,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "13.2.78",
-          "date": "2026-12-30T21:17:27+08:00",
-          "localizedDescription": "观潮 v13.2.78 · 图表与列表流畅度优化\n1. K 线和对比图在后台计算，优化周期切换和长按查值。\n2. 切换标签时保留浏览位置，调整自选顺序时减少重复加载。\n3. 优化拼音搜索、连续输入和 A 股批量筛选，减少行情刷新对滚动的影响。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.78/GuanChao-v13.2.78.ipa",
-          "size": 137716733
+          "version": "13.2.79",
+          "date": "2026-12-31T09:45:59+08:00",
+          "localizedDescription": "观潮 v13.2.79 · 行情一致性修复\n1. 纳斯达克 100 使用 NDX 历史收盘价，修正旧缓存。\n2. 校验指数、外汇和商品行情，异常报价回退至已验证数据。\n3. 修复美股指数日线请求，隔离历史图表旧缓存。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.79/GuanChao-v13.2.79.ipa",
+          "size": 137728061
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v13.2.78 已发布",
-      "identifier": "news_13.2.78",
-      "date": "2026-12-30T21:17:27+08:00",
+      "title": "观潮 v13.2.79 已发布",
+      "identifier": "news_13.2.79",
+      "date": "2026-12-31T09:45:59+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v13.2.78 · 图表与列表流畅度优化\n1. K 线和对比图在后台计算，优化周期切换和长按查值。\n2. 切换标签时保留浏览位置，调整自选顺序时减少重复加载。\n3. 优化拼音搜索、连续输入和 A 股批量筛选，减少行情刷新对滚动的影响。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
+      "body": "观潮 v13.2.79 · 行情一致性修复\n1. 纳斯达克 100 使用 NDX 历史收盘价，修正旧缓存。\n2. 校验指数、外汇和商品行情，异常报价回退至已验证数据。\n3. 修复美股指数日线请求，隔离历史图表旧缓存。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.78"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.79"
     }
   ]
 }
