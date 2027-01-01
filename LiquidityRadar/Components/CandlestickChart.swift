@@ -30,7 +30,7 @@ enum KlineWindow: String, CaseIterable, Identifiable {
     }
 }
 
-private final class KlineScrubStore: ObservableObject {
+final class KlineScrubStore: ObservableObject {
     struct Hit {
         let bar: OHLCVBar
         let visible: Int

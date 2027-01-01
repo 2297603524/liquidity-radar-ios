@@ -53,7 +53,7 @@ struct AShareAlphaCenterView: View {
     }
 
     private let strategies = ["全部", "机构抱团", "绩优高增", "红利价值", "筹码集中", "盈利拐点", "多头突破", "超跌掘金", "现金奶牛", "高危排雷"]
-    private let cfGrades = ["顶级现金奶牛", "优质稳健盈利", "纸面利润预警", "盈利承压亏损", "现金流待披露", "全部"]
+    let cfGrades = ["顶级现金奶牛", "优质稳健盈利", "纸面利润预警", "盈利承压亏损", "现金流待披露", "全部"]
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {

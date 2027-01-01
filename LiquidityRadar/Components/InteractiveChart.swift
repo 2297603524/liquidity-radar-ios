@@ -578,7 +578,7 @@ struct InteractiveSeriesChart: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    fileprivate static func formatAxisDate(_ date: Date, range: TimeRange) -> String {
+    static func formatAxisDate(_ date: Date, range: TimeRange) -> String {
         switch range {
         case .m1, .m3: return FastDateFmt.mmdd(date)
         default:       return FastDateFmt.yymm(date)
