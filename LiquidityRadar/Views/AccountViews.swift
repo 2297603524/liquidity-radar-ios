@@ -125,9 +125,7 @@ struct AccountSheet: View {
     private func shanghaiDate(from ymd: String) -> Date? {
         let parts = ymd.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        return cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+        return FastCalendar.shanghaiGregorian.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 
     private func selectSymbol(_ next: String) {
@@ -335,7 +333,7 @@ struct AccountSheet: View {
             TextField("证券代码（已卖出也可填写）", text: Binding(get: { symbol }, set: selectSymbol))
                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
             DatePicker("到账日（上海）", selection: $payment, displayedComponents: .date)
-                .environment(\.timeZone, TimeZone(identifier: "Asia/Shanghai") ?? .current)
+                .environment(\.timeZone, FastCalendar.shanghaiTZ)
         } header: {
             Text("单笔查看 / 补录")
         } footer: {

@@ -126,8 +126,7 @@ final class FullHistoryKlineLoader {
     static func aggregate(_ daily: [OHLCVBar], preserving history: [OHLCVBar], weekly: Bool) -> [OHLCVBar] {
         let sampled = resample(bars: daily, toWeekly: weekly)
         guard let first = sampled.first else { return history }
-        var cal = Calendar(identifier: .iso8601)
-        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let cal = FastCalendar.utcISO8601
         let unit: Calendar.Component = weekly ? .weekOfYear : .month
         let boundary = cal.dateInterval(of: unit, for: first.date)?.start ?? first.date
         return history.filter { $0.date < boundary } + sampled
@@ -302,26 +301,40 @@ final class FullHistoryKlineLoader {
 
     static func resample(bars: [OHLCVBar], toWeekly: Bool) -> [OHLCVBar] {
         guard !bars.isEmpty else { return [] }
-        var cal = Calendar(identifier: .iso8601)
-        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let cal = FastCalendar.utcISO8601
 
         var out: [OHLCVBar] = []
-        var curBucket = ""
+        out.reserveCapacity(toWeekly ? max(16, bars.count / 5) : max(12, bars.count / 20))
+        var curWeekBucket: Int = Int.min
+        var curMonthBucket: Substring = ""
+        var hasBucket = false
         var bOpen = 0.0, bHigh = -Double.greatestFiniteMagnitude, bLow = Double.greatestFiniteMagnitude, bClose = 0.0, bVol = 0.0, bDate = ""
 
         for bar in bars {
-            let key: String
+            let changed: Bool
             if toWeekly {
                 let comps = cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: bar.date)
-                key = "\(comps.yearForWeekOfYear ?? 0)-W\(comps.weekOfYear ?? 0)"
-            } else {
-                key = String(bar.dateStr.prefix(7))
-            }
-            if key != curBucket {
-                if !curBucket.isEmpty && bClose > 0 {
-                    out.append(OHLCVBar(dateStr: bDate, open: bOpen, high: bHigh, low: bLow, close: bClose, volume: bVol))
+                let key = (comps.yearForWeekOfYear ?? 0) * 100 + (comps.weekOfYear ?? 0)
+                changed = !hasBucket || key != curWeekBucket
+                if changed {
+                    if hasBucket && bClose > 0 {
+                        out.append(OHLCVBar(dateStr: bDate, open: bOpen, high: bHigh, low: bLow, close: bClose, volume: bVol))
+                    }
+                    curWeekBucket = key
+                    hasBucket = true
                 }
-                curBucket = key
+            } else {
+                let key = bar.dateStr.prefix(7)
+                changed = !hasBucket || key != curMonthBucket
+                if changed {
+                    if hasBucket && bClose > 0 {
+                        out.append(OHLCVBar(dateStr: bDate, open: bOpen, high: bHigh, low: bLow, close: bClose, volume: bVol))
+                    }
+                    curMonthBucket = key
+                    hasBucket = true
+                }
+            }
+            if changed {
                 bOpen = bar.open
                 bHigh = bar.high
                 bLow = bar.low
@@ -336,7 +349,7 @@ final class FullHistoryKlineLoader {
                 bDate = bar.dateStr
             }
         }
-        if !curBucket.isEmpty && bClose > 0 {
+        if hasBucket && bClose > 0 {
             out.append(OHLCVBar(dateStr: bDate, open: bOpen, high: bHigh, low: bLow, close: bClose, volume: bVol))
         }
         return out

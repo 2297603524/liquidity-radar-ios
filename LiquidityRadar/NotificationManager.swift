@@ -201,8 +201,7 @@ enum AlertScheduleManager {
     private static let weekdays = [2, 3, 4, 5, 6] // 周一至周五
 
     static func isInQuietHours(_ prefs: AlertPushPreferences, now: Date = Date()) -> Bool {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let cal = FastCalendar.shanghaiGregorian
         return quiet(at: cal.component(.hour, from: now), prefs: prefs)
     }
 
@@ -230,7 +229,7 @@ enum AlertScheduleManager {
         UserDefaults.standard.removeObject(forKey: "gc.schedule.error")
         if !removeIds.isEmpty { center.removePendingNotificationRequests(withIdentifiers: removeIds) }
 
-        let shTz = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let shTz = FastCalendar.shanghaiTZ
         func schedule(prefix: String, hour: Int, minute: Int, title: String, body: String, route: String) {
             for wd in weekdays {
                 var dc = DateComponents()
@@ -365,8 +364,7 @@ enum QuoteClock {
         func part(_ start: Int, _ end: Int) -> Int? {
             Int(String(values[start..<end]))
         }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: us ? "America/New_York" : "Asia/Shanghai") ?? .current
+        let cal = us ? FastCalendar.nyGregorian : FastCalendar.shanghaiGregorian
         var dc = DateComponents()
         dc.year = part(0,4)
         dc.month = part(4,6)

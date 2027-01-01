@@ -2,176 +2,6 @@ import Foundation
 import SQLite3
 import zlib
 
-// MARK: - v7.0 OMEGA 全市场金融数据库模型（原生 SQLite3 零延迟直读）
-
-struct CNStockItem: Identifiable, Hashable {
-    var id: String { symbol }
-    let symbol: String
-    let code: String
-    let name: String
-    let price: Double
-    let pct: Double
-    let open: Double
-    let high: Double
-    let low: Double
-    let prevClose: Double
-    let volume: Double
-    let amountYi: Double
-    let turnover: Double
-    let pe: Double
-    let pb: Double
-    let mktcapYi: Double
-    let nmcYi: Double
-}
-
-struct CNFundItem: Identifiable, Hashable {
-    var id: String { symbol }
-    let symbol: String
-    let code: String
-    let name: String
-    let fundType: String
-    let price: Double
-    let pct: Double
-    let amountYi: Double
-    let turnover: Double
-    let volume: Double
-}
-
-struct UniverseAssetItem: Identifiable, Hashable {
-    var id: String { symbol }
-    let symbol: String
-    let name: String
-    let market: String   // CN / ETF / HK / US / FUT
-    let sector: String
-    let price: Double
-    let pct1d: Double
-    let chg20d: Double
-    let chg60d: Double
-    let ytd: Double
-    let ret1y: Double
-    let ret3y: Double
-    let rsi14: Double
-    let macdHist: Double
-    let dd52w: Double
-    let annVol: Double
-    let sharpe: Double
-    let trendScore: Int
-    let signalTag: String
-    let barsCount: Int
-    let startDate: String
-    let endDate: String
-}
-
-struct CrisisCaseItem: Identifiable, Hashable {
-    let id: String
-    let period: String
-    let title: String
-    let region: String
-    let triggerCause: String
-    let peakStats: String
-    let stocksImpact: String
-    let goldImpact: String
-    let bondImpact: String
-    let fxImpact: String
-    let lesson: String
-}
-
-struct MacroCalendarEvent: Identifiable, Hashable {
-    let id: String
-    let region: String
-    let title: String
-    let schedule: String
-    let importance: Int
-    let linkedAsset: String
-    let description: String
-}
-
-struct CentralBankItem: Identifiable, Hashable {
-    let id: String
-    let region: String
-    let bankName: String
-    let policyRate: Double
-    let yield10y: Double
-    let stance: String
-    let linkedSymbol: String
-    let commentary: String
-}
-
-struct LHBStockItem: Identifiable, Hashable {
-    let id: String
-    let symbol: String
-    let code: String
-    let name: String
-    let tradeDate: String
-    let closePrice: Double
-    let chgPct: Double
-    let netBuyWan: Double
-    let reason: String
-}
-
-struct BlockTradeItem: Identifiable, Hashable {
-    let id: String
-    let symbol: String
-    let code: String
-    let name: String
-    let tradeDate: String
-    let dealPrice: Double
-    let premiumPct: Double
-    let dealAmtWan: Double
-}
-
-struct UniverseDBStats {
-    let stocksCount: Int
-    let fundsCount: Int
-    let universeCount: Int
-    let klineBarsCount: Int
-    let crisesCount: Int
-    let chaptersCount: Int
-    let calendarCount: Int
-    let generatedAt: String
-}
-
-enum ScreenerPreset: String, CaseIterable, Identifiable {
-    case hotAmount = "成交活跃"
-    case grahamValue = "深度价值"
-    case blueChip = "核心蓝筹"
-    case momentum = "强势突破"
-    case highTurnover = "高换手"
-    case oversold = "超跌掘金"
-    case midGrowth = "中盘成长"
-    case highROE = "高ROE绩优"
-    case highGrowth = "业绩高增"
-    case chipConcentrated = "筹码集中"
-
-    var id: String { rawValue }
-    var subtitle: String {
-        switch self {
-        case .hotAmount:        return "全市场成交额居前"
-        case .grahamValue:      return "0<PE<15 且 0<PB<1.5"
-        case .blueChip:         return "总市值 ≥ 500亿"
-        case .momentum:         return "今日涨幅 ≥ +3%"
-        case .highTurnover:     return "换手率 ≥ 5%"
-        case .oversold:         return "今日回调 ≤ -3.5%"
-        case .midGrowth:        return "市值 100–500亿"
-        case .highROE:          return "ROE ≥ 12% 盈利龙头"
-        case .highGrowth:       return "净利同比 ≥ +30%"
-        case .chipConcentrated: return "股东户数锐减 ≥ 5%"
-        }
-    }
-}
-
-enum ScreenerSort: String, CaseIterable, Identifiable {
-    case amountDesc = "成交额↓"
-    case mktcapDesc = "总市值↓"
-    case pctDesc = "涨幅↓"
-    case pctAsc = "跌幅↑"
-    case peAsc = "PE低→高"
-    case pbAsc = "PB低→高"
-    case turnoverDesc = "换手率↓"
-
-    var id: String { rawValue }
-}
-
 // MARK: - 原生只读 SQLite3 高速查询引擎
 
 final class UniverseDB {
@@ -464,6 +294,159 @@ final class UniverseDB {
             if p > 0 { return (p, sqlite3_column_double(stmt, 1)) }
         }
         return nil
+    }
+
+    /// 批量精确读取 A 股价格与涨跌快照（替代自选/总览 N+1 单条查询，返回以原输入键为 key 的字典）
+    func fetchBatchCNStockPriceSnapshots(symbolsOrCodes: [String]) -> [String: (price: Double, pct: Double)] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db, !symbolsOrCodes.isEmpty else { return [:] }
+        var normalizedSyms: [String] = []
+        var bareCodes: [String] = []
+        var symSet = Set<String>()
+        var codeSet = Set<String>()
+        for input in symbolsOrCodes {
+            let raw = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !raw.isEmpty else { continue }
+            if raw.hasPrefix("sh") || raw.hasPrefix("sz") || raw.hasPrefix("bj") {
+                if symSet.insert(raw).inserted { normalizedSyms.append(raw) }
+            } else if raw.count == 6 && raw.allSatisfy(\.isNumber) {
+                let pfx = (raw.hasPrefix("6") || raw.hasPrefix("5")) ? "sh" : ((raw.hasPrefix("4") || raw.hasPrefix("8") || raw.hasPrefix("92")) ? "bj" : "sz")
+                let sym = pfx + raw
+                if symSet.insert(sym).inserted { normalizedSyms.append(sym) }
+                if codeSet.insert(raw).inserted { bareCodes.append(raw) }
+            } else {
+                if codeSet.insert(raw).inserted { bareCodes.append(raw) }
+            }
+        }
+        var bySymbol: [String: (Double, Double)] = [:]
+        var byCode: [String: (Double, Double)] = [:]
+        if !normalizedSyms.isEmpty {
+            let placeholders = Array(repeating: "?", count: normalizedSyms.count).joined(separator: ",")
+            let sql = "SELECT symbol, code, price, pct FROM checked_stocks AS stocks_cn WHERE symbol IN (\(placeholders))"
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                for (i, sym) in normalizedSyms.enumerated() {
+                    sqlite3_bind_text(stmt, Int32(i + 1), sym, -1, transient)
+                }
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let p = sqlite3_column_double(stmt, 2)
+                    guard p > 0 else { continue }
+                    let snap = (p, sqlite3_column_double(stmt, 3))
+                    bySymbol[colText(stmt, 0).lowercased()] = snap
+                    byCode[colText(stmt, 1).lowercased()] = snap
+                }
+            }
+        }
+        let missingCodes = bareCodes.filter { byCode[$0] == nil }
+        if !missingCodes.isEmpty {
+            let placeholders = Array(repeating: "?", count: missingCodes.count).joined(separator: ",")
+            let sql = "SELECT code, price, pct FROM checked_stocks AS stocks_cn WHERE code IN (\(placeholders))"
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                for (i, c) in missingCodes.enumerated() {
+                    sqlite3_bind_text(stmt, Int32(i + 1), c, -1, transient)
+                }
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let p = sqlite3_column_double(stmt, 1)
+                    guard p > 0 else { continue }
+                    byCode[colText(stmt, 0).lowercased()] = (p, sqlite3_column_double(stmt, 2))
+                }
+            }
+        }
+        var out: [String: (price: Double, pct: Double)] = [:]
+        for input in symbolsOrCodes {
+            let raw = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if raw.hasPrefix("sh") || raw.hasPrefix("sz") || raw.hasPrefix("bj") {
+                if let hit = bySymbol[raw] { out[input] = hit }
+            } else if raw.count == 6 && raw.allSatisfy(\.isNumber) {
+                let pfx = (raw.hasPrefix("6") || raw.hasPrefix("5")) ? "sh" : ((raw.hasPrefix("4") || raw.hasPrefix("8") || raw.hasPrefix("92")) ? "bj" : "sz")
+                if let hit = bySymbol[pfx + raw] ?? byCode[raw] { out[input] = hit }
+            } else if let hit = byCode[raw] {
+                out[input] = hit
+            }
+        }
+        return out
+    }
+
+    /// 批量精确读取场内基金（ETF/LOF）价格与涨跌快照
+    func fetchBatchCNFundSnapshots(codes: [String]) -> [String: (price: Double, pct: Double)] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [:] }
+        let unique = Array(Set(codes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
+        guard !unique.isEmpty else { return [:] }
+        let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
+        let sql = "SELECT code, price, pct FROM funds_cn WHERE price > 0 AND code IN (\(placeholders))"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        var out: [String: (price: Double, pct: Double)] = [:]
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            for (i, code) in unique.enumerated() {
+                sqlite3_bind_text(stmt, Int32(i + 1), code, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let code = colText(stmt, 0)
+                let p = sqlite3_column_double(stmt, 1)
+                if !code.isEmpty, p > 0 {
+                    out[code] = (p, sqlite3_column_double(stmt, 2))
+                }
+            }
+        }
+        return out
+    }
+
+    /// 批量精确读取场内基金完整记录（用于国家队 ETF 与估值对应 ETF，替代 N+1 LIKE 查询）
+    func fetchBatchCNFunds(codes: [String]) -> [String: CNFundItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [:] }
+        let unique = Array(Set(codes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
+        guard !unique.isEmpty else { return [:] }
+        let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
+        let sql = "SELECT symbol,code,name,fund_type,price,pct,amount_yi,turnover,volume FROM funds_cn WHERE price > 0 AND code IN (\(placeholders))"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        var out: [String: CNFundItem] = [:]
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            for (i, code) in unique.enumerated() {
+                sqlite3_bind_text(stmt, Int32(i + 1), code, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let item = CNFundItem(
+                    symbol: colText(stmt, 0), code: colText(stmt, 1), name: colText(stmt, 2),
+                    fundType: colText(stmt, 3), price: sqlite3_column_double(stmt, 4),
+                    pct: sqlite3_column_double(stmt, 5), amountYi: sqlite3_column_double(stmt, 6),
+                    turnover: sqlite3_column_double(stmt, 7), volume: sqlite3_column_double(stmt, 8)
+                )
+                if !item.code.isEmpty { out[item.code] = item }
+            }
+        }
+        return out
+    }
+
+    /// 批量精确读取全球旗舰资产快照（按小写 symbol 映射）
+    func fetchBatchUniverseAssetSnapshots(symbols: [String]) -> [String: (price: Double, pct: Double)] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [:] }
+        let unique = Array(Set(symbols.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }))
+        guard !unique.isEmpty else { return [:] }
+        let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
+        let sql = "SELECT LOWER(symbol), price, pct1d FROM universe_assets WHERE bars_count > 20 AND LOWER(symbol) IN (\(placeholders))"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        var out: [String: (price: Double, pct: Double)] = [:]
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            for (i, sym) in unique.enumerated() {
+                sqlite3_bind_text(stmt, Int32(i + 1), sym, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let key = colText(stmt, 0)
+                if !key.isEmpty {
+                    out[key] = (sqlite3_column_double(stmt, 1), sqlite3_column_double(stmt, 2))
+                }
+            }
+        }
+        return out
     }
 
     func colText(_ stmt: OpaquePointer?, _ idx: Int32) -> String {

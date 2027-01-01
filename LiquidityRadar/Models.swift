@@ -78,6 +78,36 @@ enum FastDateFmt {
     static func yymm(_ date: Date) -> String { lock.lock(); defer { lock.unlock() }; return yymmFmt.string(from: date) }
 }
 
+enum FastCalendar {
+    static let shanghaiTZ: TimeZone = TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+    static let nyTZ: TimeZone = TimeZone(identifier: "America/New_York") ?? TimeZone(secondsFromGMT: -5 * 3600) ?? .current
+    static let utcTZ: TimeZone = TimeZone(secondsFromGMT: 0) ?? .current
+
+    static let utcISO8601: Calendar = {
+        var c = Calendar(identifier: .iso8601)
+        c.timeZone = utcTZ
+        return c
+    }()
+
+    static let utcGregorian: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = utcTZ
+        return c
+    }()
+
+    static let shanghaiGregorian: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = shanghaiTZ
+        return c
+    }()
+
+    static let nyGregorian: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = nyTZ
+        return c
+    }()
+}
+
 enum DateParse {
     private static let lock = NSLock()
     private static var cache: [String: Date] = [:]
@@ -1478,8 +1508,7 @@ enum HistoricalSampling {
     }
 
     static func samples(_ bars: [OHLCVBar], weeks: Int) -> [OHLCVBar] {
-        var cal = Calendar(identifier: .iso8601)
-        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let cal = FastCalendar.utcISO8601
         var out: [OHLCVBar] = []
         var lastBucket: Int?
         for b in bars where b.close.isFinite && b.close > 0 {
@@ -1502,8 +1531,7 @@ enum PlanCalendar {
     static func period(_ date: String, frequency: String) -> Int? {
         let fields = date.prefix(10).split(separator: "-").compactMap { Int($0) }
         guard fields.count == 3 else { return nil }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let cal = FastCalendar.utcGregorian
         let dc = DateComponents(year: fields[0], month: fields[1], day: fields[2])
         guard dc.isValidDate(in: cal), let stamp = cal.date(from: dc) else { return nil }
         if frequency == "每月" { return fields[0] * 12 + fields[1] }

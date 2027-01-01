@@ -64,22 +64,25 @@ struct OverviewView: View {
             }
             let items = nonCatalog
             let fetched = await Task.detached(priority: .utility) { () -> [String: (price: Double, pct: Double)] in
+                let stockKeys = items.filter { $0.kind == .stock }.map { $0.extraCode.isEmpty ? $0.key : $0.extraCode }
+                let etfCodes = items.filter { $0.kind == .etf }.map { String(($0.extraCode.isEmpty ? $0.key : $0.extraCode).suffix(6)) }
+                let globalSyms = items.filter { $0.kind == .global }.map(\.key)
+
+                let stockSnaps = UniverseDB.shared.fetchBatchCNStockPriceSnapshots(symbolsOrCodes: stockKeys)
+                let etfSnaps = UniverseDB.shared.fetchBatchCNFundSnapshots(codes: etfCodes)
+                let globalSnaps = UniverseDB.shared.fetchBatchUniverseAssetSnapshots(symbols: globalSyms)
+
                 var out: [String: (price: Double, pct: Double)] = [:]
                 for it in items {
                     switch it.kind {
                     case .stock:
-                        if let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: it.extraCode.isEmpty ? it.key : it.extraCode) {
-                            out[it.id] = snap
-                        }
+                        let key = it.extraCode.isEmpty ? it.key : it.extraCode
+                        if let snap = stockSnaps[key] { out[it.id] = snap }
                     case .etf:
                         let code = String((it.extraCode.isEmpty ? it.key : it.extraCode).suffix(6))
-                        if let fn = UniverseDB.shared.queryCNFunds(query: code, limit: 16).first(where: { $0.code == code }) {
-                            out[it.id] = (fn.price, fn.pct)
-                        }
+                        if let snap = etfSnaps[code] { out[it.id] = snap }
                     case .global:
-                        if let u = UniverseDB.shared.queryUniverseAssets(market: "ALL", query: it.key).first(where: { $0.symbol.caseInsensitiveCompare(it.key) == .orderedSame }) {
-                            out[it.id] = (u.price, u.pct1d)
-                        }
+                        if let snap = globalSnaps[it.key.lowercased()] { out[it.id] = snap }
                     default:
                         break
                     }

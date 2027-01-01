@@ -246,7 +246,7 @@ struct PortfolioLabView: View {
                                 let active = activePreset == p.name
                                 Button {
                                     RadarHaptics.selection()
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+                                    withAnimation(.easeOut(duration: 0.16)) {
                                         activePreset = p.name
                                         weights = p.weights
                                     }

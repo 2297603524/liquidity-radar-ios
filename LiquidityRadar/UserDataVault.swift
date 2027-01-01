@@ -84,8 +84,7 @@ struct LedgerCashEntry: Codable, Identifiable, Hashable {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3, (1900...9999).contains(parts[0]),
               (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return false }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let cal = FastCalendar.shanghaiGregorian
         guard let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return false }
         return FastDateFmt.ymdShanghai(date) == day
     }

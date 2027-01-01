@@ -140,10 +140,7 @@ enum NationalTeamEngine {
     }
 
     private static func latestTradingDateStr() -> String {
-        var cal = Calendar(identifier: .gregorian)
-        if let tz = TimeZone(identifier: "Asia/Shanghai") {
-            cal.timeZone = tz
-        }
+        let cal = FastCalendar.shanghaiGregorian
         var d = Date()
         let wd = cal.component(.weekday, from: d) // 1=Sun, 7=Sat
         let hr = cal.component(.hour, from: d)

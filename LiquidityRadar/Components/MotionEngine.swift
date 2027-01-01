@@ -66,6 +66,7 @@ struct AnimatedBreadthBar: View {
 /// 120Hz 奢华流金同步旋转环（取代普通系统灰圈）
 struct SyncSpinRing: View {
     @Environment(\.radarTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var size: CGFloat = 16
     @State private var angle: Double = 0
 
@@ -82,8 +83,14 @@ struct SyncSpinRing: View {
             .frame(width: size, height: size)
             .rotationEffect(.degrees(angle))
             .onAppear {
+                guard !reduceMotion else { return }
                 withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
                     angle = 360
+                }
+            }
+            .onDisappear {
+                withAnimation(nil) {
+                    angle = 0
                 }
             }
     }

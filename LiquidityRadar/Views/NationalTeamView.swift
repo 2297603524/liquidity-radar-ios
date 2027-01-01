@@ -194,11 +194,7 @@ struct NationalTeamView: View {
             force: force
         )
         let snapshots = await Task.detached(priority: .utility) {
-            var map: [String: CNFundItem] = [:]
-            for etf in NationalTeamEngine.coreBroadETFs {
-                map[etf.code] = UniverseDB.shared.queryCNFunds(query: etf.code, limit: 10).first { $0.code == etf.code }
-            }
-            return map
+            UniverseDB.shared.fetchBatchCNFunds(codes: NationalTeamEngine.coreBroadETFs.map(\.code))
         }.value
 
         let liveMap = await liveTask

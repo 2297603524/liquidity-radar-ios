@@ -215,19 +215,43 @@ private func verifyChartData(_ sample: [OHLCVBar]) {
 func verifyQuant(_ sample: [OHLCVBar]) {
     verifyChartData(sample)
     verifyLedgerCash()
+    // Verify optimized zero-alloc weekly & monthly OHLCV resampling across week/month boundaries
+    let syntheticBars = [
+        OHLCVBar(dateStr: "2026-12-28", open: 10.0, high: 12.0, low: 9.5, close: 11.0, volume: 100),
+        OHLCVBar(dateStr: "2026-12-31", open: 11.0, high: 13.5, low: 10.5, close: 13.0, volume: 150),
+        OHLCVBar(dateStr: "2027-01-04", open: 13.0, high: 14.0, low: 12.0, close: 12.5, volume: 200),
+        OHLCVBar(dateStr: "2027-01-08", open: 12.5, high: 15.0, low: 12.0, close: 14.5, volume: 250)
+    ]
+    let weeklyResampled = FullHistoryKlineLoader.resample(bars: syntheticBars, toWeekly: true)
+    precondition(weeklyResampled.count == 2)
+    precondition(weeklyResampled[0].dateStr == "2026-12-31" && weeklyResampled[0].open == 10.0 && weeklyResampled[0].high == 13.5 && weeklyResampled[0].low == 9.5 && weeklyResampled[0].close == 13.0 && weeklyResampled[0].volume == 250)
+    precondition(weeklyResampled[1].dateStr == "2027-01-08" && weeklyResampled[1].open == 13.0 && weeklyResampled[1].high == 15.0 && weeklyResampled[1].low == 12.0 && weeklyResampled[1].close == 14.5 && weeklyResampled[1].volume == 450)
+    let monthlyResampled = FullHistoryKlineLoader.resample(bars: syntheticBars, toWeekly: false)
+    precondition(monthlyResampled.count == 2 && monthlyResampled[0].dateStr == "2026-12-31" && monthlyResampled[1].dateStr == "2027-01-08")
     precondition(PinyinHelper.normalized(" ６００５１９．ＳＨ，银行  ") == "sh600519 银行")
     precondition(PinyinHelper.normalized("700.HK") == "hk00700")
     precondition(PinyinHelper.normalized("ＡＡＰＬ.US") == "aapl")
     precondition(DCACheck.solveXIRR(cashFlows: [(0,-100), (0,100)]) == nil)
+    precondition(DCACheck.solveXIRR(cashFlows: [(0,-100), (365.25,-100)]) == nil)
+    precondition(DCACheck.solveXIRR(cashFlows: [(0,100), (365.25,100)]) == nil)
     for (end, expected) in [(110.0,10.0), (5.0,-95.0), (500.0,400.0)] {
         guard let rate = DCACheck.solveXIRR(cashFlows: [(10,-100), (375.25,end)]) else { fatalError("Missing XIRR") }
         precondition(abs(rate - expected) < 1e-5)
     }
+    // Multi-tranche cashflow XIRR consistency check
+    if let multiRate = DCACheck.solveXIRR(cashFlows: [(0,-100), (182.625,-100), (365.25,215)]) {
+        precondition(multiRate > 9.0 && multiRate < 11.0 && multiRate.isFinite)
+    } else { fatalError("Missing multi-tranche XIRR") }
     let tied = (1...6).map { TimePoint(dateStr: "2026-01-0\($0)", value: 8) }
-    let ranks = DCACheck.valuationHistory(tied + [TimePoint(dateStr: "2026-01-06", value: 8), TimePoint(dateStr: "2026-03-01", value: 16)],
+    let baseHist = tied + [TimePoint(dateStr: "2026-01-06", value: 8), TimePoint(dateStr: "2026-03-01", value: 16)]
+    let ranks = DCACheck.valuationHistory(baseHist,
         on: ["2026-01-05", "2026-01-06", "2026-02-20", "2026-02-21", "2026-03-01"])
     precondition(ranks[0]?.rank == nil && ranks[1]?.rank == 50 && ranks[2]?.rank == 50 && ranks[3] == nil)
     precondition(abs((ranks[4]?.rank ?? -1) - 650.0/7.0) < 1e-7)
+    // Strict point-in-time (no lookahead): future extreme spike must NOT alter historical rank
+    let withFutureSpike = DCACheck.valuationHistory(baseHist + [TimePoint(dateStr: "2026-04-01", value: 999)],
+        on: ["2026-01-05", "2026-01-06", "2026-02-20", "2026-02-21", "2026-03-01"])
+    precondition(withFutureSpike[4]?.rank == ranks[4]?.rank)
     let delayed = DCACheck.valuationHistory([TimePoint(dateStr: "2026-01", value: 20)], on: ["2026-01-31", "2026-02-01"])
     precondition(delayed[0] == nil && delayed[1]?.value == 20)
     let validLimit = UserDataVault.shared.parseImportJSON("{\"monthlyDCALimit\":2500.50}")

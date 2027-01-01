@@ -1,140 +1,6 @@
 import Foundation
 import SQLite3
 
-// MARK: - 观潮 v9.5 A 股机构深水区 8 大专项模型 + 离线 SQLite 查询 + 实时直连自动更新引擎
-
-struct AShareCBondItem: Identifiable, Hashable, Codable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let price: Double
-    let chgPct: Double
-    let amountYi: Double
-    let stockCode: String
-    let stockSymbol: String
-    let stockName: String
-    let rating: String
-    let convPrice: Double
-    let convValue: Double
-    let premiumPct: Double
-    let doubleLow: Double
-    let issueYi: Double
-    let expireDate: String
-
-    var hasValidTerms: Bool {
-        convPrice > 0.01 && convValue > 0.01 && premiumPct > -900.0 && doubleLow < 900.0
-    }
-
-    func isExpired(referenceDate: String) -> Bool {
-        !expireDate.isEmpty && expireDate.count >= 10 && expireDate < referenceDate
-    }
-}
-
-struct DBQualityAudit {
-    let totalCBonds: Int
-    let validCBonds: Int
-    let expiredCBonds: Int
-    let totalInstRows: Int
-    let fabricatedInstRows: Int
-    let anomalousKlineBars: Int
-    let riskCoveredStocks: Int
-    let riskUncoveredStocks: Int
-    let invalidCashflowRows: Int
-    let marginLatestDate: String
-    let remediatedAt: String
-    var conflictingPrices: Int = 0
-    var scanComplete: Bool = false
-}
-
-struct AShareOrgSurveyItem: Identifiable, Hashable, Codable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let surveyDate: String
-    let orgCount: Int
-    let sampleOrg: String
-    let place: String
-}
-
-struct AShareBuybackItem: Identifiable, Hashable, Codable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let noticeDate: String
-    let progress: String
-    let amtMaxYi: Double
-    let amtMinYi: Double
-    let priceCap: Double
-    let objective: String
-}
-
-struct AShareInsiderChgItem: Identifiable, Hashable, Codable {
-    let id: String
-    let code: String
-    let symbol: String
-    let name: String
-    let changeDate: String
-    let personName: String
-    let position: String
-    let changeWanShares: Double
-    let avgPrice: Double
-    let amountWan: Double
-    let reason: String
-}
-
-struct ASharePledgeRiskItem: Identifiable, Hashable, Codable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let tradeDate: String
-    let pledgeRatio: Double
-    let dealNum: Int
-    let pledgeMvYi: Double
-    let industry: String
-}
-
-struct AShareGoodwillRiskItem: Identifiable, Hashable, Codable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let reportDate: String
-    let goodwillYi: Double
-    let equityRatioPct: Double
-}
-
-struct AShareNorthboundItem: Identifiable, Hashable, Codable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let tradeDate: String
-    let price: Double
-    let chgPct: Double
-    let holdMvYi: Double
-    let freeRatioPct: Double
-}
-
-struct AShareConsensusItem: Identifiable, Hashable, Codable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let industry: String
-    let orgNum: Int
-    let buyNum: Int
-    let addNum: Int
-    let eps2026: Double
-    let eps2027: Double
-    let eps2028: Double
-    let targetHigh: Double
-    let targetLow: Double
-}
-
 // MARK: - SQLite3 离线秒读扩展（30 张全量真表）
 
 extension UniverseDB {
@@ -332,321 +198,6 @@ extension UniverseDB {
     }
 }
 
-// MARK: - 8 大机构深水区榜单实时直连自动刷新引擎（永不过期）
-
-enum AShareDeepLiveEngine {
-    private static let session: URLSession = {
-        let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 10
-        cfg.timeoutIntervalForResource = 15
-        return URLSession(configuration: cfg)
-    }()
-
-    private static func num(_ v: Any?) -> Double {
-        if let d = v as? Double { return d }
-        if let n = v as? NSNumber { return n.doubleValue }
-        if let s = v as? String { return Double(s) ?? 0 }
-        return 0
-    }
-
-    private static func cnSymbol(_ code: String) -> String {
-        if code.hasPrefix("6") || code.hasPrefix("5") || code.hasPrefix("11") { return "sh\(code)" }
-        if code.hasPrefix("4") || code.hasPrefix("8") || code.hasPrefix("92") { return "bj\(code)" }
-        return "sz\(code)"
-    }
-
-    private static func getEMRows(_ urlStr: String) async -> [[String: Any]] {
-        guard let u = URL(string: urlStr) else { return [] }
-        var r = URLRequest(url: u)
-        r.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
-        r.setValue("https://data.eastmoney.com/", forHTTPHeaderField: "Referer")
-        guard let (data, _) = try? await session.data(for: r),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rows = (root["result"] as? [String: Any])?["data"] as? [[String: Any]] else { return [] }
-        return rows
-    }
-
-    // 1. 实时可转债活跃榜（新浪实时价 + 东财实时转股条款双源校验，无有效转股价绝不拼装虚假溢价率）
-    static func fetchLiveCBonds() async -> [AShareCBondItem] {
-        guard let u = URL(string: "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeDataSimple?page=1&num=120&sort=amount&asc=0&node=hskzz_z") else { return [] }
-        var r = URLRequest(url: u)
-        r.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        r.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
-        let sinaReq = r
-
-        async let sinaTask: Data? = try? await session.data(for: sinaReq).0
-        async let emTermsTask = getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_BOND_CB_LIST&columns=SECURITY_CODE,CONVERT_STOCK_CODE,SECURITY_SHORT_NAME,RATING,TRANSFER_PRICE,TRANSFER_VALUE,TRANSFER_PREMIUM_RATIO,ACTUAL_ISSUE_SCALE,EXPIRE_DATE&pageSize=500&sortColumns=LISTING_DATE&sortTypes=-1")
-
-        guard let data = await sinaTask else { return [] }
-        let emRows = await emTermsTask
-        var emMap: [String: [String: Any]] = [:]
-        emMap.reserveCapacity(emRows.count)
-        for row in emRows {
-            if let c = row["SECURITY_CODE"] as? String, !c.isEmpty {
-                emMap[c] = row
-            }
-        }
-
-        // GC-018: 新浪接口可能返回 GBK/GB18030 字节，优先 UTF-8 失败时回退 GB18030 转码后再解析 JSON
-        let gbkEnc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
-        let utf8Data: Data
-        if String(data: data, encoding: .utf8) != nil {
-            utf8Data = data
-        } else if let decoded = String(data: data, encoding: gbkEnc), let converted = decoded.data(using: .utf8) {
-            utf8Data = converted
-        } else {
-            return []
-        }
-        guard let arr = try? JSONSerialization.jsonObject(with: utf8Data) as? [[String: Any]], !arr.isEmpty else { return [] }
-        let offlineMap = Dictionary(UniverseDB.shared.fetchAShareCBonds(sortBy: "amtDesc").map { ($0.code, $0) }, uniquingKeysWith: { _, new in new })
-        return arr.compactMap { row in
-            guard let code = row["code"] as? String, let name = row["name"] as? String else { return nil }
-            let px = num(row["trade"])
-            guard px > 0 else { return nil }
-            let base = offlineMap[code]
-            let em = emMap[code]
-            let stockCode = (em?["CONVERT_STOCK_CODE"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? base?.stockCode ?? ""
-            let stockName = (em?["SECURITY_SHORT_NAME"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? base?.stockName ?? ""
-            let stockSymbol = stockCode.isEmpty ? (base?.stockSymbol ?? "") : cnSymbol(stockCode)
-            let emConvPx = num(em?["TRANSFER_PRICE"])
-            let convPrice = emConvPx > 0.01 ? emConvPx : (base?.convPrice ?? 0)
-            let emRating = (em?["RATING"] as? String) ?? ""
-            let rating = !emRating.isEmpty ? emRating : ((base?.rating.isEmpty == false) ? (base?.rating ?? "--") : "--")
-            let emExpire = String(((em?["EXPIRE_DATE"] as? String) ?? "").prefix(10))
-            let expireDate = !emExpire.isEmpty ? emExpire : (base?.expireDate ?? "")
-            let emIssue = num(em?["ACTUAL_ISSUE_SCALE"])
-            let issueYi = emIssue > 0 ? emIssue : (base?.issueYi ?? 0)
-
-            // 严格要求 convPrice > 0 且存在对应正股实时/同日快照价或东财实时转股价值，否则标记条款缺失（绝不沿用旧值或伪造100%）
-            var cval: Double = 0
-            if convPrice > 0.01 {
-                let emCval = num(em?["TRANSFER_VALUE"])
-                if emCval > 0.01 {
-                    cval = emCval
-                } else if !stockCode.isEmpty,
-                          let snap = UniverseDB.shared.fetchCNStockPriceSnapshot(symbolOrCode: stockCode),
-                          snap.price > 0 {
-                    cval = ((100.0 / convPrice) * snap.price * 100.0).rounded() / 100.0
-                }
-            }
-            let hasValidConv = convPrice > 0.01 && cval > 0.01
-            let prem = hasValidConv ? (((px / cval - 1.0) * 100.0) * 100.0).rounded() / 100.0 : -999.0
-            let dlow = hasValidConv ? ((px + prem) * 100.0).rounded() / 100.0 : 999.0
-            return AShareCBondItem(
-                code: code, symbol: (row["symbol"] as? String) ?? cnSymbol(code), name: name,
-                price: px, chgPct: num(row["changepercent"]), amountYi: num(row["amount"]) / 1e8,
-                stockCode: stockCode, stockSymbol: stockSymbol, stockName: stockName,
-                rating: rating, convPrice: convPrice, convValue: cval,
-                premiumPct: prem, doubleLow: dlow, issueYi: issueYi, expireDate: expireDate
-            )
-        }
-    }
-
-    // 2. 实时机构调研榜
-    static func fetchLiveOrgSurveys() async -> [AShareOrgSurveyItem] {
-        let rows = await getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ORG_SURVEYNEW&columns=SECURITY_CODE,SECURITY_NAME_ABBR,NOTICE_DATE,RECEIVE_START_DATE,RECEIVE_OBJECT,RECEIVE_PLACE&pageSize=400&sortColumns=RECEIVE_START_DATE&sortTypes=-1")
-        var agg: [String: (name: String, date: String, orgs: Set<String>, sample: String, place: String)] = [:]
-        for r in rows {
-            guard let c = r["SECURITY_CODE"] as? String, let nm = r["SECURITY_NAME_ABBR"] as? String else { continue }
-            let dt = String((((r["RECEIVE_START_DATE"] as? String) ?? (r["NOTICE_DATE"] as? String)) ?? "").prefix(10))
-            let obj = ((r["RECEIVE_OBJECT"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
-            let pl = String(((r["RECEIVE_PLACE"] as? String) ?? "").prefix(24))
-            var cur = agg[c] ?? (nm, dt, Set<String>(), String(obj.prefix(36)), pl)
-            if dt > cur.date { cur.date = dt }
-            if !obj.isEmpty { cur.orgs.insert(obj) }
-            agg[c] = cur
-        }
-        return agg.map { c, v in
-            AShareOrgSurveyItem(code: c, symbol: cnSymbol(c), name: v.name, surveyDate: v.date, orgCount: max(1, v.orgs.count), sampleOrg: v.sample, place: v.place)
-        }.sorted { $0.orgCount != $1.orgCount ? $0.orgCount > $1.orgCount : $0.surveyDate > $1.surveyDate }
-    }
-
-    // 3. 实时回购榜
-    static func fetchLiveBuybacks() async -> [AShareBuybackItem] {
-        let rows = await getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_GETHGLIST_NEW&columns=DIM_SCODE,SECURITYSHORTNAME,DIM_DATE,REPURPROGRESS,REPURAMOUNTLIMIT,REPURAMOUNTLOWER,REPURPRICECAP,REPUROBJECTIVE&pageSize=120&sortColumns=DIM_DATE&sortTypes=-1")
-        var seen = Set<String>()
-        return rows.compactMap { r in
-            guard let c = r["DIM_SCODE"] as? String, let nm = r["SECURITYSHORTNAME"] as? String, seen.insert(c).inserted else { return nil }
-            return AShareBuybackItem(
-                code: c, symbol: cnSymbol(c), name: nm,
-                noticeDate: String(((r["DIM_DATE"] as? String) ?? "").prefix(10)),
-                progress: (r["REPURPROGRESS"] as? String) ?? "",
-                amtMaxYi: num(r["REPURAMOUNTLIMIT"]) / 1e8, amtMinYi: num(r["REPURAMOUNTLOWER"]) / 1e8,
-                priceCap: num(r["REPURPRICECAP"]), objective: String(((r["REPUROBJECTIVE"] as? String) ?? "").prefix(90))
-            )
-        }
-    }
-
-    // 4. 实时高管增减持
-    static func fetchLiveInsiderChg() async -> [AShareInsiderChgItem] {
-        let rows = await getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_EXECUTIVE_HOLD_DETAILS&columns=SECURITY_CODE,SECURITY_NAME,CHANGE_DATE,PERSON_NAME,POSITION_NAME,CHANGE_SHARES,AVERAGE_PRICE,CHANGE_AMOUNT,CHANGE_REASON&pageSize=120&sortColumns=CHANGE_DATE&sortTypes=-1")
-        return rows.enumerated().compactMap { idx, r in
-            guard let c = r["SECURITY_CODE"] as? String, let nm = r["SECURITY_NAME"] as? String else { return nil }
-            let dt = String(((r["CHANGE_DATE"] as? String) ?? "").prefix(10))
-            let sh = num(r["CHANGE_SHARES"]) / 10000.0
-            var amt = num(r["CHANGE_AMOUNT"]) / 10000.0
-            if sh < 0 && amt > 0 { amt = -amt }
-            return AShareInsiderChgItem(
-                id: "ins_\(idx)_\(c)_\(dt)", code: c, symbol: cnSymbol(c), name: nm, changeDate: dt,
-                personName: String(((r["PERSON_NAME"] as? String) ?? "").prefix(16)),
-                position: String(((r["POSITION_NAME"] as? String) ?? "").prefix(20)),
-                changeWanShares: sh, avgPrice: num(r["AVERAGE_PRICE"]), amountWan: amt,
-                reason: String(((r["CHANGE_REASON"] as? String) ?? "").prefix(20))
-            )
-        }
-    }
-
-    // 5. 实时股权质押排雷
-    static func fetchLivePledgeRisk() async -> [ASharePledgeRiskItem] {
-        let rows = await getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_CSDC_LIST&columns=SECURITY_CODE,SECURITY_NAME_ABBR,TRADE_DATE,PLEDGE_RATIO,PLEDGE_DEAL_NUM,PLEDGE_MARKET_CAP,INDUSTRY&pageSize=120&sortColumns=TRADE_DATE,PLEDGE_RATIO&sortTypes=-1,-1")
-        var seen = Set<String>()
-        return rows.compactMap { r in
-            guard let c = r["SECURITY_CODE"] as? String, let nm = r["SECURITY_NAME_ABBR"] as? String, seen.insert(c).inserted else { return nil }
-            return ASharePledgeRiskItem(
-                code: c, symbol: cnSymbol(c), name: nm,
-                tradeDate: String(((r["TRADE_DATE"] as? String) ?? "").prefix(10)),
-                pledgeRatio: num(r["PLEDGE_RATIO"]), dealNum: Int(num(r["PLEDGE_DEAL_NUM"])),
-                pledgeMvYi: num(r["PLEDGE_MARKET_CAP"]) / 1e8, industry: (r["INDUSTRY"] as? String) ?? ""
-            )
-        }
-    }
-
-    // 6. 实时商誉排雷
-    static func fetchLiveGoodwillRisk() async -> [AShareGoodwillRiskItem] {
-        let rows = await getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_GOODWILL_STOCKDETAILS&columns=SECURITY_CODE,SECURITY_NAME_ABBR,REPORT_DATE,GOODWILL,SUMSHEQUITY_RATIO&pageSize=120&sortColumns=REPORT_DATE,SUMSHEQUITY_RATIO&sortTypes=-1,-1")
-        var seen = Set<String>()
-        return rows.compactMap { r in
-            guard let c = r["SECURITY_CODE"] as? String, let nm = r["SECURITY_NAME_ABBR"] as? String, seen.insert(c).inserted else { return nil }
-            return AShareGoodwillRiskItem(
-                code: c, symbol: cnSymbol(c), name: nm,
-                reportDate: String(((r["REPORT_DATE"] as? String) ?? "").prefix(10)),
-                goodwillYi: num(r["GOODWILL"]) / 1e8, equityRatioPct: num(r["SUMSHEQUITY_RATIO"])
-            )
-        }
-    }
-
-    // 7. 实时北向重仓
-    static func fetchLiveNorthbound() async -> [AShareNorthboundItem] {
-        let rows = await getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_MUTUAL_HOLDSTOCKNORTH_STA&columns=SECURITY_CODE,SECURITY_NAME,TRADE_DATE,CLOSE_PRICE,CHANGE_RATE,HOLD_MARKET_CAP,FREE_SHARES_RATIO&pageSize=150&sortColumns=TRADE_DATE,HOLD_MARKET_CAP&sortTypes=-1,-1")
-        var seen = Set<String>()
-        return rows.compactMap { r in
-            guard let c = r["SECURITY_CODE"] as? String, let nm = r["SECURITY_NAME"] as? String, seen.insert(c).inserted else { return nil }
-            return AShareNorthboundItem(
-                code: c, symbol: cnSymbol(c), name: nm,
-                tradeDate: String(((r["TRADE_DATE"] as? String) ?? "").prefix(10)),
-                price: num(r["CLOSE_PRICE"]), chgPct: num(r["CHANGE_RATE"]),
-                holdMvYi: num(r["HOLD_MARKET_CAP"]) / 1e8, freeRatioPct: num(r["FREE_SHARES_RATIO"])
-            )
-        }
-    }
-
-    // 8. 实时券商一致预期榜
-    static func fetchLiveConsensus() async -> [AShareConsensusItem] {
-        let rows = await getEMRows("https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_WEB_RESPREDICT&columns=SECURITY_CODE,SECURITY_NAME_ABBR,INDUSTRY_BOARD,RATING_ORG_NUM,RATING_BUY_NUM,RATING_ADD_NUM,EPS2,EPS3,EPS4,DEC_AIMPRICEMAX,DEC_AIMPRICEMIN&pageSize=200&sortColumns=RATING_ORG_NUM&sortTypes=-1")
-        return rows.compactMap { r in
-            guard let c = r["SECURITY_CODE"] as? String, let nm = r["SECURITY_NAME_ABBR"] as? String else { return nil }
-            return AShareConsensusItem(
-                code: c, symbol: cnSymbol(c), name: nm, industry: (r["INDUSTRY_BOARD"] as? String) ?? "",
-                orgNum: Int(num(r["RATING_ORG_NUM"])), buyNum: Int(num(r["RATING_BUY_NUM"])), addNum: Int(num(r["RATING_ADD_NUM"])),
-                eps2026: num(r["EPS2"]), eps2027: num(r["EPS3"]), eps2028: num(r["EPS4"]),
-                targetHigh: num(r["DEC_AIMPRICEMAX"]), targetLow: num(r["DEC_AIMPRICEMIN"])
-            )
-        }
-    }
-}
-
-
-// MARK: - v11.0 终极 A 股 4 大新增机构级数据表模型与毫秒级 SQLite 查询
-
-struct AShareQuantFactorItem: Identifiable, Hashable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let industry: String
-    let price: Double
-    let pct: Double
-    let mktcapYi: Double
-    let pe: Double
-    let pb: Double
-    let ma20: Double
-    let ma60: Double
-    let ma250: Double
-    let ret5d: Double
-    let ret20d: Double
-    let ret60d: Double
-    let ret1y: Double
-    let rsi14: Double
-    let macdHist: Double
-    let dd52w: Double
-    let volRatio5d: Double
-    let annVol: Double
-    let sharpe: Double
-    let trendState: String
-    let roe3yAvg: Double
-    let profitAccel: Double
-    let peg: Double
-    let divYears: Int
-    let ocfToProfit: Double
-    let upsidePct: Double
-    let riskFlags: Int
-    let riskSummary: String
-    let techScore: Int
-    let fundScore: Int
-    let valScore: Int
-    let growthScore: Int
-    let chipScore: Int
-    let safetyScore: Int
-    let compositeScore: Int
-    let strategyTags: String
-}
-
-struct AShareIndustryStatItem: Identifiable, Hashable {
-    var id: String { industry }
-    let industry: String
-    let stockCount: Int
-    let totalMktcapYi: Double
-    let totalAmountYi: Double
-    let avgPct: Double
-    let upCount: Int
-    let medianPe: Double
-    let medianPb: Double
-    let avgRoe: Double
-    let avgProfitYoy: Double
-    let avgScore: Double
-    let leadCode: String
-    let leadName: String
-    let leadPct: Double
-}
-
-struct AShareInstHoldingItem: Identifiable, Hashable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let reportDate: String
-    let orgCount: Int
-    let fundCount: Int
-    let holdSharesYi: Double
-    let holdMvYi: Double
-    let floatRatioPct: Double
-    let qoqChgPct: Double
-}
-
-struct AShareCashflowQualityItem: Identifiable, Hashable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let reportDate: String
-    let ocfPerShare: Double
-    let ocfToProfit: Double
-    let netMargin: Double
-    let assetTurnover: Double
-    let equityMultiplier: Double
-    let roe: Double
-    let qualityGrade: String
-}
 
 extension UniverseDB {
 
@@ -694,6 +245,77 @@ extension UniverseDB {
             }
         }
         sqlite3_finalize(stmt)
+        return out
+    }
+
+    /// 批量读取自选股多因子综合分与排雷摘要（替代逐股 N+1 查询）
+    func fetchBatchQuantFactorSummaries(codes: [String]) -> [String: (Int, Int, String, String)] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [:] }
+        let unique = Array(Set(codes.map { cleanCode6($0) }.filter { !$0.isEmpty }))
+        guard !unique.isEmpty else { return [:] }
+        let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
+        let sql = "SELECT code, composite_score, risk_flags, industry, risk_summary FROM checked_quant WHERE code IN (\(placeholders))"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        var out: [String: (Int, Int, String, String)] = [:]
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            for (i, code) in unique.enumerated() {
+                sqlite3_bind_text(stmt, Int32(i + 1), code, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let code = colText(stmt, 0)
+                if !code.isEmpty {
+                    out[code] = (
+                        Int(sqlite3_column_int(stmt, 1)),
+                        Int(sqlite3_column_int(stmt, 2)),
+                        colText(stmt, 3),
+                        colText(stmt, 4)
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    /// 批量读取预警所需的量化评分（优先 a_share_quant_deep.alpha_score，回落 checked_quant.composite_score，消除预警循环 N+1）
+    func fetchBatchQuantAlertScores(codes: [String]) -> [String: (symbol: String, score: Double)] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = db else { return [:] }
+        let unique = Array(Set(codes.map { cleanCode6($0) }.filter { !$0.isEmpty }))
+        guard !unique.isEmpty else { return [:] }
+        let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
+        var out: [String: (symbol: String, score: Double)] = [:]
+
+        let sqlFactor = "SELECT code, symbol, composite_score FROM checked_quant WHERE code IN (\(placeholders))"
+        var stmtF: OpaquePointer?
+        defer { sqlite3_finalize(stmtF) }
+        if sqlite3_prepare_v2(db, sqlFactor, -1, &stmtF, nil) == SQLITE_OK {
+            for (i, code) in unique.enumerated() {
+                sqlite3_bind_text(stmtF, Int32(i + 1), code, -1, transient)
+            }
+            while sqlite3_step(stmtF) == SQLITE_ROW {
+                let code = colText(stmtF, 0)
+                if !code.isEmpty {
+                    out[code] = (colText(stmtF, 1), Double(sqlite3_column_int(stmtF, 2)))
+                }
+            }
+        }
+
+        let sqlDeep = "SELECT code, symbol, alpha_score FROM a_share_quant_deep WHERE code IN (\(placeholders))"
+        var stmtD: OpaquePointer?
+        defer { sqlite3_finalize(stmtD) }
+        if sqlite3_prepare_v2(db, sqlDeep, -1, &stmtD, nil) == SQLITE_OK {
+            for (i, code) in unique.enumerated() {
+                sqlite3_bind_text(stmtD, Int32(i + 1), code, -1, transient)
+            }
+            while sqlite3_step(stmtD) == SQLITE_ROW {
+                let code = colText(stmtD, 0)
+                if !code.isEmpty {
+                    out[code] = (colText(stmtD, 1), sqlite3_column_double(stmtD, 2))
+                }
+            }
+        }
         return out
     }
 
@@ -1112,60 +734,6 @@ extension UniverseDB {
     }
 }
 
-// MARK: - v12.0 全 36 表深度量化特征与 A 股全市场宽度体制模型
-
-struct AShareQuantDeepItem: Identifiable, Hashable {
-    var id: String { code }
-    let code: String
-    let symbol: String
-    let name: String
-    let industry: String
-    let piotroskiF: Int
-    let revGrowthStreak: Int
-    let profitGrowthStreak: Int
-    let roeStd: Double
-    let gmTrend: Double
-    let debtTrend: Double
-    let divStreakYears: Int
-    let holderChg3qPct: Double
-    let holderShrinkStreak: Int
-    let mom12_1: Double
-    let ret120d: Double
-    let pos52w: Double
-    let maxDd1y: Double
-    let sortino1y: Double
-    let calmar1y: Double
-    let amihudIlliq: Double
-    let vol20d: Double
-    let smartMoneyScore: Int
-    let eventCatalystScore: Int
-    let industryPePct: Double
-    let industryRoePct: Double
-    let alphaScore: Double
-    let alphaRank: Int
-    let alphaPct: Double
-    let cbondCode: String
-    let cbondName: String
-    let cbondDoubleLow: Double
-    let catalystTags: String
-}
-
-struct AShareMarketRegimeDay: Identifiable, Hashable {
-    var id: String { dt }
-    let dt: String
-    let activeCount: Int
-    let advCount: Int
-    let decCount: Int
-    let limitUpEst: Int
-    let limitDownEst: Int
-    let pctAboveMa20: Double
-    let pctAboveMa60: Double
-    let pctAboveMa250: Double
-    let medianRet1d: Double
-    let medianRet20d: Double
-    let totalAmountYi: Double
-    let regimeTag: String
-}
 
 extension UniverseDB {
 
@@ -1334,86 +902,6 @@ extension UniverseDB {
     }
 }
 
-// MARK: - v13.0 全库实证挖掘表：因子 IC / Top-30 策略净值 / 129 行业 RRG 轮动 / 指数同温历史胜率
-
-struct AShareFactorICItem: Identifiable, Hashable {
-    var id: String { factorKey }
-    let factorKey: String
-    let factorName: String
-    let category: String
-    let sampleMonths: Int
-    let rankIC: Double
-    let icir: Double
-    let icWinRate: Double
-    let q1AnnRet: Double
-    let q2AnnRet: Double
-    let q3AnnRet: Double
-    let q4AnnRet: Double
-    let q5AnnRet: Double
-    let lsSpread: Double
-    let lsSharpe: Double
-    let verdict: String
-}
-
-struct AShareStrategyCurvePoint: Identifiable, Hashable {
-    var id: String { dt }
-    let dt: String
-    let nav: Double
-    let benchNav: Double
-}
-
-struct AShareStrategySummary: Identifiable, Hashable {
-    var id: String { strategyKey }
-    let strategyKey: String
-    let strategyName: String
-    let cagr: Double
-    let benchCagr: Double
-    let sharpe: Double
-    let maxDD: Double
-    let winRate: Double
-    let descText: String
-    let points: [AShareStrategyCurvePoint]
-}
-
-struct AShareSectorRotationItem: Identifiable, Hashable {
-    var id: String { industry }
-    let industry: String
-    let stockCount: Int
-    let pctAboveMa20: Double
-    let pctAboveMa60: Double
-    let ret5d: Double
-    let ret20d: Double
-    let ret60d: Double
-    let ret120d: Double
-    let rs20d: Double
-    let rs60d: Double
-    let rsMomentum: Double
-    let turnoverPctRank: Double
-    let medianPe: Double
-    let medianPb: Double
-    let avgRoe: Double
-    let avgAlpha: Double
-    let quadrant: String
-    let leadCode: String
-    let leadName: String
-}
-
-struct IndexValuationStatRow: Identifiable, Hashable {
-    var id: String { "\(code)_\(bucketIdx)" }
-    let code: String
-    let bucketIdx: Int
-    let bucketLabel: String
-    let sampleDays: Int
-    let fwd1yWinRate: Double
-    let fwd1yMedian: Double
-    let fwd1yMin: Double
-    let fwd3yWinRate: Double
-    let fwd3yMedian: Double
-    let method: String
-    let samples3: Int
-    let tail10: Double
-    let lastDay: String
-}
 
 extension UniverseDB {
 
@@ -1571,11 +1059,6 @@ extension UniverseDB {
     }
 }
 
-struct RiskObservation {
-    let day: String
-    let beta, excess, tail, downside, amount, defense: Double
-    let net: Double?
-}
 
 extension UniverseDB {
     func riskObservations() -> [String: RiskObservation] {
