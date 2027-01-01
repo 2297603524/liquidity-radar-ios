@@ -15,35 +15,35 @@
       "bundleIdentifier": "com.liquidityradar.app",
       "developerName": "Liquidity Radar",
       "subtitle": "全市场机构宏观与量化终端",
-      "version": "13.2.81",
-      "versionDate": "2026-12-31T13:44:13+08:00",
-      "versionDescription": "观潮 v13.2.81 · 行情校验、分红账本与自选优化\n1. 加强指数和历史 K 线校验，数据体检页新增涨跌幅差异提示。\n2. 按登记日核对分红资格，未确认到账日的方案不自动入账，避免重复记账。\n3. 自选支持按名称和代码筛选，记住排序并显示报价日期。修复快速搜索和切换标签时跳错页面的问题。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
+      "version": "13.2.83",
+      "versionDate": "2027-01-01T20:45:04+08:00",
+      "versionDescription": "观潮 v13.2.83 · 行情校验、分红账本与自选优化\n1. 加强指数和历史 K 线校验，数据体检页新增涨跌幅差异提示。\n2. 按登记日核对分红资格，未确认到账日的方案不自动入账，避免重复记账。\n3. 自选支持按名称和代码筛选，记住排序并显示报价日期。修复快速搜索和切换标签时跳错页面的问题。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
       "localizedDescription": "纯原生 SwiftUI 机构级金融终端：GLI/CLI 四维流动性引擎、5,504 A股多因子选股器、全球市场历史 K 线、量化策略回测、实盘多币种持仓账本、华尔街 6 合 1 计算器、7×24 实时财经快讯与 30 场百年危机馆。",
-      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.81/GuanChao-v13.2.81.ipa",
+      "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.83/GuanChao-v13.2.83.ipa",
       "iconURL": "https://cdn.jsdelivr.net/gh/2297603524/liquidity-radar-ios@main/LiquidityRadar/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8B84B",
-      "size": 137774423,
+      "size": 137823327,
       "minOSVersion": "16.0",
       "versions": [
         {
-          "version": "13.2.81",
-          "date": "2026-12-31T13:44:13+08:00",
-          "localizedDescription": "观潮 v13.2.81 · 行情校验、分红账本与自选优化\n1. 加强指数和历史 K 线校验，数据体检页新增涨跌幅差异提示。\n2. 按登记日核对分红资格，未确认到账日的方案不自动入账，避免重复记账。\n3. 自选支持按名称和代码筛选，记住排序并显示报价日期。修复快速搜索和切换标签时跳错页面的问题。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
-          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.81/GuanChao-v13.2.81.ipa",
-          "size": 137774423
+          "version": "13.2.83",
+          "date": "2027-01-01T20:45:04+08:00",
+          "localizedDescription": "观潮 v13.2.83 · 行情校验、分红账本与自选优化\n1. 加强指数和历史 K 线校验，数据体检页新增涨跌幅差异提示。\n2. 按登记日核对分红资格，未确认到账日的方案不自动入账，避免重复记账。\n3. 自选支持按名称和代码筛选，记住排序并显示报价日期。修复快速搜索和切换标签时跳错页面的问题。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
+          "downloadURL": "https://edgeone.gh-proxy.com/https://github.com/2297603524/liquidity-radar-ios/releases/download/v13.2.83/GuanChao-v13.2.83.ipa",
+          "size": 137823327
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "观潮 v13.2.81 已发布",
-      "identifier": "news_13.2.81",
-      "date": "2026-12-31T13:44:13+08:00",
+      "title": "观潮 v13.2.83 已发布",
+      "identifier": "news_13.2.83",
+      "date": "2027-01-01T20:45:04+08:00",
       "author": "Liquidity Radar",
-      "body": "观潮 v13.2.81 · 行情校验、分红账本与自选优化\n1. 加强指数和历史 K 线校验，数据体检页新增涨跌幅差异提示。\n2. 按登记日核对分红资格，未确认到账日的方案不自动入账，避免重复记账。\n3. 自选支持按名称和代码筛选，记住排序并显示报价日期。修复快速搜索和切换标签时跳错页面的问题。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
+      "body": "观潮 v13.2.83 · 行情校验、分红账本与自选优化\n1. 加强指数和历史 K 线校验，数据体检页新增涨跌幅差异提示。\n2. 按登记日核对分红资格，未确认到账日的方案不自动入账，避免重复记账。\n3. 自选支持按名称和代码筛选，记住排序并显示报价日期。修复快速搜索和切换标签时跳错页面的问题。\n4. 覆盖安装前请先导出持仓、预警与自选备份。",
       "tintColor": "#E8B84B",
-      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.81"
+      "url": "https://github.com/2297603524/liquidity-radar-ios/releases/tag/v13.2.83"
     }
   ]
 }
