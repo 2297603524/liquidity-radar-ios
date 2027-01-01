@@ -4,7 +4,7 @@
     "region": "美国",
     "bankName": "美联储 (Fed)",
     "policyRate": 4.375,
-    "yield10y": 5.06,
+    "yield10y": 5.21,
     "stance": "数据依赖观望",
     "linkedSymbol": "TLT",
     "commentary": "全球美元流动性总闸门（政策利率源: FRED 参考基准；10Y源: 东财 2027-01-01）。"
